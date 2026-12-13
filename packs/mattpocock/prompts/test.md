@@ -67,6 +67,10 @@ Run the full set and record the result:
 
 {{CHECK_COMMANDS}}
 
+## Browser
+
+{{BROWSER}}
+
 ## What you may change
 
 Tests only. Never the code under test.

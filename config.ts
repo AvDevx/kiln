@@ -45,6 +45,8 @@ interface SharedRepo {
   checks: string[]
   copyToWorktree: string[]
   readOnlyFromCheckout: string[]
+  /** Give the agents a headless browser (Playwright, Chromium) to reproduce and test what a user sees. */
+  browser?: boolean
 }
 export interface RepoConfig extends SharedRepo {
   path: string

@@ -300,13 +300,32 @@ function ensureIgnored(repo: RepoConfig): void {
   }
 }
 
-function openSandbox(repo: RepoConfig, branch: string, setup: string) {
+/** Where Playwright keeps its browsers, shared by every sandbox and kept between runs. */
+const BROWSERS = join(HERE, 'state', 'browsers')
+const browserEnv = (repo: RepoConfig): Record<string, string> => (repo.browser ? { PLAYWRIGHT_BROWSERS_PATH: BROWSERS } : {})
+/** After the install: fetch the browser the repo's Playwright version wants, if the repo has Playwright. */
+const BROWSER_INSTALL = '{ [ ! -x node_modules/.bin/playwright ] || node_modules/.bin/playwright install chromium --only-shell; }'
+
+function browserNote(repo: RepoConfig): string {
+  if (!repo.browser) return 'No browser is available in this sandbox. Do not try to launch one; test through the code.'
+  const file = promptPath('browser.md')
+  return existsSync(file) ? readFileSync(file, 'utf8').trim() : 'A headless browser is available through Playwright (Chromium). Never sign in or reach a real backend: stub every server call.'
+}
+
+function openSandbox(repo: RepoConfig, branch: string, install: string) {
+  if (repo.browser) mkdirSync(BROWSERS, { recursive: true })
+  const setup = repo.browser ? `export PLAYWRIGHT_BROWSERS_PATH='${BROWSERS}'; ${install}` : install
   return createSandbox({
     cwd: repo.path,
     branch,
     baseBranch: `origin/${repo.baseBranch}`,
     sandbox: seatbelt({
-      mounts: repo.readOnlyFromCheckout.map((p) => ({ hostPath: join(repo.path, p), sandboxPath: join(repo.path, p), readonly: true }))
+      mounts: [
+        ...repo.readOnlyFromCheckout.map((p) => ({ hostPath: join(repo.path, p), sandboxPath: join(repo.path, p), readonly: true })),
+        ...(repo.browser ? [{ hostPath: BROWSERS, sandboxPath: BROWSERS }] : [])
+      ],
+      // Chromium cannot start under the sandbox without these two.
+      ...(repo.browser ? { machServices: { register: ['org.chromium.*'], lookup: ['org.chromium.Chromium.MachPortRendezvousServer.*'] } } : {})
     }),
     copyToWorktree: [...repo.copyToWorktree],
     timeouts: { copyToWorktreeMs: 300_000 },
@@ -321,7 +340,7 @@ async function checkSandbox(repo: RepoConfig): Promise<boolean> {
   const branch = 'agent/sandbox-check'
   const logName = '.kiln-sandbox-check.log'
   const worktree = worktreeFor(repo, branch)
-  const steps = [repo.install, ...repo.checks, 'command -v claude', 'echo KILN-CHECK-OK']
+  const steps = [repo.install, ...(repo.browser ? [BROWSER_INSTALL] : []), ...repo.checks, 'command -v claude', 'echo KILN-CHECK-OK'].filter(Boolean)
   let ok = false
   try {
     const sandbox = await openSandbox(repo, branch, `( ${steps.join(' && ')} ) > ${logName} 2>&1; true`)
@@ -377,6 +396,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     ISSUE_COMMENTS: comments,
     CHECK_COMMANDS: repo.checks.map((c) => `- \`${c}\``).join('\n'),
     CHECK_COMMANDS_INLINE: repo.checks.map((c) => `\`${c}\``).join(', '),
+    BROWSER: browserNote(repo),
     BASE_REF: baseRef
   }
 
@@ -394,7 +414,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       say('discarding the empty branch left by a stopped run')
       discardLeftover(repo, branch)
     }
-    return openSandbox(repo, branch, repo.install)
+    return openSandbox(repo, branch, repo.browser ? [repo.install, BROWSER_INSTALL].filter(Boolean).join(' && ') : repo.install)
   })
 
   /** Pull request sections by heading, filled from each stage's output tags. */
@@ -409,7 +429,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       const text = readFileSync(promptPath(s.prompt), 'utf8')
       const promptArgs = Object.fromEntries(Object.entries({ ...baseArgs, ...extra }).filter(([key]) => text.includes(`{{${key}}}`)))
       const started = Date.now()
-      const result = await sandbox.run({ name, agent: claudeCode(MODEL, { env: agentEnv }), promptFile: promptPath(s.prompt), promptArgs, maxIterations: 1 })
+      const result = await sandbox.run({ name, agent: claudeCode(MODEL, { env: { ...agentEnv, ...browserEnv(repo) } }), promptFile: promptPath(s.prompt), promptArgs, maxIterations: 1 })
       // What the dashboard needs to show how the stage went.
       const outcome = s.kind === 'gate' ? verdictOf(result.stdout) : between(result.stdout, 'blocked') ? 'blocked' : 'done'
       const context = /Context window:\s*(\S+)/.exec(existsSync(result.logFilePath ?? '') ? readFileSync(result.logFilePath!, 'utf8').slice(-2000) : '')?.[1]

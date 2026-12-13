@@ -173,7 +173,7 @@ The agent runs with Claude Code's permission prompts off. The macOS sandbox is w
 
 | | |
 |---|---|
-| Can write | Its working copy, and the repo's git data (to commit) |
+| Can write | Its working copy, and the repo's git data (to commit). With browser testing on, also `state/browsers/` |
 | Can read | The working copy, system tools, and the paths in `readOnlyFromCheckout` |
 | Cannot reach | Your home folder, SSH keys, `gh` login, other repos, the rest of the main checkout |
 | Has | One credential: the Claude login from `.env` |
@@ -210,6 +210,18 @@ How it works, and its limits:
 ## Adding a repo
 
 Add it on the board's Repos page, or by hand under `repos` in `kiln.local.json` following `kiln.local.example.json`. Then run `bun run setup`, `--check-sandbox` and `--dry-run`. The runner adds `.sandcastle/` to the repo's local `.git/info/exclude` on first use.
+
+## Browser testing (optional)
+
+Turn on Browser testing for a repo on the Repos page, or set `"browser": true` on it in `kiln.local.json`. The developer and the tester then get a headless browser (Playwright with Chromium) inside the sandbox. They use it to reproduce a bug on screen before fixing it, and they keep the reproduction as a test in the repo.
+
+- Server replies are stubbed. The agents are told never to sign in and never to let the page reach a real backend, so no login goes into the sandbox and nothing is written to a live system.
+- That means a browser test shows how the screen behaves given known replies. It does not show what your real server answers. Checks against staging or a device stay with a person.
+- The repo needs `@playwright/test`. If it has none, the first ticket that needs a browser adds it, and the pull request shows that.
+- Browsers are downloaded once into `state/browsers/` (a few hundred MB) and shared by every sandbox.
+- With the setting off, the sandbox cannot start a browser at all, and the agents are told so.
+- The wording the agents get is in the pack's `prompts/browser.md`.
+- To have every pull request run the browser tests, add their command to the repo's checks.
 
 ## Things to know
 

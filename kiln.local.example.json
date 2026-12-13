@@ -15,7 +15,8 @@
       "readOnlyFromCheckout": [
         "package.json",
         "node_modules"
-      ]
+      ],
+      "browser": false
     }
   }
 }

@@ -488,6 +488,7 @@ function repoList(): object {
       checks: r.checks ?? [],
       copyToWorktree: r.copyToWorktree ?? [],
       readOnlyFromCheckout: r.readOnlyFromCheckout ?? [],
+      browser: r.browser === true,
       // A repo written in the tracked config can be adjusted here but not removed here.
       removable: key in localRepos && !(key in (config.repos ?? {})),
       ready: key in repos,
@@ -519,7 +520,7 @@ function saveRepo(body: Record<string, unknown>): string | undefined {
   if (was && was !== key && was in (config.repos ?? {})) return `"${was}" is named in kiln.config.json, so it cannot be renamed here.`
   const next = { ...localRepos }
   if (was && was !== key) delete next[was]
-  next[key] = { github, path, baseBranch, install: String(body.install ?? '').trim(), checks: lines(body.checks), copyToWorktree: lines(body.copyToWorktree), readOnlyFromCheckout: lines(body.readOnlyFromCheckout) }
+  next[key] = { github, path, baseBranch, install: String(body.install ?? '').trim(), checks: lines(body.checks), copyToWorktree: lines(body.copyToWorktree), readOnlyFromCheckout: lines(body.readOnlyFromCheckout), ...(body.browser === true ? { browser: true } : {}) }
   writeLocal(next)
   return undefined
 }

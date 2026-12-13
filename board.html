@@ -585,6 +585,8 @@ async function loadRepoPage(list) {
       field('checks', 'Checks', 'One command per line. The developer and reviewer must get these passing.', r.checks.join('\n'), { area: true, wide: true }),
       field('copyToWorktree', 'Copy into each sandbox', 'One path per line, to save reinstalling.', r.copyToWorktree.join('\n'), { area: true }),
       field('readOnlyFromCheckout', 'Readable from your checkout', 'One path per line.', r.readOnlyFromCheckout.join('\n'), { area: true }),
+      el('label', { class: 'wide' }, 'Browser testing', el('small', {}, 'Gives the developer and tester a headless browser (Playwright) to reproduce and test what a user sees. Server replies are stubbed: agents never sign in or reach a real backend.'),
+        el('select', { name: 'browser' }, el('option', { value: '' }, 'Off'), el('option', r.browser ? { value: 'on', selected: '' } : { value: 'on' }, 'On: agents may use a browser'))),
       el('div', { class: 'acts' }, status,
         isNew ? el('button', { type: 'button', onclick: () => { repoDraft = false; loadRepoPage() } }, 'Cancel')
           : r.removable ? el('button', { type: 'button', class: 'danger', onclick: async () => {
@@ -597,6 +599,7 @@ async function loadRepoPage(list) {
     form.addEventListener('submit', async (event) => {
       event.preventDefault()
       const body = Object.fromEntries(new FormData(form))
+      body.browser = body.browser === 'on'
       body.was = isNew ? '' : r.key
       say('Saving…')
       const res = await fetch('/api/repos', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })

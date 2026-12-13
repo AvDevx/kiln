@@ -118,6 +118,10 @@ for (const [key, repo] of Object.entries(repos)) {
   else bad(`${key}: checkout`, `${repo.path} points at ${origin || 'no remote'}, not ${repo.github}.`)
   if (tryRun('git', ['ls-remote', '--exit-code', '--heads', 'origin', repo.baseBranch], repo.path)) ok(`${key}: base branch ${repo.baseBranch}`)
   else bad(`${key}: base branch`, `origin has no branch called ${repo.baseBranch}.`)
+  if (repo.browser) {
+    const hasPlaywright = existsSync(join(repo.path, 'node_modules', '.bin', 'playwright'))
+    ok(`${key}: browser testing on${hasPlaywright ? '' : ' (the repo has no Playwright yet; the first ticket that needs a browser adds it)'}`)
+  }
   if (me) {
     const have = (tryRun('gh', ['label', 'list', '--repo', repo.github, '--limit', '200', '--json', 'name', '--jq', '.[].name']) ?? '').split('\n')
     for (const label of Object.values(config.labels)) {

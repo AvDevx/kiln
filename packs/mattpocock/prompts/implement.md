@@ -82,6 +82,10 @@ Run type or lint checks and single test files often while you work. Run the full
 
 {{CHECK_COMMANDS}}
 
+## Browser
+
+{{BROWSER}}
+
 ## Committing
 
 - Commit to the current branch, in the repository's commit message style. Mention `#{{ISSUE_NUMBER}}` in the message body.
