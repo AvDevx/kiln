@@ -28,9 +28,10 @@
 
   /* ---- Header: the shift board ---- */
   header.top { display: flex; align-items: center; gap: 18px; padding: 22px 28px 16px; flex-wrap: wrap; }
-  h1 { margin: 0; font: 700 34px/1 var(--sign); letter-spacing: 0.01em; color: #fff; }
+  /* The sign font sits high in its line box; the top padding puts the letters level with the tabs. */
+  h1 { margin: 0; padding-top: 10px; font: 700 34px/1 var(--sign); letter-spacing: 0.01em; color: #fff; }
   .pages { display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: var(--rivet); border: 1px solid var(--steel); }
-  .pages a { padding: 7px 16px 5px; border-radius: 7px; font: 700 18px/1 var(--sign); color: #a9bac9; }
+  .pages a { padding: 8px 16px 4px; border-radius: 7px; font: 700 18px/1 var(--sign); color: #a9bac9; }
   .pages a:hover { text-decoration: none; color: #fff; }
   .pages a[aria-current="page"] { background: var(--paint); color: var(--paint-ink); }
   .page[hidden] { display: none; }
@@ -164,8 +165,8 @@
   .mate.busy .state { background: var(--go); color: #04220f; }
   .mate.busy .state::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: #04220f; animation: blink 1s ease-in-out infinite; }
   .mate .body { display: flex; flex-direction: column; gap: 10px; flex: 1; padding: 12px 14px 14px; }
-  .mate .name { display: flex; align-items: baseline; gap: 8px; }
-  .mate .name b { font: 700 30px/1 var(--sign); color: #fff; padding-top: 3px; }
+  .mate .name { display: flex; align-items: center; gap: 8px; }
+  .mate .name b { font: 700 30px/1 var(--sign); color: #fff; padding-top: 9px; }
   .mate .name i { font-style: normal; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 4px; background: color-mix(in srgb, var(--c) 22%, transparent); color: var(--c); }
   .mate .xp { display: block; }
   .mate .xp span { display: flex; justify-content: space-between; font-size: 11px; color: #8fa3b5; margin-bottom: 4px; }
