@@ -59,7 +59,7 @@ export function updateTracker(card: string, goal: TrackerGoal, facts: string): P
   const t = tracker()
   if (!t) return Promise.resolve(`${card} not updated: no tracker is connected.`)
   const prompt = [
-    `Update ${t.name} card ${card}, using the ${t.name} connector, on behalf of the factory runner, an automated script that builds GitHub tickets.`,
+    `Update ${t.name} card ${card}, using the ${t.name} connector, on behalf of the Kiln runner, an automated script that builds GitHub tickets.`,
     '',
     'Facts from the runner. Report only these; do not add claims of your own:',
     facts,
@@ -71,7 +71,7 @@ export function updateTracker(card: string, goal: TrackerGoal, facts: string): P
     '- Never move a card to a finished status (Done, Closed, Production or similar), never move it backwards, never delete or archive anything.',
     '- Use the status names this tracker actually has. If none fits, leave the status alone and say so in the comment.',
     '- If a workflow gate refuses a move, satisfy only what the facts truthfully support (for example write the description from the facts when it is empty). If the gate still refuses, leave the status and say why in the comment.',
-    '- Comments are plain text, short lines, starting with "Factory:".',
+    '- Comments are plain text, short lines, starting with "Kiln:".',
     '',
     'Reply with one line saying what you changed.'
   ].join('\n')

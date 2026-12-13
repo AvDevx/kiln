@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Factory floor</title>
+<title>Kiln</title>
 <style>
   :root {
     color-scheme: dark;
@@ -277,7 +277,7 @@
 </head>
 <body>
 <header class="top">
-  <h1>Factory</h1>
+  <h1>Kiln</h1>
   <nav class="pages" aria-label="Pages">
     <a href="#floor">Floor</a><a href="#team">Team</a><a href="#insights">Insights</a><a href="#runs">Runs</a><a href="#repos">Repos</a><a href="#settings">Settings</a>
   </nav>
@@ -378,7 +378,7 @@ function showPage() {
   const page = PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'floor'
   for (const p of PAGES) document.getElementById('page-' + p).hidden = p !== page
   for (const a of document.querySelectorAll('.pages a')) a.getAttribute('href') === '#' + page ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')
-  document.title = 'Factory: ' + page[0].toUpperCase() + page.slice(1)
+  document.title = 'Kiln: ' + page[0].toUpperCase() + page.slice(1)
 }
 addEventListener('hashchange', showPage)
 showPage()

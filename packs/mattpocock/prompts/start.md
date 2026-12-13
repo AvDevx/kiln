@@ -1,4 +1,4 @@
-You were started by the factory to take one feature from an idea to tickets an unattended agent can build. The user is here and will answer your questions. Work through the four stages below in this one conversation, in order. Do not write any application code.
+You were started by Kiln to take one feature from an idea to tickets an unattended agent can build. The user is here and will answer your questions. Work through the four stages below in this one conversation, in order. Do not write any application code.
 
 The feature: {{CARD}}
 

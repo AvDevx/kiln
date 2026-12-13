@@ -37,7 +37,7 @@ function bad(what: string, fix: string, apply?: () => boolean): void {
 }
 const head = (title: string) => console.log(`\n${title}`)
 
-console.log(`Factory setup check${FIX ? ' (applying safe fixes)' : ''}. Method: ${pack.title}.`)
+console.log(`Kiln setup check${FIX ? ' (applying safe fixes)' : ''}. Method: ${pack.title}.`)
 
 head('This machine')
 if (process.platform === 'darwin') ok('macOS (the sandbox needs it)')

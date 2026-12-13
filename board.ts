@@ -767,4 +767,4 @@ createServer(async (req, res) => {
     console.log(`The board is already running. Open http://127.0.0.1:${PORT}`)
     process.exit(0)
   })
-  .listen(PORT, '127.0.0.1', () => console.log(`Factory board: http://127.0.0.1:${PORT}`))
+  .listen(PORT, '127.0.0.1', () => console.log(`Kiln board: http://127.0.0.1:${PORT}`))

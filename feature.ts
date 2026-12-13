@@ -46,7 +46,7 @@ if (PRINT) {
   console.log(prompt)
   process.exit(0)
 }
-console.log(`Factory: starting "${card}" in ${repoKey}. A Claude session opens now; exit it when it says the tickets are published.\n`)
+console.log(`Kiln: starting "${card}" in ${repoKey}. A Claude session opens now; exit it when it says the tickets are published.\n`)
 
 const session = spawn('claude', [prompt], { cwd: repo.path, stdio: 'inherit' })
 if (session.pid) record({ repo: repoKey, kind: 'grilling', card, pid: session.pid })

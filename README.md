@@ -1,6 +1,6 @@
-# Factory
+# Kiln
 
-One runner for the whole org. It picks up GitHub issues labelled `ready-for-agent` in a listed repo, puts a team of agents on each one in a sandbox, and opens a pull request. A person reviews and merges. The runner never merges.
+Kiln is a software factory: one runner for the whole org. It picks up GitHub issues labelled `ready-for-agent` in a listed repo, puts a team of agents on each one in a sandbox, and opens a pull request. A person reviews and merges. The runner never merges.
 
 It is built on [Sandcastle](https://github.com/mattpocock/sandcastle) and follows the flow of the mattpocock-skills plugin: tickets come from `/to-tickets`, the build is test-first, and the review checks the work against the ticket and the repo's standards.
 

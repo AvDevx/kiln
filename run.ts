@@ -253,7 +253,7 @@ function syncMerged(repoKey: string, repo: RepoConfig, dryRun: boolean): void {
     if (!issue || issue.state !== 'open') continue
     console.log(`  ${dryRun ? 'would close' : 'closing'} #${number} ${issue.title} (merged in ${pr.url})`)
     if (dryRun) continue
-    sh('gh', ['issue', 'close', String(number), '--repo', repo.github, '--comment', `Merged into \`${repo.baseBranch}\` in ${pr.url}. Closed by the factory runner.`])
+    sh('gh', ['issue', 'close', String(number), '--repo', repo.github, '--comment', `Merged into \`${repo.baseBranch}\` in ${pr.url}. Closed by the Kiln runner.`])
     record({ repo: repoKey, kind: 'merged', issue: number, detail: pr.url })
     closedNow.add(number)
     note(cardOf(issue.body), `Ticket #${number} "${issue.title}" was merged into ${repo.baseBranch}: ${pr.url}`)
@@ -270,7 +270,7 @@ function syncMerged(repoKey: string, repo: RepoConfig, dryRun: boolean): void {
     if (!tickets.flat().every((t) => t.state === 'closed' || closedNow.has(t.number))) continue
     console.log(`  ${dryRun ? 'would close' : 'closing'} spec #${spec.number} ${spec.title} (every ticket is closed)`)
     if (dryRun) continue
-    sh('gh', ['issue', 'close', String(spec.number), '--repo', repo.github, '--comment', 'Every ticket of this spec is closed. Closed by the factory runner.'])
+    sh('gh', ['issue', 'close', String(spec.number), '--repo', repo.github, '--comment', 'Every ticket of this spec is closed. Closed by the Kiln runner.'])
     closedNow.add(spec.number)
     note(cardOf(spec.body), `Spec #${spec.number} "${spec.title}" is complete: every one of its tickets is closed.`)
   }
@@ -342,7 +342,7 @@ function between(text: string, tag: string): string | undefined {
 }
 
 function handBack(repo: RepoConfig, issue: Issue, why: string, logFile?: string): void {
-  const body = [`The factory runner picked this ticket up and stopped without opening a pull request.`, '', why, '', logFile ? `Run log on the machine that ran it: \`${logFile}\`` : '', '', `Moved from \`${READY_LABEL}\` to \`${HANDBACK_LABEL}\`.`].join('\n')
+  const body = [`The Kiln runner picked this ticket up and stopped without opening a pull request.`, '', why, '', logFile ? `Run log on the machine that ran it: \`${logFile}\`` : '', '', `Moved from \`${READY_LABEL}\` to \`${HANDBACK_LABEL}\`.`].join('\n')
   sh('gh', ['issue', 'comment', String(issue.number), '--repo', repo.github, '--body', body])
   sh('gh', ['issue', 'edit', String(issue.number), '--repo', repo.github, '--remove-label', READY_LABEL, '--add-label', HANDBACK_LABEL])
 }
@@ -387,7 +387,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   const teamLine = optional.map((s) => `${s.role.toLowerCase()} ${used(s) ? 'assigned' : 'skipped'}`).join(', ') || 'whole team assigned'
   record({ repo: repoKey, kind: 'planned', issue: issue.number, role: 'Manager', detail: `${teamLine}. ${plan.why}` })
   say(`manager: ${teamLine}. ${plan.why}`)
-  track(issue.card, 'in-progress', [`The factory team started on GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, `${MANAGER_TITLE}'s plan: ${teamLine}. ${plan.why}`])
+  track(issue.card, 'in-progress', [`The Kiln team started on GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, `${MANAGER_TITLE}'s plan: ${teamLine}. ${plan.why}`])
 
   const sandbox = await gitDesk.use(async () => {
     if (tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path) !== undefined) {
@@ -425,7 +425,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   const giveUp = (reason: string, log?: string) => {
     handBack(repo, issue, reason, log)
     record({ repo: repoKey, kind: 'handback', issue: issue.number, role: 'Manager', detail: reason })
-    track(issue.card, 'comment', [`The factory team could not finish GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, `Reason: ${reason}`, `The ticket was moved to ${HANDBACK_LABEL} and needs a person.`])
+    track(issue.card, 'comment', [`The Kiln team could not finish GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, `Reason: ${reason}`, `The ticket was moved to ${HANDBACK_LABEL} and needs a person.`])
     return 'handed back to a person'
   }
 
@@ -511,7 +511,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     ...flow.slice(0, BUILD_AT).filter(used).flatMap(section),
     `Closes #${issue.number}`,
     '',
-    'Built unattended by the factory team (agents). It has not been checked by a person.',
+    'Built unattended by the Kiln team (agents). It has not been checked by a person.',
     '',
     '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
   ].join('\n')
@@ -523,7 +523,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   record({ repo: repoKey, kind: 'pr', issue: issue.number, role: 'Manager', detail: url })
   if (unresolved) {
     sh('gh', ['issue', 'edit', String(issue.number), '--repo', repo.github, '--remove-label', READY_LABEL, '--add-label', HANDBACK_LABEL])
-    track(issue.card, 'comment', [`The factory team opened a pull request for GitHub ticket #${issue.number} "${issue.title}" that is NOT ready to merge: ${url}`, unresolved.split('\n')[0]!, `The ticket was moved to ${HANDBACK_LABEL} and needs a person.`])
+    track(issue.card, 'comment', [`The Kiln team opened a pull request for GitHub ticket #${issue.number} "${issue.title}" that is NOT ready to merge: ${url}`, unresolved.split('\n')[0]!, `The ticket was moved to ${HANDBACK_LABEL} and needs a person.`])
     return `${url} (not ready: needs a person)`
   }
   track(issue.card, 'comment', [`Pull request opened for GitHub ticket #${issue.number} "${issue.title}": ${url}`, `Team: ${teamLine}. Sent back ${sendBacks.length} time(s).`, 'It was built and checked by agents and has not been checked by a person.', `It is waiting for a person to review and merge it into ${repo.baseBranch}.`])
@@ -540,7 +540,7 @@ const broken = flowProblems(flow, packDir)
 if (broken.length) fail(`The flow in factory.config.json has problems:\n${broken.map((b) => `  - ${b}`).join('\n')}`)
 if (!existsSync(join(repo.path, '.git'))) fail(`${repo.path} is not a git checkout`)
 
-console.log(`Factory: ${args.repoKey} (${repo.github}), base ${repo.baseBranch}, label ${READY_LABEL}, assigned to you`)
+console.log(`Kiln: ${args.repoKey} (${repo.github}), base ${repo.baseBranch}, label ${READY_LABEL}, assigned to you`)
 sh('git', ['fetch', '--quiet', 'origin', repo.baseBranch], repo.path)
 
 if (args.checkSandbox) {
