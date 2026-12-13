@@ -107,6 +107,17 @@
   .repo button.main, .addrepo { background: var(--paint); border-color: var(--paint); color: var(--paint-ink); }
   .repo button.danger { color: #ff9c93; border-color: #7a3b36; }
   .addrepo { margin: 4px 28px 28px; }
+  .repo h3 { grid-column: 1 / -1; margin: 10px 0 -4px; font: 700 18px/1 var(--sign); color: var(--paint); }
+  .repo form.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .repo .hint { margin: 10px 0 0; font-size: 13px; color: #8fa3b5; }
+  .checks { margin: 12px 0 0; padding: 0; list-style: none; }
+  .checks h3 { margin: 14px 0 4px; }
+  .checks li { display: grid; grid-template-columns: 74px 1fr; gap: 10px; padding: 6px 0; border-top: 1px solid rgb(255 255 255 / 0.06); font-size: 13px; }
+  .checks li b { font-size: 11px; padding: 2px 0; text-align: center; border-radius: 999px; border: 1px solid currentColor; align-self: start; color: #7fe0aa; }
+  .checks li.missing b { color: #ff9c93; }
+  .checks li span { color: #dbe4ec; }
+  .checks li pre { margin: 4px 0 0; white-space: pre-wrap; font: 12px/1.45 ui-monospace, Menlo, monospace; color: #f3e6b8; }
+  @media (max-width: 720px) { .repo form.three { grid-template-columns: 1fr; } }
   code { font: 12px ui-monospace, Menlo, monospace; padding: 1px 5px; border-radius: 4px; background: #0a1016; }
   @media (max-width: 720px) { .repo form { grid-template-columns: 1fr; } }
   .empty { margin: 0 28px; padding: 28px; border: 1px dashed var(--steel); border-radius: 10px; color: #8fa3b5; text-align: center; }
@@ -272,7 +283,7 @@
 <header class="top">
   <h1>Factory</h1>
   <nav class="pages" aria-label="Pages">
-    <a href="#floor">Floor</a><a href="#team">Team</a><a href="#insights">Insights</a><a href="#runs">Runs</a><a href="#repos">Repos</a>
+    <a href="#floor">Floor</a><a href="#team">Team</a><a href="#insights">Insights</a><a href="#runs">Runs</a><a href="#repos">Repos</a><a href="#settings">Settings</a>
   </nav>
   <div class="counters" id="counters"></div>
 </header>
@@ -303,6 +314,15 @@
 <section class="page" id="page-repos" hidden>
   <p class="lede">The repositories this machine's factory works on. They are saved in <code>factory.local.json</code>, which is not in git, so private repo names stay on this machine.</p>
   <div id="repos"></div>
+</section>
+
+<section class="page" id="page-settings" hidden>
+  <p class="lede">How the team is sized and named, and whether this machine is ready to run. Changes are saved in <code>factory.config.json</code> and apply to the next run.</p>
+  <div id="settings"></div>
+  <section class="repo" id="health">
+    <header><h2>Setup health</h2><small>The same checks as bun run setup. Nothing is changed.</small><button type="button" class="main" id="healthrun">Run the checks</button></header>
+    <div id="healthout"><p class="hint">Not run yet. It takes a few seconds.</p></div>
+  </section>
 </section>
 
 <section class="page" id="page-runs" hidden>
@@ -359,7 +379,7 @@ function face(member, index, awake, bare) {
 }
 
 // ---- Pages ----
-const PAGES = ['floor', 'team', 'insights', 'runs', 'repos']
+const PAGES = ['floor', 'team', 'insights', 'runs', 'repos', 'settings']
 function showPage() {
   const page = PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'floor'
   for (const p of PAGES) document.getElementById('page-' + p).hidden = p !== page
@@ -604,6 +624,66 @@ async function loadRepoPage(list) {
 }
 addEventListener('hashchange', () => location.hash === '#repos' && loadRepoPage())
 if (location.hash === '#repos') loadRepoPage()
+
+// ---- Settings: team size, model, labels and names; and the setup health check ----
+async function loadSettings(data) {
+  data ??= await (await fetch('/api/settings')).json()
+  const input = (name, label, hint, value, o = {}) => el('label', { class: o.wide ? 'wide' : '' }, label, el('small', {}, hint),
+    el('input', { name, value: String(value ?? ''), type: o.number ? 'number' : 'text', min: o.min, max: o.max, spellcheck: 'false', autocomplete: 'off', placeholder: o.placeholder ?? '' }))
+  const status = el('p', { role: 'status' })
+  const say = (text, tone) => { status.textContent = text; status.className = tone ?? '' }
+  const form = el('form', { class: 'three' },
+    el('h3', {}, 'Team'),
+    input('developers', 'Developers', 'How many tickets are built at once. 1 to 4.', data.team.developers, { number: true, min: 1, max: 4 }),
+    input('sendBacks', 'Send-backs allowed', 'Times a check may send work back before the ticket is handed to you.', data.team.sendBacks, { number: true, min: 0, max: 5 }),
+    input('ticketsPerRun', 'Tickets per run', 'The most tickets one run picks up.', data.team.ticketsPerRun, { number: true, min: 1, max: 20 }),
+    input('model', 'Model', 'Used by every agent, for example sonnet or opus.', data.model),
+    input('ready', 'Label: ready for an agent', 'Tickets with this label are picked up.', data.labels.ready),
+    input('handBack', 'Label: handed back to you', 'Put on tickets the team could not finish.', data.labels.handBack),
+    el('h3', {}, 'Names'),
+    input('managerTitle', 'Title of the manager role', 'Shown on the board and in pull requests. Empty means Manager.', data.managerTitle, { placeholder: 'Manager' }),
+    data.names.flatMap((r) => r.names.map((n, i) => input('name:' + r.id + ':' + i, r.names.length > 1 ? r.role + ' ' + (i + 1) : r.role, r.names.length > 1 && i >= r.count ? 'Used when you have ' + (i + 1) + ' developers.' : 'First name on the board.', n))),
+    el('div', { class: 'acts' }, status, el('button', { type: 'submit', class: 'main' }, 'Save settings')))
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault()
+    const f = Object.fromEntries(new FormData(form))
+    const names = {}
+    for (const [k, v] of Object.entries(f)) {
+      const m = /^name:(.+):(\d+)$/.exec(k)
+      if (m) (names[m[1]] ??= [])[Number(m[2])] = v
+    }
+    say('Saving…')
+    const res = await fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+      team: { developers: f.developers, sendBacks: f.sendBacks, ticketsPerRun: f.ticketsPerRun }, model: f.model, labels: { ready: f.ready, handBack: f.handBack }, managerTitle: f.managerTitle, names }) })
+    const out = await res.json()
+    if (!res.ok) return say(out.error, 'bad')
+    await loadSettings(out)
+    document.querySelector('#settings [role=status]').textContent = 'Saved. Review the change with git diff.'
+    document.querySelector('#settings [role=status]').className = 'good'
+    lastPages = ''
+    refresh()
+  })
+  document.getElementById('settings').replaceChildren(el('section', { class: 'repo' }, el('header', {}, el('h2', {}, 'Team settings'), el('small', {}, data.file)), form))
+}
+document.getElementById('healthrun').addEventListener('click', async (event) => {
+  const out = document.getElementById('healthout')
+  event.target.disabled = true
+  out.replaceChildren(el('p', { class: 'hint' }, 'Checking tools, logins, skills, connectors and repos…'))
+  try {
+    const res = await fetch('/api/health', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    const data = await res.json()
+    if (data.error) throw new Error(data.error)
+    out.replaceChildren(
+      el('p', { class: 'hint' }, data.missing ? data.missing + ' of ' + data.total + ' checks need you. Each one says how to fix it.' : 'All ' + data.total + ' checks passed at ' + new Date(data.checkedAt).toLocaleTimeString() + '.'),
+      el('ul', { class: 'checks' }, data.sections.flatMap((sec) => [el('h3', {}, sec.title), ...sec.checks.map((c) =>
+        el('li', { class: c.ok ? '' : 'missing' }, el('b', {}, c.ok ? 'OK' : 'Missing'), el('span', {}, c.what, c.fix && el('pre', {}, c.fix))))])))
+  } catch (error) {
+    out.replaceChildren(el('p', { class: 'hint' }, 'The check did not finish: ' + error.message))
+  }
+  event.target.disabled = false
+})
+addEventListener('hashchange', () => location.hash === '#settings' && loadSettings())
+if (location.hash === '#settings') loadSettings()
 
 // ---- Clicking a team member: read and rewrite their prompt ----
 let role = null

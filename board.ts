@@ -12,7 +12,7 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { cardOf } from './radar.ts'
-import { allRepos, flow, loadRepos, LOCAL_FILE, localRepos, MANAGER_TITLE, HANDBACK_LABEL, HERE, pack, promptPath, READY_LABEL, repos, config, type RepoConfig } from './config.ts'
+import { allRepos, flow, loadRepos, LOCAL_FILE, localRepos, HERE, pack, promptPath, repos, config, type RepoConfig } from './config.ts'
 import { faceSvg, tileOf } from './faces.ts'
 import { isAlive, readEvents, type FactoryEvent } from './state.ts'
 
@@ -190,7 +190,7 @@ function ticketOf(repo: RepoConfig, issue: GqlIssue, pr: GqlPr | undefined, even
   } else if (event?.kind === 'failed') {
     ticket.stage = 'stopped'
     ticket.note = event.detail
-  } else if (labels.includes(HANDBACK_LABEL)) {
+  } else if (labels.includes(config.labels.handBack)) {
     ticket.stage = 'needs-you'
     ticket.note = event?.kind === 'handback' ? event.detail : 'Labelled for a person.'
   } else if (issue.blockedBy?.nodes.some((b) => b.state === 'OPEN')) {
@@ -237,7 +237,7 @@ async function repoFeatures(key: string, repo: RepoConfig, me: string, events: F
     const itsPr = prByIssue.get(issue.number)
     known.set(`${key}#${issue.number}`, { title: issue.title, url: issue.url, card: cardOf(issue.parent?.body) ?? cardOf(issue.body), created: issue.createdAt, pr: itsPr && { url: itsPr.url, number: itsPr.number, opened: itsPr.createdAt, merged: itsPr.mergedAt, state: itsPr.state, checks: itsPr.commits.nodes[0]?.commit.statusCheckRollup?.state } })
     const isSpec = issue.subIssues.totalCount > 0
-    const onTheBelt = labels.includes(READY_LABEL) || labels.includes(HANDBACK_LABEL) || prByIssue.has(issue.number) || byIssue.has(issue.number) || issue.parent !== null
+    const onTheBelt = labels.includes(config.labels.ready) || labels.includes(config.labels.handBack) || prByIssue.has(issue.number) || byIssue.has(issue.number) || issue.parent !== null
     if (isSpec) {
       // A spec is the feature itself; its tickets attach to it below.
       const id = `${key}#${issue.number}`
@@ -294,8 +294,10 @@ interface Member {
 }
 
 const named = (id: string, seat: number) => config.names?.[id]?.[seat]
-const CREW: Member[] = [
-  { role: MANAGER_TITLE, id: 'manager', kind: 'manager', seat: 0, name: named('manager', 0) },
+/** What the manager role is called. Read each time, so a change on the Settings page shows at once. */
+const managerTitle = () => config.titles?.manager?.trim() || 'Manager'
+const crew = (): Member[] => [
+  { role: managerTitle(), id: 'manager', kind: 'manager', seat: 0, name: named('manager', 0) },
   ...flow.flatMap((s) => (s.kind === 'build' ? Array.from({ length: config.team.developers }, (_, i) => ({ role: `${s.role} ${i + 1}`, id: s.id, kind: s.kind, seat: i, name: named(s.id, i) })) : [{ role: s.role, id: s.id, kind: s.kind, seat: 0, name: named(s.id, 0) }]))
 ]
 
@@ -311,10 +313,10 @@ function roster(events: FactoryEvent[], features: Feature[]): Member[] {
     const t = tickets.get(`${e.repo}#${e.issue}`)
     const what = e.kind === 'planned' ? 'Planning' : e.kind === 'shipping' ? 'Opening the pull request for' : (flow.find((f) => f.id === e.stage)?.station ?? 'Working on')
     // The runner records the manager under a fixed key; the board shows the configured title.
-    busy.set(e.role === 'Manager' ? MANAGER_TITLE : e.role, { doing: `${what} #${e.issue}${(e.round ?? 1) > 1 ? `, round ${e.round}` : ''}`, ticket: { number: e.issue, title: t?.title, url: t?.url } })
+    busy.set(e.role === 'Manager' ? managerTitle() : e.role, { doing: `${what} #${e.issue}${(e.round ?? 1) > 1 ? `, round ${e.round}` : ''}`, ticket: { number: e.issue, title: t?.title, url: t?.url } })
   }
-  if (running && !busy.has(MANAGER_TITLE)) busy.set(MANAGER_TITLE, { doing: 'Running the line' })
-  return CREW.map((m) => ({ ...m, colour: tileOf(m.id, m.kind, m.seat), ...busy.get(m.role) }))
+  if (running && !busy.has(managerTitle())) busy.set(managerTitle(), { doing: 'Running the line' })
+  return crew().map((m) => ({ ...m, colour: tileOf(m.id, m.kind, m.seat), ...busy.get(m.role) }))
 }
 
 // ---------------------------------------------------------------------------
@@ -422,7 +424,7 @@ function roleInfo(id: string): object | undefined {
   if (id === 'manager') {
     return {
       id,
-      role: MANAGER_TITLE,
+      role: managerTitle(),
       about: 'This role has no prompt file. It decides which optional roles a ticket needs from the rules below, and its pass, send-back and hand-over rules are fixed in the runner.',
       rules: flow.filter((s) => s.optional).map((s) => ({ id: s.id, role: s.role, useWhen: s.useWhen ?? '', skipWhen: s.skipWhen ?? '' }))
     }
@@ -531,6 +533,96 @@ function removeRepo(key: string): string | undefined {
   return undefined
 }
 
+// ---------------------------------------------------------------------------
+// Settings: team size, model, labels and names, and the setup health check
+// ---------------------------------------------------------------------------
+
+const seats = () => [{ id: 'manager', role: 'Manager', count: 1 }, ...flow.map((s) => ({ id: s.id, role: s.role, count: s.kind === 'build' ? config.team.developers : 1 }))]
+
+function settings(): object {
+  return {
+    file: 'factory.config.json',
+    team: config.team,
+    model: config.model,
+    labels: config.labels,
+    managerTitle: config.titles?.manager ?? '',
+    names: seats().map((s) => ({ ...s, names: Array.from({ length: s.id === BUILD.id ? MAX_DEVELOPERS : 1 }, (_, i) => config.names?.[s.id]?.[i] ?? '') }))
+  }
+}
+
+/** One look is drawn per developer seat; more would repeat a face. */
+const MAX_DEVELOPERS = 4
+
+/** Save the settings into factory.config.json. Returns a refusal message, or undefined when saved. */
+function saveSettings(body: Record<string, unknown>): string | undefined {
+  const whole = (v: unknown, min: number, max: number) => (Number.isInteger(Number(v)) && Number(v) >= min && Number(v) <= max ? Number(v) : undefined)
+  const team = (body.team ?? {}) as Record<string, unknown>
+  const developers = whole(team.developers, 1, MAX_DEVELOPERS)
+  const sendBacks = whole(team.sendBacks, 0, 5)
+  const ticketsPerRun = whole(team.ticketsPerRun, 1, 20)
+  if (developers === undefined) return `Developers must be a whole number from 1 to ${MAX_DEVELOPERS}.`
+  if (sendBacks === undefined) return 'Send-backs must be a whole number from 0 to 5.'
+  if (ticketsPerRun === undefined) return 'Tickets per run must be a whole number from 1 to 20.'
+  const model = String(body.model ?? '').trim()
+  if (!/^[\w.[\]-]{1,60}$/.test(model)) return 'The model must be a model name such as sonnet, opus or haiku.'
+  const labels = (body.labels ?? {}) as Record<string, unknown>
+  const ready = String(labels.ready ?? '').trim()
+  const handBack = String(labels.handBack ?? '').trim()
+  const label = /^[^,\n]{1,50}$/
+  if (!label.test(ready) || !label.test(handBack)) return 'Each label needs a name of up to 50 characters, with no comma.'
+  if (ready === handBack) return 'The two labels must be different, or a handed-back ticket would be picked up again.'
+  const title = String(body.managerTitle ?? '').trim().slice(0, 40)
+  // Roles the form did not send keep the names they have.
+  const names: Record<string, string[]> = { ...config.names }
+  for (const [id, list] of Object.entries((body.names ?? {}) as Record<string, unknown>)) {
+    if (!seats().some((s) => s.id === id) || !Array.isArray(list)) continue
+    const clean = list.map((n) => String(n ?? '').trim().slice(0, 24))
+    while (clean.length && !clean.at(-1)) clean.pop()
+    if (clean.length) names[id] = clean
+    else delete names[id]
+  }
+  const raw = JSON.parse(readFileSync(CONFIG_FILE, 'utf8')) as Record<string, unknown>
+  const next = { team: { developers, sendBacks, ticketsPerRun }, model, labels: { ready, handBack }, names, titles: title ? { manager: title } : {} }
+  Object.assign(raw, next)
+  writeFileSync(CONFIG_FILE, `${JSON.stringify(raw, null, 2)}\n`)
+  Object.assign(config, next)
+  cache = undefined
+  return undefined
+}
+
+interface Check {
+  ok: boolean
+  what: string
+  fix?: string
+}
+
+/** Runs the same checks as `bun run setup`, without fixing anything, and returns them by section. */
+async function health(): Promise<object> {
+  let text = ''
+  try {
+    text = (await run(join(HERE, 'node_modules', '.bin', 'tsx'), [join(HERE, 'setup.ts')], { cwd: HERE, timeout: 120_000, maxBuffer: 4 * 1024 * 1024 })).stdout
+  } catch (error) {
+    // Setup exits with 1 when something is missing; its report is still on stdout.
+    text = (error as { stdout?: string }).stdout ?? ''
+    if (!text) return { error: `The check could not run: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}` }
+  }
+  const sections: { title: string; checks: Check[] }[] = []
+  let last: Check | undefined
+  for (const line of text.split('\n').slice(1)) {
+    const item = /^  (ok   |MISSING|fixed) +(.*)$/.exec(line)
+    if (item) {
+      last = { ok: item[1] !== 'MISSING', what: item[2]! }
+      sections.at(-1)?.checks.push(last)
+    } else if (/^ {10}\S/.test(line) && last && !last.ok) last.fix = `${last.fix ? `${last.fix}\n` : ''}${line.trim()}`
+    else if (/^\S/.test(line) && !/still need|Everything is in place|Last step|^Then:/.test(line)) {
+      sections.push({ title: line.trim(), checks: [] })
+      last = undefined
+    }
+  }
+  const all = sections.flatMap((s) => s.checks)
+  return { checkedAt: new Date().toISOString(), missing: all.filter((c) => !c.ok).length, total: all.length, sections: sections.filter((s) => s.checks.length) }
+}
+
 const own = (req: IncomingMessage) => [`127.0.0.1:${PORT}`, `localhost:${PORT}`].includes(req.headers.host ?? '')
 
 /** A page on another site must not be able to rewrite the prompts through the reader's browser. */
@@ -564,7 +656,7 @@ async function snapshot(): Promise<string> {
     }
   }
   features.sort((a, b) => b.updated.localeCompare(a.updated))
-  const body = JSON.stringify({ generatedAt: new Date().toISOString(), me, repos: Object.keys(repos), features, team: roster(events, features), managerTitle: MANAGER_TITLE, runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
+  const body = JSON.stringify({ generatedAt: new Date().toISOString(), me, repos: Object.keys(repos), features, team: roster(events, features), managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
   cache = { at: Date.now(), body }
   return body
 }
@@ -592,11 +684,24 @@ createServer(async (req, res) => {
       res.writeHead(tail === undefined ? 404 : 200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
       res.end(tail ?? 'No such log.')
     } else if (url.pathname === '/api/face') {
-      const member = CREW[Number(url.searchParams.get('i'))]
+      const member = crew()[Number(url.searchParams.get('i'))]
       if (!member) return void res.writeHead(404).end('No such team member.')
       const svg = faceSvg(member.id, member.kind, member.seat, url.searchParams.get('awake') === '1', url.searchParams.get('bare') === '1')
       res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-cache' })
       res.end(svg)
+    } else if (url.pathname === '/api/settings' && req.method === 'GET') {
+      res.writeHead(own(req) ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      res.end(JSON.stringify(own(req) ? settings() : { error: 'Not found.' }))
+    } else if (url.pathname === '/api/settings' && req.method === 'POST') {
+      if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
+      const refusal = saveSettings(await readBody(req))
+      res.writeHead(refusal ? 400 : 200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(refusal ? { error: refusal } : settings()))
+    } else if (url.pathname === '/api/health' && req.method === 'POST') {
+      // A POST from the page only: the check starts programs, so a stray link must not trigger it.
+      if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      res.end(JSON.stringify(await health()))
     } else if (url.pathname === '/api/repos' && req.method === 'GET') {
       res.writeHead(own(req) ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' })
       res.end(JSON.stringify(own(req) ? repoList() : { error: 'Not found.' }))
