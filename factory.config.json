@@ -5,9 +5,7 @@
     "ready": "ready-for-agent",
     "handBack": "ready-for-human"
   },
-  "connectors": [
-    "Radar9"
-  ],
+  "connectors": [],
   "team": {
     "developers": 2,
     "sendBacks": 2,

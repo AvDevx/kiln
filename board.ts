@@ -12,7 +12,7 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { cardOf } from './radar.ts'
-import { allRepos, flow, loadRepos, LOCAL_FILE, localRepos, HERE, pack, promptPath, repos, config, type RepoConfig } from './config.ts'
+import { allRepos, trackerOn, flow, loadRepos, LOCAL_FILE, localRepos, HERE, pack, promptPath, repos, config, type RepoConfig } from './config.ts'
 import { faceSvg, tileOf } from './faces.ts'
 import { isAlive, readEvents, type FactoryEvent } from './state.ts'
 
@@ -546,6 +546,8 @@ function settings(): object {
     model: config.model,
     labels: config.labels,
     managerTitle: config.titles?.manager ?? '',
+    // Kept in the local file, so one machine's tracker is not everyone's.
+    tracker: trackerOn(),
     names: seats().map((s) => ({ ...s, names: Array.from({ length: s.id === BUILD.id ? MAX_DEVELOPERS : 1 }, (_, i) => config.names?.[s.id]?.[i] ?? '') }))
   }
 }
@@ -586,6 +588,11 @@ function saveSettings(body: Record<string, unknown>): string | undefined {
   Object.assign(raw, next)
   writeFileSync(CONFIG_FILE, `${JSON.stringify(raw, null, 2)}\n`)
   Object.assign(config, next)
+  if (typeof body.tracker === 'boolean' && body.tracker !== trackerOn()) {
+    const local = existsSync(LOCAL_FILE) ? (JSON.parse(readFileSync(LOCAL_FILE, 'utf8')) as Record<string, unknown>) : {}
+    writeFileSync(LOCAL_FILE, `${JSON.stringify({ ...local, connectors: body.tracker ? ['Radar9'] : [] }, null, 2)}\n`)
+    loadRepos()
+  }
   cache = undefined
   return undefined
 }

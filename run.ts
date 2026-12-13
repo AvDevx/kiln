@@ -23,7 +23,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { claudeCode, createSandbox } from '@ai-hero/sandcastle'
 import { seatbelt } from '@ai-hero/sandcastle/sandboxes/seatbelt'
-import { allRepos, config, MANAGER_TITLE, flow, flowProblems, HANDBACK_LABEL, HERE, MODEL, pack, packDir, promptPath, READY_LABEL, repoOrFail, type RepoConfig, type Stage } from './config.ts'
+import { allRepos, trackerOn, config, MANAGER_TITLE, flow, flowProblems, HANDBACK_LABEL, HERE, MODEL, pack, packDir, promptPath, READY_LABEL, repoOrFail, type RepoConfig, type Stage } from './config.ts'
 import { Desk, planTicket } from './manager.ts'
 import { cardOf, updateRadar, type RadarGoal } from './radar.ts'
 import { record } from './state.ts'
@@ -216,14 +216,15 @@ function ticketContext(repo: RepoConfig, issue: Issue): { parentSpec: string; co
 }
 
 // ---------------------------------------------------------------------------
-// Radar9 updates. Started in the background so they never hold up a build;
+// Tracker (Radar9) updates, when one is connected. Started in the background so they never hold up a build;
 // the runner waits for them all before it exits.
 // ---------------------------------------------------------------------------
 
 const radarUpdates: Promise<void>[] = []
 
 function radar(card: string | undefined, goal: RadarGoal, facts: string[]): void {
-  if (!card) return
+  // The tracker is optional: with none connected, cards are simply not updated.
+  if (!card || !trackerOn()) return
   radarUpdates.push(updateRadar(card, goal, facts.map((f) => `- ${f}`).join('\n')).then((line) => console.log(`  ${line}`)))
 }
 

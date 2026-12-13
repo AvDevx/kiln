@@ -109,6 +109,8 @@
   .addrepo { margin: 4px 28px 28px; }
   .repo h3 { grid-column: 1 / -1; margin: 10px 0 -4px; font: 700 18px/1 var(--sign); color: var(--paint); }
   .repo form.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .repo .tick { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+  .repo .tick input { width: auto; margin: 0; }
   .repo .hint { margin: 10px 0 0; font-size: 13px; color: #8fa3b5; }
   .checks { margin: 12px 0 0; padding: 0; list-style: none; }
   .checks h3 { margin: 14px 0 4px; }
@@ -640,6 +642,9 @@ async function loadSettings(data) {
     input('model', 'Model', 'Used by every agent, for example sonnet or opus.', data.model),
     input('ready', 'Label: ready for an agent', 'Tickets with this label are picked up.', data.labels.ready),
     input('handBack', 'Label: handed back to you', 'Put on tickets the team could not finish.', data.labels.handBack),
+    el('h3', {}, 'Tracker'),
+    el('label', { class: 'wide' }, 'Radar9 cards', el('small', {}, 'Optional. When on, a feature started from a Radar9 card is kept in step: comments as the team works, and a move to In Review once its pull requests are merged. Needs the Radar9 connector on your Claude account. Saved for this machine only.'),
+      el('span', { class: 'tick' }, el('input', { type: 'checkbox', name: 'tracker', checked: data.tracker ? '' : null }), ' Update Radar9 cards')),
     el('h3', {}, 'Names'),
     input('managerTitle', 'Title of the manager role', 'Shown on the board and in pull requests. Empty means Manager.', data.managerTitle, { placeholder: 'Manager' }),
     data.names.flatMap((r) => r.names.map((n, i) => input('name:' + r.id + ':' + i, r.names.length > 1 ? r.role + ' ' + (i + 1) : r.role, r.names.length > 1 && i >= r.count ? 'Used when you have ' + (i + 1) + ' developers.' : 'First name on the board.', n))),
@@ -654,7 +659,7 @@ async function loadSettings(data) {
     }
     say('Saving…')
     const res = await fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
-      team: { developers: f.developers, sendBacks: f.sendBacks, ticketsPerRun: f.ticketsPerRun }, model: f.model, labels: { ready: f.ready, handBack: f.handBack }, managerTitle: f.managerTitle, names }) })
+      team: { developers: f.developers, sendBacks: f.sendBacks, ticketsPerRun: f.ticketsPerRun }, model: f.model, labels: { ready: f.ready, handBack: f.handBack }, managerTitle: f.managerTitle, tracker: 'tracker' in f, names }) })
     const out = await res.json()
     if (!res.ok) return say(out.error, 'bad')
     await loadSettings(out)

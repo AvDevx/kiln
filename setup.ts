@@ -11,7 +11,7 @@
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { allRepos, config, flow, flowProblems, HERE, pack, packDir, packSkills, pluginDir, repos, skillFile, unplaced } from './config.ts'
+import { allRepos, connectors, config, flow, flowProblems, HERE, pack, packDir, packSkills, pluginDir, repos, skillFile, unplaced } from './config.ts'
 
 const FIX = process.argv.includes('--fix')
 let failed = 0
@@ -86,9 +86,10 @@ const broken = flowProblems(flow, packDir)
 if (broken.length === 0) ok(`flow: ${flow.map((s) => s.station + (s.optional ? '?' : '')).join(' -> ')}`)
 else for (const b of broken) bad('flow', `${b}\nFix it in ${join(HERE, 'factory.config.json')}`)
 
-head('Connectors')
+head('Tracker (optional)')
 const mcp = tryRun('claude', ['mcp', 'list']) ?? ''
-for (const name of config.connectors) {
+if (connectors.length === 0) ok('none connected: the factory builds without one')
+for (const name of connectors) {
   const line = mcp.split('\n').find((l) => l.toLowerCase().includes(name.toLowerCase()))
   if (line && !/fail|needs auth|not connected/i.test(line)) ok(`${name} connector`)
   else bad(`${name} connector`, `Connect ${name} to your Claude account (claude.ai > Settings > Connectors), then check with: claude mcp list\nWithout it the factory still builds, but cannot update ${name} cards.`)

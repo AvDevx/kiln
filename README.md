@@ -10,13 +10,13 @@ It is built on [Sandcastle](https://github.com/mattpocock/sandcastle) and follow
 bun run feature web-app PROJ-123
 ```
 
-Starts a feature from a Radar9 card (or a quoted idea). Opens a Claude session in the repo that reads the card, grills you, and, once you confirm, writes the spec and tickets to GitHub and links them on the card. When you exit the session it lists the ready tickets and asks before building them.
+Starts a feature from a quoted idea, or from a tracker card if you have connected one (see Tracker). Opens a Claude session in the repo that grills you and, once you confirm, writes the spec and tickets to GitHub. When you exit the session it lists the ready tickets and asks before building them.
 
 ```bash
 bun run board
 ```
 
-Serves the board at http://127.0.0.1:4180: every feature, its Radar9 card, its tickets and which station it is on. It refreshes itself and changes nothing.
+Serves the board at http://127.0.0.1:4180: every feature, its tickets and which station it is on. It refreshes itself and changes nothing.
 
 ```bash
 bun run factory web-app
@@ -34,7 +34,7 @@ Shows which tickets it would pick up and which it would skip, and why. Starts no
 bun run factory web-app --sync
 ```
 
-Catches up on pull requests you merged: closes their tickets and updates Radar9. Every real run does this first.
+Catches up on pull requests you merged: closes their tickets and, with a tracker connected, updates its card. Every real run does this first.
 
 ```bash
 bun run factory web-app --check-sandbox
@@ -62,7 +62,7 @@ The roles, their order, which ones the manager may skip, and the team sizes all 
 
 ## The floor
 
-| Station | Who works | Radar9 card |
+| Station | Who works | Tracker card, if one is connected |
 |---|---|---|
 | 1. Grilling | You and Claude | Description written, moved to In Progress |
 | 2. Tickets cut | Claude | GitHub link added |
@@ -121,8 +121,8 @@ Then run `bun run factory <repo> --check-sandbox` once per repo.
 
 | File | Tracked | Holds |
 |---|---|---|
-| `factory.config.json` | Yes | The pack, the flow, team sizes, names, labels, model and connectors. The same on every machine. |
-| `factory.local.json` | No | The repos this machine works on: each one's GitHub name, checkout folder, base branch, install command and checks. It is not in git, so private repo names never reach GitHub. Copy `factory.local.example.json` to start. |
+| `factory.config.json` | Yes | The pack, the flow, team sizes, names, labels and model. The same on every machine. |
+| `factory.local.json` | No | The repos this machine works on: each one's GitHub name, checkout folder, base branch, install command and checks, plus whether a tracker is connected. It is not in git, so private repo names never reach GitHub. Copy `factory.local.example.json` to start. |
 | `.env` | No | The agent credential. |
 | `packs/<name>/pack.json` | Yes | The plugin a pack needs and the skills each prompt follows. |
 | `packs/<name>/prompts/` | Yes | The role prompts and the grilling prompt. |
@@ -185,9 +185,13 @@ The push skips the repo's git hooks on purpose. Hooks are files in the repo, so 
 
 Installed Claude Code plugins and skills are not available inside the sandbox, because they live in your home folder. The prompts carry the rules instead. The repo's own `CLAUDE.md` and `docs/agents/` are read, because they are in the working copy.
 
-## Radar9
+## Tracker (optional)
 
-The runner cannot call Radar9 itself; only a Claude session has that connector. Each card update is one short `claude -p` call on your machine, outside the sandbox, limited to a fixed list of Radar9 tools with no delete among them (`radar.ts`). A ticket belongs to a card when its body has a line `Radar9: PROJ-123`. Updates run in the background and never stop a build.
+The factory needs only GitHub. Features, specs and tickets are GitHub issues, and nothing else is required.
+
+If your team plans work in Radar9, the factory can keep a card in step with the feature built from it: comments as the team works, and a move to In Review once every pull request for the card is merged. It never moves a card to Done. This is off by default. Turn it on with the Tracker switch on the board's Settings page, or by adding `"connectors": ["Radar9"]` to `factory.local.json`; it needs the Radar9 connector on your Claude account.
+
+The runner cannot call Radar9 itself; only a Claude session has that connector. Each card update is one short `claude -p` call on your machine, outside the sandbox, limited to a fixed list of Radar9 tools with no delete among them (`radar.ts`). A ticket belongs to a card when its body has a line `Radar9: PROJ-123`; the grilling session adds that line when you start a feature from a card. Updates run in the background and never stop a build.
 
 ## Adding a repo
 

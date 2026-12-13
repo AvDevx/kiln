@@ -54,7 +54,8 @@ export interface FactoryConfig {
   pack: string
   model: string
   labels: { ready: string; handBack: string }
-  connectors: string[]
+  /** Trackers to keep in step, by connector name. Optional: only "Radar9" is supported. A machine can set its own in factory.local.json. */
+  connectors?: string[]
   team: { developers: number; sendBacks: number; ticketsPerRun: number }
   /** First names for the team, by 'manager' or flow stage id; one per seat. Shown on the board only. */
   names?: Record<string, string[]>
@@ -117,9 +118,15 @@ export const allRepos: Record<string, Partial<RepoConfig>> = {}
 /** The repos written in the local file only: the ones the board can edit. */
 export const localRepos: Record<string, Partial<RepoConfig>> = {}
 
-/** Read the repos again. The board calls this after it saves the local file. */
+/** The trackers this machine keeps in step: the local file's list if it has one, else the shared one. */
+export const connectors: string[] = []
+/** True when work is mirrored to a Radar9 card. Off unless a config file asks for it. */
+export const trackerOn = () => connectors.includes('Radar9')
+
+/** Read the local file again. The board calls this after it saves the file. */
 export function loadRepos(): void {
-  const local = existsSync(LOCAL_FILE) ? readJson<{ repos?: Record<string, Partial<RepoConfig>> }>(LOCAL_FILE, 'The local file') : {}
+  const local = existsSync(LOCAL_FILE) ? readJson<{ connectors?: string[]; repos?: Record<string, Partial<RepoConfig>> }>(LOCAL_FILE, 'The local file') : {}
+  connectors.splice(0, connectors.length, ...(local.connectors ?? config.connectors ?? []))
   for (const bag of [repos, allRepos, localRepos]) for (const key of Object.keys(bag)) delete bag[key]
   unplaced.length = 0
   Object.assign(localRepos, local.repos ?? {})
