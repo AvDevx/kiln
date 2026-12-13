@@ -1,8 +1,8 @@
 // Everything the factory can be told without editing code.
 //
-//   factory.config.json   tracked. The pack of skills, the flow, the team,
+//   kiln.config.json   tracked. The pack of skills, the flow, the team,
 //                         labels, model and repos. The same on every machine.
-//   factory.local.json    ignored. The repos this machine works on: each one's
+//   kiln.local.json    ignored. The repos this machine works on: each one's
 //                         settings and where its checkout is. Private repo
 //                         names stay here, out of git.
 //   packs/<name>/         the role prompts and the list of skills they follow.
@@ -64,7 +64,7 @@ export interface FactoryConfig {
   pack: string
   model: string
   labels: { ready: string; handBack: string }
-  /** A work tracker to keep in step with each feature. Optional. A machine can set its own in factory.local.json. */
+  /** A work tracker to keep in step with each feature. Optional. A machine can set its own in kiln.local.json. */
   tracker?: Tracker
   team: { developers: number; sendBacks: number; ticketsPerRun: number }
   /** First names for the team, by 'manager' or flow stage id; one per seat. Shown on the board only. */
@@ -72,7 +72,7 @@ export interface FactoryConfig {
   /** What a role is called on the board and in pull requests, by role id. Only 'manager' is read today. */
   titles?: Record<string, string>
   flow: Stage[]
-  /** Repos that are safe to name in git. Private ones go in factory.local.json instead. */
+  /** Repos that are safe to name in git. Private ones go in kiln.local.json instead. */
   repos?: Record<string, SharedRepo>
 }
 
@@ -113,11 +113,11 @@ export function flowProblems(flow: Stage[], packDir: string): string[] {
   return problems
 }
 
-export const config = readJson<FactoryConfig>(join(HERE, 'factory.config.json'), 'The factory config')
+export const config = readJson<FactoryConfig>(join(HERE, 'kiln.config.json'), 'The factory config')
 export const packDir = join(HERE, 'packs', config.pack)
 export const pack = readJson<Pack>(join(packDir, 'pack.json'), `The "${config.pack}" pack`)
 
-export const LOCAL_FILE = join(HERE, 'factory.local.json')
+export const LOCAL_FILE = join(HERE, 'kiln.local.json')
 
 /** Repos that have a folder on this machine. */
 export const repos: Record<string, RepoConfig> = {}
@@ -162,7 +162,7 @@ export const promptPath = (file: string) => join(packDir, 'prompts', file)
 export function repoOrFail(key: string): RepoConfig {
   const repo = repos[key]
   if (repo) return repo
-  const why = unplaced.includes(key) ? `"${key}" has no folder on this machine yet. Run: bun run setup` : `Unknown repo "${key}". Known repos: ${Object.keys(allRepos).join(', ') || 'none yet; add one to factory.local.json (see factory.local.example.json)'}`
+  const why = unplaced.includes(key) ? `"${key}" has no folder on this machine yet. Run: bun run setup` : `Unknown repo "${key}". Known repos: ${Object.keys(allRepos).join(', ') || 'none yet; add one to kiln.local.json (see kiln.local.example.json)'}`
   console.error(why)
   process.exit(1)
 }

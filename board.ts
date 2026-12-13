@@ -16,7 +16,7 @@ import { allRepos, tracker, flow, loadRepos, LOCAL_FILE, localRepos, HERE, pack,
 import { faceSvg, tileOf } from './faces.ts'
 import { isAlive, readEvents, type FactoryEvent } from './state.ts'
 
-const PORT = Number(process.env.FACTORY_BOARD_PORT ?? 4180)
+const PORT = Number(process.env.KILN_BOARD_PORT ?? 4180)
 const run = promisify(execFile)
 
 // How long a finished feature stays on the board.
@@ -410,7 +410,7 @@ function runs(events: FactoryEvent[]): Run[] {
 
 /** Output tags the runner reads. A prompt that drops one would break the line without any error. */
 const NEEDS: Record<string, string[]> = { note: ['<note>', '<blocked>'], build: ['<summary>', '<blocked>'], gate: ['<verdict>', '<findings>'] }
-const CONFIG_FILE = join(HERE, 'factory.config.json')
+const CONFIG_FILE = join(HERE, 'kiln.config.json')
 
 function git(args: string[]): string | undefined {
   try {
@@ -510,13 +510,13 @@ function saveRepo(body: Record<string, unknown>): string | undefined {
   const github = String(body.github ?? '').trim()
   const path = String(body.path ?? '').trim().replace(/\/+$/, '')
   const baseBranch = String(body.baseBranch ?? '').trim()
-  if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(key)) return 'The short name must be lowercase letters, digits and dashes, like "web-app". It is what you type after bun run factory.'
+  if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(key)) return 'The short name must be lowercase letters, digits and dashes, like "web-app". It is what you type after bun run kiln.'
   if (!/^[\w.-]+\/[\w.-]+$/.test(github)) return 'The GitHub repository must look like owner/name.'
   if (!path.startsWith('/')) return 'The folder must be a full path starting with /.'
   if (!existsSync(join(path, '.git'))) return `${path} is not a git checkout on this machine. Clone the repo first: gh repo clone ${github} ${path}`
   if (!/^[\w./-]+$/.test(baseBranch)) return 'The base branch is missing or has characters a branch name cannot have.'
   if (key !== was && key in allRepos) return `There is already a repo called "${key}".`
-  if (was && was !== key && was in (config.repos ?? {})) return `"${was}" is named in factory.config.json, so it cannot be renamed here.`
+  if (was && was !== key && was in (config.repos ?? {})) return `"${was}" is named in kiln.config.json, so it cannot be renamed here.`
   const next = { ...localRepos }
   if (was && was !== key) delete next[was]
   next[key] = { github, path, baseBranch, install: String(body.install ?? '').trim(), checks: lines(body.checks), copyToWorktree: lines(body.copyToWorktree), readOnlyFromCheckout: lines(body.readOnlyFromCheckout) }
@@ -526,7 +526,7 @@ function saveRepo(body: Record<string, unknown>): string | undefined {
 
 function removeRepo(key: string): string | undefined {
   if (!(key in localRepos)) return 'No such repo in the local file.'
-  if (key in (config.repos ?? {})) return `"${key}" is named in factory.config.json. Remove it there.`
+  if (key in (config.repos ?? {})) return `"${key}" is named in kiln.config.json. Remove it there.`
   const next = { ...localRepos }
   delete next[key]
   writeLocal(next)
@@ -541,7 +541,7 @@ const seats = () => [{ id: 'manager', role: 'Manager', count: 1 }, ...flow.map((
 
 function settings(): object {
   return {
-    file: 'factory.config.json',
+    file: 'kiln.config.json',
     team: config.team,
     model: config.model,
     labels: config.labels,
@@ -574,7 +574,7 @@ async function connectorList(): Promise<{ connector: string; name: string; conne
 /** One look is drawn per developer seat; more would repeat a face. */
 const MAX_DEVELOPERS = 4
 
-/** Save the settings into factory.config.json. Returns a refusal message, or undefined when saved. */
+/** Save the settings into kiln.config.json. Returns a refusal message, or undefined when saved. */
 async function saveSettings(body: Record<string, unknown>): Promise<string | undefined> {
   const whole = (v: unknown, min: number, max: number) => (Number.isInteger(Number(v)) && Number(v) >= min && Number(v) <= max ? Number(v) : undefined)
   const team = (body.team ?? {}) as Record<string, unknown>

@@ -3,7 +3,7 @@
 //
 //   bun run setup          check only; changes nothing
 //   bun run setup --fix    also apply the safe fixes: create .env and
-//                          factory.local.json from their templates, install
+//                          kiln.local.json from their templates, install
 //                          the pack's plugin, create missing labels
 //
 // It never writes credentials. Those you fill in yourself.
@@ -51,8 +51,8 @@ for (const [tool, how] of [
   if (tryRun('sh', ['-c', `command -v ${tool}`])) ok(tool)
   else bad(tool, how)
 }
-if (existsSync(join(HERE, 'node_modules', '@ai-hero', 'sandcastle'))) ok('factory dependencies installed')
-else bad('factory dependencies', `Run: cd ${HERE} && bun install`, () => tryRun('bun', ['install'], HERE) !== undefined)
+if (existsSync(join(HERE, 'node_modules', '@ai-hero', 'sandcastle'))) ok('Kiln dependencies installed')
+else bad('Kiln dependencies', `Run: cd ${HERE} && bun install`, () => tryRun('bun', ['install'], HERE) !== undefined)
 
 head('Logins')
 const me = tryRun('gh', ['api', 'user', '--jq', '.login'])
@@ -84,7 +84,7 @@ if (pluginDir()) {
 }
 const broken = flowProblems(flow, packDir)
 if (broken.length === 0) ok(`flow: ${flow.map((s) => s.station + (s.optional ? '?' : '')).join(' -> ')}`)
-else for (const b of broken) bad('flow', `${b}\nFix it in ${join(HERE, 'factory.config.json')}`)
+else for (const b of broken) bad('flow', `${b}\nFix it in ${join(HERE, 'kiln.config.json')}`)
 
 head('Tracker (optional)')
 const chosen = tracker()
@@ -96,14 +96,14 @@ else {
 }
 
 head('Repos')
-const localFile = join(HERE, 'factory.local.json')
+const localFile = join(HERE, 'kiln.local.json')
 if (unplaced.length) {
-  bad(`incomplete repos: ${unplaced.join(', ')}`, `Each repo needs at least "github" (owner/name) and "path" (its checkout on this machine) in ${localFile}. See factory.local.example.json.`)
+  bad(`incomplete repos: ${unplaced.join(', ')}`, `Each repo needs at least "github" (owner/name) and "path" (its checkout on this machine) in ${localFile}. See kiln.local.example.json.`)
 }
 if (Object.keys(allRepos).length === 0) {
-  bad('no repos yet', `Name the repos this machine works on in ${localFile}. Copy factory.local.example.json and edit it. That file is not in git, so private repo names stay off GitHub.`)
+  bad('no repos yet', `Name the repos this machine works on in ${localFile}. Copy kiln.local.example.json and edit it. That file is not in git, so private repo names stay off GitHub.`)
   if (FIX && !existsSync(localFile)) {
-    writeFileSync(localFile, readFileSync(join(HERE, 'factory.local.example.json'), 'utf8'))
+    writeFileSync(localFile, readFileSync(join(HERE, 'kiln.local.example.json'), 'utf8'))
     console.log(`  fixed created ${localFile} from the example; edit it before running`)
   }
 }
@@ -138,5 +138,5 @@ if (failed) {
   process.exit(1)
 }
 console.log('Everything is in place. Last step, once per repo (takes a few minutes):')
-for (const key of Object.keys(repos)) console.log(`  bun run factory ${key} --check-sandbox`)
+for (const key of Object.keys(repos)) console.log(`  bun run kiln ${key} --check-sandbox`)
 console.log('Then: bun run board, and bun run feature <repo> <card>.')

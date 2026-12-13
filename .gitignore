@@ -1,4 +1,4 @@
 node_modules
 .env
 state/
-factory.local.json
+kiln.local.json

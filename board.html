@@ -306,12 +306,12 @@
 </section>
 
 <section class="page" id="page-repos" hidden>
-  <p class="lede">The repositories this machine's factory works on. They are saved in <code>factory.local.json</code>, which is not in git, so private repo names stay on this machine.</p>
+  <p class="lede">The repositories this machine's factory works on. They are saved in <code>kiln.local.json</code>, which is not in git, so private repo names stay on this machine.</p>
   <div id="repos"></div>
 </section>
 
 <section class="page" id="page-settings" hidden>
-  <p class="lede">How the team is sized and named, and whether this machine is ready to run. Changes are saved in <code>factory.config.json</code> and apply to the next run.</p>
+  <p class="lede">How the team is sized and named, and whether this machine is ready to run. Changes are saved in <code>kiln.config.json</code> and apply to the next run.</p>
   <div id="settings"></div>
   <section class="repo" id="health">
     <header><h2>Setup health</h2><small>The same checks as bun run setup. Nothing is changed.</small><button type="button" class="main" id="healthrun">Run the checks</button></header>
@@ -476,7 +476,7 @@ function renderInsights(runs, flow, nameOf, colour) {
   document.getElementById('insightlede').textContent = runs.length
     ? 'Numbers to help you decide what to change. Based on ' + runs.length + (runs.length === 1 ? ' ticket' : ' tickets') + ', so read them as hints until there is more history.'
     : 'Numbers to help you decide what to change.'
-  if (!runs.length) return box.replaceChildren(el('p', { class: 'empty' }, 'No ticket has been through the factory yet. Run bun run factory and this page fills in.'))
+  if (!runs.length) return box.replaceChildren(el('p', { class: 'empty' }, 'No ticket has been through the factory yet. Run bun run kiln and this page fills in.'))
 
   const week = Date.now() - 7 * 86400000
   const firstPass = finished.filter((r) => r.sendBacks === 0).length
@@ -576,7 +576,7 @@ async function loadRepoPage(list) {
     const status = el('p', { role: 'status' })
     const say = (text, tone) => { status.textContent = text; status.className = tone ?? '' }
     const form = el('form', {},
-      field('key', 'Short name', 'What you type after bun run factory.', r.key, { placeholder: 'web-app' }),
+      field('key', 'Short name', 'What you type after bun run kiln.', r.key, { placeholder: 'web-app' }),
       field('github', 'GitHub repository', 'As owner/name.', r.github, { placeholder: 'acme/web-app' }),
       field('path', 'Folder on this machine', 'Full path to your checkout.', r.path, { placeholder: '/Users/you/code/web-app' }),
       field('baseBranch', 'Base branch', 'Agents branch from it and pull requests target it.', r.baseBranch),
@@ -635,7 +635,7 @@ async function loadSettings(data) {
     const picked = trackerPicker.value
     trackerNote.textContent = !picked ? 'No tracker. Features start from an idea you type.'
       : picked === current && data.tracker.limited ? 'The updater may only read, comment on and move cards in ' + data.tracker.name + '. It has no delete tool.'
-      : 'The updater is told to only read, comment on and move cards, and never to delete. For this tracker that is an instruction, not a hard limit: to enforce it, list the allowed tools under "tracker" in factory.local.json.'
+      : 'The updater is told to only read, comment on and move cards, and never to delete. For this tracker that is an instruction, not a hard limit: to enforce it, list the allowed tools under "tracker" in kiln.local.json.'
   }
   trackerPicker.addEventListener('change', explain)
   fetch('/api/connectors').then((r) => r.json()).then(({ connectors }) => {
@@ -849,7 +849,7 @@ function render(state) {
   document.body.classList.toggle('running', running > 0)
   document.getElementById('beltstate').textContent = running
     ? 'Belt running: ' + running + (running === 1 ? ' agent' : ' agents') + ' at work.'
-    : queued ? 'Belt stopped. ' + queued + (queued === 1 ? ' ticket is' : ' tickets are') + ' ready: start a run with bun run factory.' : 'Belt stopped. Start a feature with bun run feature.'
+    : queued ? 'Belt stopped. ' + queued + (queued === 1 ? ' ticket is' : ' tickets are') + ' ready: start a run with bun run kiln.' : 'Belt stopped. Start a feature with bun run feature.'
   renderPages(state)
   const errors = document.getElementById('errors')
   errors.style.display = state.errors.length ? 'block' : 'none'

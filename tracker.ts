@@ -1,7 +1,7 @@
 // Keeps a work tracker's cards in step with the factory. Optional.
 //
 // The tracker is whichever connector the user chose (Settings page, or
-// "tracker" in factory.local.json). The runner cannot call a connector itself:
+// "tracker" in kiln.local.json). The runner cannot call a connector itself:
 // only a Claude session has it. So each update is one short headless `claude`
 // call on this machine (outside the sandbox, with your own login), allowed to
 // use that connector's tools and nothing else.

@@ -1,8 +1,8 @@
 // The factory runner.
 //
-//   bun run factory <repo> [--dry-run] [--max <n>] [--issue <number>] [--retry]
-//   bun run factory <repo> --sync
-//   bun run factory <repo> --check-sandbox
+//   bun run kiln <repo> [--dry-run] [--max <n>] [--issue <number>] [--retry]
+//   bun run kiln <repo> --sync
+//   bun run kiln <repo> --check-sandbox
 //
 // For the chosen repo it finds open issues labelled ready-for-agent that are
 // assigned to you and unblocked, and puts a team on each, two tickets at a
@@ -63,7 +63,7 @@ function parseArgs(argv: string[]): Args {
     else fail(`Unexpected argument ${a}`)
   }
   if (!args.repoKey) {
-    fail(`Usage: bun run factory <repo> [--dry-run] [--max <n>] [--issue <number>] [--retry]\n       bun run factory <repo> --sync\n       bun run factory <repo> --check-sandbox\nRepos: ${Object.keys(allRepos).join(', ')}`)
+    fail(`Usage: bun run kiln <repo> [--dry-run] [--max <n>] [--issue <number>] [--retry]\n       bun run kiln <repo> --sync\n       bun run kiln <repo> --check-sandbox\nRepos: ${Object.keys(allRepos).join(', ')}`)
   }
   return args
 }
@@ -319,14 +319,14 @@ function openSandbox(repo: RepoConfig, branch: string, setup: string) {
 // checks fail here on untouched code, an agent could never make them pass.
 async function checkSandbox(repo: RepoConfig): Promise<boolean> {
   const branch = 'agent/sandbox-check'
-  const logName = '.factory-sandbox-check.log'
+  const logName = '.kiln-sandbox-check.log'
   const worktree = worktreeFor(repo, branch)
-  const steps = [repo.install, ...repo.checks, 'command -v claude', 'echo FACTORY-CHECK-OK']
+  const steps = [repo.install, ...repo.checks, 'command -v claude', 'echo KILN-CHECK-OK']
   let ok = false
   try {
     const sandbox = await openSandbox(repo, branch, `( ${steps.join(' && ')} ) > ${logName} 2>&1; true`)
     const log = readFileSync(join(sandbox.worktreePath, logName), 'utf8')
-    ok = log.includes('FACTORY-CHECK-OK')
+    ok = log.includes('KILN-CHECK-OK')
     if (!ok) console.log(log.split('\n').slice(-40).join('\n'))
     await sandbox.close()
   } finally {
@@ -515,7 +515,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     '',
     '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
   ].join('\n')
-  const bodyFile = join(tmpdir(), `factory-pr-${process.pid}-${issue.number}.md`)
+  const bodyFile = join(tmpdir(), `kiln-pr-${process.pid}-${issue.number}.md`)
   writeFileSync(bodyFile, body)
   const create = ['pr', 'create', '--repo', repo.github, '--base', repo.baseBranch, '--head', branch, '--title', issue.title, '--body-file', bodyFile]
   // Draft pull requests are not available on every GitHub plan.
@@ -537,7 +537,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
 const args = parseArgs(process.argv.slice(2))
 const repo = repoOrFail(args.repoKey)
 const broken = flowProblems(flow, packDir)
-if (broken.length) fail(`The flow in factory.config.json has problems:\n${broken.map((b) => `  - ${b}`).join('\n')}`)
+if (broken.length) fail(`The flow in kiln.config.json has problems:\n${broken.map((b) => `  - ${b}`).join('\n')}`)
 if (!existsSync(join(repo.path, '.git'))) fail(`${repo.path} is not a git checkout`)
 
 console.log(`Kiln: ${args.repoKey} (${repo.github}), base ${repo.baseBranch}, label ${READY_LABEL}, assigned to you`)

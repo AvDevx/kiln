@@ -19,25 +19,25 @@ bun run board
 Serves the board at http://127.0.0.1:4180: every feature, its tickets and which station it is on. It refreshes itself and changes nothing.
 
 ```bash
-bun run factory web-app
+bun run kiln web-app
 ```
 
 Builds up to three ready tickets, two at a time, then stops. `--max 5` changes the limit. `--issue 42` restricts it to one ticket. `--retry` discards the empty branch a stopped run left behind.
 
 ```bash
-bun run factory web-app --dry-run
+bun run kiln web-app --dry-run
 ```
 
 Shows which tickets it would pick up and which it would skip, and why. Starts no agent and changes nothing.
 
 ```bash
-bun run factory web-app --sync
+bun run kiln web-app --sync
 ```
 
 Catches up on pull requests you merged: closes their tickets and, with a tracker connected, updates its card. Every real run does this first.
 
 ```bash
-bun run factory web-app --check-sandbox
+bun run kiln web-app --check-sandbox
 ```
 
 Runs the repo's install and check commands inside the sandbox, with no agent. Run this when you add a repo or change its checks.
@@ -46,7 +46,7 @@ Runs the repo's install and check commands inside the sandbox, with no agent. Ru
 
 | Role | Count | Job | Writes |
 |---|---|---|---|
-| Manager (shown as "Assistant to the manager", set under `titles` in `factory.config.json`) | 1 | Decides whether a ticket needs the designer and tester, sends work back, opens the pull request, hands over to you | Nothing |
+| Manager (shown as "Assistant to the manager", set under `titles` in `kiln.config.json`) | 1 | Decides whether a ticket needs the designer and tester, sends work back, opens the pull request, hands over to you | Nothing |
 | Designer | 1 | Works out how to build it and leaves a design note | Nothing |
 | Developer | 2 | Builds test-first, following the design; answers feedback | Code and tests |
 | Reviewer | 1 | Checks the code against the ticket and the repo's standards; gives a verdict | Small fixes |
@@ -58,7 +58,7 @@ Runs the repo's install and check commands inside the sandbox, with no agent. Ru
 - **Handoff notes.** Each role's note goes to the next role and into the pull request: summary, how the team handled it, review, test evidence, design.
 - **Cost.** Up to five agent sessions per ticket, plus two or three per send-back.
 
-The roles, their order, which ones the manager may skip, and the team sizes all come from `factory.config.json`. The role prompts come from the pack it names. The manager is `manager.ts`.
+The roles, their order, which ones the manager may skip, and the team sizes all come from `kiln.config.json`. The role prompts come from the pack it names. The manager is `manager.ts`.
 
 ## The floor
 
@@ -81,21 +81,21 @@ The runner never moves a card to Done. That stays with a person.
 
 | Page | Address | What it answers |
 |---|---|---|
-| Floor | `#floor` | Where is each feature right now? The belt and its stations, which come from the flow in `factory.config.json`, with the crew as a thin strip. |
+| Floor | `#floor` | Where is each feature right now? The belt and its stations, which come from the flow in `kiln.config.json`, with the crew as a thin strip. |
 | Team | `#team` | Who is doing what, and how has their work gone? One card per member with their numbers. |
 | Insights | `#insights` | What should I change? Where the time goes per ticket, how many tickets passed without a send-back, send-backs by check, the manager's skip decisions and how they turned out, and tickets the team could not finish. |
 | Runs | `#runs` | What happened on one ticket? Each stage with who did it, how long it took, the verdict, the session size and its log. |
-| Repos | `#repos` | Which repositories does the factory work on? Add, change or remove one: its GitHub name, checkout folder, base branch, install command and checks. Saves go to `factory.local.json`, and the runner uses them on its next run. A repo is refused unless its folder is a git checkout on this machine. |
-| Settings | `#settings` | How is the team sized and named, and is this machine ready? Change the number of developers, send-backs allowed, tickets per run, the model, the two labels, the manager's title and everyone's first name. Saves go to `factory.config.json`. "Run the checks" runs the same checks as `bun run setup`, without changing anything, and shows how to fix whatever is missing. |
+| Repos | `#repos` | Which repositories does the factory work on? Add, change or remove one: its GitHub name, checkout folder, base branch, install command and checks. Saves go to `kiln.local.json`, and the runner uses them on its next run. A repo is refused unless its folder is a git checkout on this machine. |
+| Settings | `#settings` | How is the team sized and named, and is this machine ready? Change the number of developers, send-backs allowed, tickets per run, the model, the two labels, the manager's title and everyone's first name. Saves go to `kiln.config.json`. "Run the checks" runs the same checks as `bun run setup`, without changing anything, and shows how to fix whatever is missing. |
 
 On the Team page:
 
 - **Click a team member** to read and rewrite that role's prompt. Saving writes the pack's prompt file, and the change applies the next time that role starts on a ticket. The editor refuses a prompt that drops the output tags the runner depends on, and can go back to the last committed version.
-- **Click the manager** to edit when each optional role is brought in or skipped. That writes `useWhen` and `skipWhen` in `factory.config.json`.
+- **Click the manager** to edit when each optional role is brought in or skipped. That writes `useWhen` and `skipWhen` in `kiln.config.json`.
 
 Edits made on the board are ordinary file changes: review them with `git diff` and commit the ones you want to keep. The board only accepts saves from its own page on this machine.
 
-The characters are DiceBear's Notionists style by Zoish (CC0), drawn on this machine from the installed package, so the board fetches nothing from the internet. Each role's look is set in `faces.ts`; first names are under `names` in `factory.config.json`.
+The characters are DiceBear's Notionists style by Zoish (CC0), drawn on this machine from the installed package, so the board fetches nothing from the internet. Each role's look is set in `faces.ts`; first names are under `names` in `kiln.config.json`.
 
 ### Where the numbers come from
 
@@ -113,23 +113,23 @@ bun run setup          # checks everything, changes nothing
 bun run setup --fix    # also applies the safe fixes
 ```
 
-Setup checks, and tells you how to fix: the tools (git, bun, gh, claude), your GitHub login, the agent credential, the pack's plugin and each skill it uses, the flow, the connectors, and for each repo its folder, base branch, labels and agent-skills config. `--fix` creates `.env` and `factory.local.json` from templates, installs the plugin and creates missing labels. It never writes a credential: you paste the token from `claude setup-token` into `.env` yourself.
+Setup checks, and tells you how to fix: the tools (git, bun, gh, claude), your GitHub login, the agent credential, the pack's plugin and each skill it uses, the flow, the connectors, and for each repo its folder, base branch, labels and agent-skills config. `--fix` creates `.env` and `kiln.local.json` from templates, installs the plugin and creates missing labels. It never writes a credential: you paste the token from `claude setup-token` into `.env` yourself.
 
-Then run `bun run factory <repo> --check-sandbox` once per repo.
+Then run `bun run kiln <repo> --check-sandbox` once per repo.
 
 ## Configuration
 
 | File | Tracked | Holds |
 |---|---|---|
-| `factory.config.json` | Yes | The pack, the flow, team sizes, names, labels and model. The same on every machine. |
-| `factory.local.json` | No | The repos this machine works on: each one's GitHub name, checkout folder, base branch, install command and checks, plus which tracker, if any, is connected. It is not in git, so private repo names never reach GitHub. Copy `factory.local.example.json` to start. |
+| `kiln.config.json` | Yes | The pack, the flow, team sizes, names, labels and model. The same on every machine. |
+| `kiln.local.json` | No | The repos this machine works on: each one's GitHub name, checkout folder, base branch, install command and checks, plus which tracker, if any, is connected. It is not in git, so private repo names never reach GitHub. Copy `kiln.local.example.json` to start. |
 | `.env` | No | The agent credential. |
 | `packs/<name>/pack.json` | Yes | The plugin a pack needs and the skills each prompt follows. |
 | `packs/<name>/prompts/` | Yes | The role prompts and the grilling prompt. |
 
 ### The flow
 
-`flow` in `factory.config.json` is the list of stages a ticket goes through, in order. The runner, the manager and the board all read it.
+`flow` in `kiln.config.json` is the list of stages a ticket goes through, in order. The runner, the manager and the board all read it.
 
 - `kind`: `note` (writes a handoff note before any code, in a `<note>` tag), `build` (writes the code; exactly one), or `gate` (gives a `pass` or `changes` verdict after the build).
 - `optional`: the manager may skip it, guided by `useWhen` and `skipWhen`.
@@ -155,7 +155,7 @@ A pack is a way of working: a plugin of skills plus role prompts written from th
 
 The grilling session runs on your machine and uses the installed skills directly. The sandboxed agents cannot reach your plugins, so their prompts carry the skills' rules in their own text. After a plugin update, reread the skills and update the prompts; setup tells you when the installed version differs from the one the pack was written against.
 
-To use a different method, copy `packs/mattpocock` to a new folder, rewrite `pack.json` and the prompts, and set `"pack"` in `factory.config.json`. Prompts must keep the output tags: `<note>`, `<summary>`, `<verdict>`, `<findings>`, `<blocked>`.
+To use a different method, copy `packs/mattpocock` to a new folder, rewrite `pack.json` and the prompts, and set `"pack"` in `kiln.config.json`. Prompts must keep the output tags: `<note>`, `<summary>`, `<verdict>`, `<findings>`, `<blocked>`.
 
 ## What happens to one issue
 
@@ -191,7 +191,7 @@ The factory needs only GitHub. Features, specs and tickets are GitHub issues, an
 
 If you plan work in a tracker, the factory can keep a card there in step with the feature built from it. It adds a comment when the team starts and when a pull request opens, and moves the card to review once every pull request for it is merged. It never moves a card to a finished status and never deletes anything.
 
-Any tracker works if it has a connector on your Claude account. Choose it under Work tracker on the board's Settings page, which lists your connected connectors, or set it by hand in `factory.local.json`:
+Any tracker works if it has a connector on your Claude account. Choose it under Work tracker on the board's Settings page, which lists your connected connectors, or set it by hand in `kiln.local.json`:
 
 ```json
 "tracker": { "name": "Linear", "connector": "claude.ai Linear" }
@@ -209,7 +209,7 @@ How it works, and its limits:
 
 ## Adding a repo
 
-Add it on the board's Repos page, or by hand under `repos` in `factory.local.json` following `factory.local.example.json`. Then run `bun run setup`, `--check-sandbox` and `--dry-run`. The runner adds `.sandcastle/` to the repo's local `.git/info/exclude` on first use.
+Add it on the board's Repos page, or by hand under `repos` in `kiln.local.json` following `kiln.local.example.json`. Then run `bun run setup`, `--check-sandbox` and `--dry-run`. The runner adds `.sandcastle/` to the repo's local `.git/info/exclude` on first use.
 
 ## Things to know
 

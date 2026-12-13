@@ -57,7 +57,7 @@ const code = await new Promise<number>((resolve) => {
 record({ repo: repoKey, kind: 'grilled', card })
 if (code !== 0) fail(`\nThe Claude session ended with code ${code}. Nothing was built.`)
 
-console.log('\nFactory: the session ended. Tickets that are ready to build:\n')
+console.log('\nKiln: the session ended. Tickets that are ready to build:\n')
 const tsx = join(HERE, 'node_modules', '.bin', 'tsx')
 const runner = join(HERE, 'run.ts')
 const preview = spawnSync(tsx, [runner, repoKey, '--dry-run'], { cwd: HERE, encoding: 'utf8' })
@@ -69,7 +69,7 @@ const rl = createInterface({ input: process.stdin, output: process.stdout })
 const answer = (await rl.question('\nBuild these now? Each ticket takes several minutes. [y/N] ')).trim().toLowerCase()
 rl.close()
 if (answer !== 'y' && answer !== 'yes') {
-  console.log(`Not building. Run it later with: bun run factory ${repoKey}`)
+  console.log(`Not building. Run it later with: bun run kiln ${repoKey}`)
   process.exit(0)
 }
 const build = spawnSync(tsx, [runner, repoKey], { cwd: HERE, stdio: 'inherit' })

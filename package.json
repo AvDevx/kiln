@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "factory": "tsx run.ts",
+    "kiln": "tsx run.ts",
     "feature": "tsx feature.ts",
     "board": "tsx board.ts",
     "typecheck": "tsc --noEmit",
