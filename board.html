@@ -29,7 +29,6 @@
   /* ---- Header: the shift board ---- */
   header.top { display: flex; align-items: center; gap: 18px; padding: 22px 28px 16px; flex-wrap: wrap; }
   h1 { margin: 0; font: 700 34px/1 var(--sign); letter-spacing: 0.01em; color: #fff; }
-  #meta { color: #8fa3b5; font-size: 12px; margin: -8px 28px 14px; }
   .pages { display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: var(--rivet); border: 1px solid var(--steel); }
   .pages a { padding: 7px 16px 5px; border-radius: 7px; font: 700 18px/1 var(--sign); color: #a9bac9; }
   .pages a:hover { text-decoration: none; color: #fff; }
@@ -123,11 +122,6 @@
   code { font: 12px ui-monospace, Menlo, monospace; padding: 1px 5px; border-radius: 4px; background: #0a1016; }
   @media (max-width: 720px) { .repo form { grid-template-columns: 1fr; } }
   .empty { margin: 0 28px; padding: 28px; border: 1px dashed var(--steel); border-radius: 10px; color: #8fa3b5; text-align: center; }
-  .counters { margin-left: auto; display: flex; gap: 10px; flex-wrap: wrap; }
-  .counter { display: flex; align-items: baseline; gap: 8px; padding: 6px 12px 5px; border-radius: 6px; background: var(--rivet); border: 1px solid var(--steel); }
-  .counter b { font: 700 24px/1 var(--sign); font-variant-numeric: tabular-nums; color: #fff; }
-  .counter span { font-size: 12px; color: #8fa3b5; }
-  .counter.on b { color: var(--go); } .counter.wait b { color: var(--you); }
   #errors { margin: 0 28px 12px; padding: 10px 12px; border-radius: 6px; background: #4a1b17; color: #ffc9c4; display: none; white-space: pre-wrap; }
 
   /* ---- The line: belt on top, stations hanging under it ---- */
@@ -287,9 +281,7 @@
   <nav class="pages" aria-label="Pages">
     <a href="#floor">Floor</a><a href="#team">Team</a><a href="#insights">Insights</a><a href="#runs">Runs</a><a href="#repos">Repos</a><a href="#settings">Settings</a>
   </nav>
-  <div class="counters" id="counters"></div>
 </header>
-<p id="meta">Opening the shutters…</p>
 <div id="errors" role="alert"></div>
 
 <section class="page" id="page-floor">
@@ -853,20 +845,12 @@ function render(state) {
 
   const tickets = state.features.flatMap((f) => f.tickets)
   const running = tickets.filter((t) => RUNNING.includes(t.stage)).length
-  const waiting = tickets.filter((t) => t.stage === 'pr-open' || t.stage === 'needs-you').length
-  const grilling = state.features.filter((f) => f.station === 'grilling').length
   const queued = tickets.filter((t) => t.stage === 'queued').length
   document.body.classList.toggle('running', running > 0)
   document.getElementById('beltstate').textContent = running
     ? 'Belt running: ' + running + (running === 1 ? ' agent' : ' agents') + ' at work.'
     : queued ? 'Belt stopped. ' + queued + (queued === 1 ? ' ticket is' : ' tickets are') + ' ready: start a run with bun run factory.' : 'Belt stopped. Start a feature with bun run feature.'
   renderPages(state)
-  const counter = (n, label, cls) => el('div', { class: 'counter ' + (n ? cls : '') }, el('b', {}, String(n)), el('span', {}, label))
-  document.getElementById('counters').replaceChildren(
-    counter(running, running === 1 ? 'agent working' : 'agents working', 'on'),
-    counter(waiting + grilling, 'waiting for you', 'wait'),
-    counter(state.features.filter((f) => f.station === 'merged').length, 'shipped this week', ''))
-  document.getElementById('meta').textContent = state.method + '. ' + state.repos.join(', ') + ', tickets assigned to ' + state.me + '. Checked at ' + new Date(state.generatedAt).toLocaleTimeString() + '.'
   const errors = document.getElementById('errors')
   errors.style.display = state.errors.length ? 'block' : 'none'
   errors.textContent = state.errors.join('\n')
