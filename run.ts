@@ -25,7 +25,7 @@ import { claudeCode, createSandbox } from '@ai-hero/sandcastle'
 import { seatbelt } from '@ai-hero/sandcastle/sandboxes/seatbelt'
 import { allRepos, trackerOn, config, MANAGER_TITLE, flow, flowProblems, HANDBACK_LABEL, HERE, MODEL, pack, packDir, promptPath, READY_LABEL, repoOrFail, type RepoConfig, type Stage } from './config.ts'
 import { Desk, planTicket } from './manager.ts'
-import { cardOf, updateRadar, type RadarGoal } from './radar.ts'
+import { cardOf, updateTracker, type TrackerGoal } from './tracker.ts'
 import { record } from './state.ts'
 
 const AGENT_KEYS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']
@@ -124,7 +124,7 @@ interface Issue {
   title: string
   body: string
   url: string
-  /** Radar9 card this ticket belongs to, if its body names one. */
+  /** Tracker card this ticket belongs to, if its body names one. */
   card?: string
 }
 
@@ -216,16 +216,16 @@ function ticketContext(repo: RepoConfig, issue: Issue): { parentSpec: string; co
 }
 
 // ---------------------------------------------------------------------------
-// Tracker (Radar9) updates, when one is connected. Started in the background so they never hold up a build;
+// Tracker updates, when one is connected. Started in the background so they never hold up a build;
 // the runner waits for them all before it exits.
 // ---------------------------------------------------------------------------
 
-const radarUpdates: Promise<void>[] = []
+const trackerUpdates: Promise<void>[] = []
 
-function radar(card: string | undefined, goal: RadarGoal, facts: string[]): void {
+function track(card: string | undefined, goal: TrackerGoal, facts: string[]): void {
   // The tracker is optional: with none connected, cards are simply not updated.
   if (!card || !trackerOn()) return
-  radarUpdates.push(updateRadar(card, goal, facts.map((f) => `- ${f}`).join('\n')).then((line) => console.log(`  ${line}`)))
+  trackerUpdates.push(updateTracker(card, goal, facts.map((f) => `- ${f}`).join('\n')).then((line) => console.log(`  ${line}`)))
 }
 
 // ---------------------------------------------------------------------------
@@ -277,9 +277,9 @@ function syncMerged(repoKey: string, repo: RepoConfig, dryRun: boolean): void {
   for (const [card, facts] of closedCards) {
     const stillOpen = open.filter((i) => !closedNow.has(i.number) && cardOf(i.body) === card)
     if (stillOpen.length === 0) {
-      radar(card, 'in-review', [...facts, 'Every GitHub ticket for this card is now merged and closed.', 'A person merged each pull request after reviewing it.'])
+      track(card, 'in-review', [...facts, 'Every GitHub ticket for this card is now merged and closed.', 'A person merged each pull request after reviewing it.'])
     } else {
-      radar(card, 'comment', [...facts, `Still open for this card: ${stillOpen.map((i) => `#${i.number} ${i.title}`).join('; ')}`])
+      track(card, 'comment', [...facts, `Still open for this card: ${stillOpen.map((i) => `#${i.number} ${i.title}`).join('; ')}`])
     }
   }
 }
@@ -387,7 +387,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   const teamLine = optional.map((s) => `${s.role.toLowerCase()} ${used(s) ? 'assigned' : 'skipped'}`).join(', ') || 'whole team assigned'
   record({ repo: repoKey, kind: 'planned', issue: issue.number, role: 'Manager', detail: `${teamLine}. ${plan.why}` })
   say(`manager: ${teamLine}. ${plan.why}`)
-  radar(issue.card, 'in-progress', [`The factory team started on GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, `${MANAGER_TITLE}'s plan: ${teamLine}. ${plan.why}`])
+  track(issue.card, 'in-progress', [`The factory team started on GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, `${MANAGER_TITLE}'s plan: ${teamLine}. ${plan.why}`])
 
   const sandbox = await gitDesk.use(async () => {
     if (tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path) !== undefined) {
@@ -425,7 +425,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   const giveUp = (reason: string, log?: string) => {
     handBack(repo, issue, reason, log)
     record({ repo: repoKey, kind: 'handback', issue: issue.number, role: 'Manager', detail: reason })
-    radar(issue.card, 'comment', [`The factory team could not finish GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, `Reason: ${reason}`, `The ticket was moved to ${HANDBACK_LABEL} and needs a person.`])
+    track(issue.card, 'comment', [`The factory team could not finish GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, `Reason: ${reason}`, `The ticket was moved to ${HANDBACK_LABEL} and needs a person.`])
     return 'handed back to a person'
   }
 
@@ -523,10 +523,10 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   record({ repo: repoKey, kind: 'pr', issue: issue.number, role: 'Manager', detail: url })
   if (unresolved) {
     sh('gh', ['issue', 'edit', String(issue.number), '--repo', repo.github, '--remove-label', READY_LABEL, '--add-label', HANDBACK_LABEL])
-    radar(issue.card, 'comment', [`The factory team opened a pull request for GitHub ticket #${issue.number} "${issue.title}" that is NOT ready to merge: ${url}`, unresolved.split('\n')[0]!, `The ticket was moved to ${HANDBACK_LABEL} and needs a person.`])
+    track(issue.card, 'comment', [`The factory team opened a pull request for GitHub ticket #${issue.number} "${issue.title}" that is NOT ready to merge: ${url}`, unresolved.split('\n')[0]!, `The ticket was moved to ${HANDBACK_LABEL} and needs a person.`])
     return `${url} (not ready: needs a person)`
   }
-  radar(issue.card, 'comment', [`Pull request opened for GitHub ticket #${issue.number} "${issue.title}": ${url}`, `Team: ${teamLine}. Sent back ${sendBacks.length} time(s).`, 'It was built and checked by agents and has not been checked by a person.', `It is waiting for a person to review and merge it into ${repo.baseBranch}.`])
+  track(issue.card, 'comment', [`Pull request opened for GitHub ticket #${issue.number} "${issue.title}": ${url}`, `Team: ${teamLine}. Sent back ${sendBacks.length} time(s).`, 'It was built and checked by agents and has not been checked by a person.', `It is waiting for a person to review and merge it into ${repo.baseBranch}.`])
   return url
 }
 
@@ -554,7 +554,7 @@ if (args.checkSandbox) {
 const me = sh('gh', ['api', 'user', '--jq', '.login'])
 syncMerged(args.repoKey, repo, args.dryRun)
 if (args.sync) {
-  await Promise.all(radarUpdates)
+  await Promise.all(trackerUpdates)
   process.exit(0)
 }
 
@@ -570,7 +570,7 @@ if (args.dryRun) {
   process.exit(0)
 }
 if (batch.length === 0) {
-  await Promise.all(radarUpdates)
+  await Promise.all(trackerUpdates)
   process.exit(0)
 }
 
@@ -602,5 +602,5 @@ async function developer(worker: number): Promise<void> {
   }
 }
 await Promise.all(Array.from({ length: Math.min(PARALLEL, batch.length) }, (_, i) => developer(i + 1)))
-await Promise.all(radarUpdates)
+await Promise.all(trackerUpdates)
 process.exit(failures > 0 ? 1 : 0)

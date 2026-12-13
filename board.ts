@@ -11,8 +11,8 @@ import { createServer, type IncomingMessage } from 'node:http'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { cardOf } from './radar.ts'
-import { allRepos, trackerOn, flow, loadRepos, LOCAL_FILE, localRepos, HERE, pack, promptPath, repos, config, type RepoConfig } from './config.ts'
+import { cardOf, toolsLimited } from './tracker.ts'
+import { allRepos, tracker, flow, loadRepos, LOCAL_FILE, localRepos, HERE, pack, promptPath, repos, config, type RepoConfig } from './config.ts'
 import { faceSvg, tileOf } from './faces.ts'
 import { isAlive, readEvents, type FactoryEvent } from './state.ts'
 
@@ -547,16 +547,35 @@ function settings(): object {
     labels: config.labels,
     managerTitle: config.titles?.manager ?? '',
     // Kept in the local file, so one machine's tracker is not everyone's.
-    tracker: trackerOn(),
+    tracker: tracker() ? { ...tracker(), limited: toolsLimited(tracker()!) } : null,
     names: seats().map((s) => ({ ...s, names: Array.from({ length: s.id === BUILD.id ? MAX_DEVELOPERS : 1 }, (_, i) => config.names?.[s.id]?.[i] ?? '') }))
   }
+}
+
+let connectorCache: { at: number; list: { connector: string; name: string; connected: boolean }[] } | undefined
+
+/** The connectors on the user's Claude account, from `claude mcp list`. Names only: addresses are dropped. */
+async function connectorList(): Promise<{ connector: string; name: string; connected: boolean }[]> {
+  if (connectorCache && Date.now() - connectorCache.at < 60_000) return connectorCache.list
+  let text = ''
+  try {
+    text = (await run('claude', ['mcp', 'list'], { timeout: 60_000, maxBuffer: 1024 * 1024 })).stdout
+  } catch (error) {
+    text = (error as { stdout?: string }).stdout ?? ''
+  }
+  const list = text.split('\n').flatMap((line) => {
+    const m = /^([^:]{1,80}): .* - (.*)$/.exec(line.trim())
+    return m ? [{ connector: m[1]!.trim(), name: m[1]!.trim().replace(/^claude\.ai\s+/, ''), connected: /connected/i.test(m[2]!) && !/not connected|fail|needs auth/i.test(m[2]!) }] : []
+  })
+  connectorCache = { at: Date.now(), list }
+  return list
 }
 
 /** One look is drawn per developer seat; more would repeat a face. */
 const MAX_DEVELOPERS = 4
 
 /** Save the settings into factory.config.json. Returns a refusal message, or undefined when saved. */
-function saveSettings(body: Record<string, unknown>): string | undefined {
+async function saveSettings(body: Record<string, unknown>): Promise<string | undefined> {
   const whole = (v: unknown, min: number, max: number) => (Number.isInteger(Number(v)) && Number(v) >= min && Number(v) <= max ? Number(v) : undefined)
   const team = (body.team ?? {}) as Record<string, unknown>
   const developers = whole(team.developers, 1, MAX_DEVELOPERS)
@@ -583,14 +602,18 @@ function saveSettings(body: Record<string, unknown>): string | undefined {
     if (clean.length) names[id] = clean
     else delete names[id]
   }
+  const pickedConnector = String(body.tracker ?? '').trim()
+  if (pickedConnector && pickedConnector !== tracker()?.connector && !(await connectorList()).some((c) => c.connector === pickedConnector && c.connected)) return `"${pickedConnector}" is not a connected connector on your Claude account. Connect it first (claude.ai > Settings > Connectors).`
   const raw = JSON.parse(readFileSync(CONFIG_FILE, 'utf8')) as Record<string, unknown>
   const next = { team: { developers, sendBacks, ticketsPerRun }, model, labels: { ready, handBack }, names, titles: title ? { manager: title } : {} }
   Object.assign(raw, next)
   writeFileSync(CONFIG_FILE, `${JSON.stringify(raw, null, 2)}\n`)
   Object.assign(config, next)
-  if (typeof body.tracker === 'boolean' && body.tracker !== trackerOn()) {
+  if ('tracker' in body && pickedConnector !== (tracker()?.connector ?? '')) {
     const local = existsSync(LOCAL_FILE) ? (JSON.parse(readFileSync(LOCAL_FILE, 'utf8')) as Record<string, unknown>) : {}
-    writeFileSync(LOCAL_FILE, `${JSON.stringify({ ...local, connectors: body.tracker ? ['Radar9'] : [] }, null, 2)}\n`)
+    // null means none on this machine; a name is the connector's own name without the "claude.ai " prefix.
+    const next = pickedConnector ? { name: pickedConnector.replace(/^claude\.ai\s+/, ''), connector: pickedConnector } : null
+    writeFileSync(LOCAL_FILE, `${JSON.stringify({ ...local, tracker: next }, null, 2)}\n`)
     loadRepos()
   }
   cache = undefined
@@ -699,9 +722,12 @@ createServer(async (req, res) => {
     } else if (url.pathname === '/api/settings' && req.method === 'GET') {
       res.writeHead(own(req) ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' })
       res.end(JSON.stringify(own(req) ? settings() : { error: 'Not found.' }))
+    } else if (url.pathname === '/api/connectors' && req.method === 'GET') {
+      res.writeHead(own(req) ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      res.end(JSON.stringify(own(req) ? { connectors: await connectorList() } : { error: 'Not found.' }))
     } else if (url.pathname === '/api/settings' && req.method === 'POST') {
       if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
-      const refusal = saveSettings(await readBody(req))
+      const refusal = await saveSettings(await readBody(req))
       res.writeHead(refusal ? 400 : 200, { 'content-type': 'application/json' })
       res.end(JSON.stringify(refusal ? { error: refusal } : settings()))
     } else if (url.pathname === '/api/health' && req.method === 'POST') {

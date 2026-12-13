@@ -109,8 +109,8 @@
   .addrepo { margin: 4px 28px 28px; }
   .repo h3 { grid-column: 1 / -1; margin: 10px 0 -4px; font: 700 18px/1 var(--sign); color: var(--paint); }
   .repo form.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .repo .tick { display: flex; align-items: center; gap: 8px; font-weight: 400; }
-  .repo .tick input { width: auto; margin: 0; }
+  .repo select { display: block; width: 100%; max-width: 420px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--steel); background: #0a1016; color: #e3ecf4; font: 13px/1.4 var(--body); }
+  .repo select + small { margin-top: 6px; }
   .repo .hint { margin: 10px 0 0; font-size: 13px; color: #8fa3b5; }
   .checks { margin: 12px 0 0; padding: 0; list-style: none; }
   .checks h3 { margin: 14px 0 4px; }
@@ -634,6 +634,25 @@ async function loadSettings(data) {
     el('input', { name, value: String(value ?? ''), type: o.number ? 'number' : 'text', min: o.min, max: o.max, spellcheck: 'false', autocomplete: 'off', placeholder: o.placeholder ?? '' }))
   const status = el('p', { role: 'status' })
   const say = (text, tone) => { status.textContent = text; status.className = tone ?? '' }
+  // The tracker is any connector on the user's Claude account. The list arrives a moment after the page.
+  const current = data.tracker?.connector ?? ''
+  const option = (value, label, o = {}) => el('option', { value, selected: value === current ? '' : null, disabled: o.disabled ? '' : null }, label)
+  const trackerPicker = el('select', { name: 'tracker' }, option('', 'None: GitHub only'), current && option(current, data.tracker.name))
+  const trackerNote = el('small', {}, 'Looking up the connectors on your Claude account…')
+  const explain = () => {
+    const picked = trackerPicker.value
+    trackerNote.textContent = !picked ? 'No tracker. Features start from an idea you type.'
+      : picked === current && data.tracker.limited ? 'The updater may only read, comment on and move cards in ' + data.tracker.name + '. It has no delete tool.'
+      : 'The updater is told to only read, comment on and move cards, and never to delete. For this tracker that is an instruction, not a hard limit: to enforce it, list the allowed tools under "tracker" in factory.local.json.'
+  }
+  trackerPicker.addEventListener('change', explain)
+  fetch('/api/connectors').then((r) => r.json()).then(({ connectors }) => {
+    trackerPicker.replaceChildren(option('', 'None: GitHub only'),
+      ...connectors.filter((c) => c.connected || c.connector === current).map((c) => option(c.connector, c.name + (c.connected ? '' : ' (not connected)'))),
+      ...(current && !connectors.some((c) => c.connector === current) ? [option(current, data.tracker.name + ' (not found on your account)')] : []))
+    explain()
+    if (!connectors.length) trackerNote.textContent = 'No connectors found. Add one at claude.ai > Settings > Connectors, then reload.'
+  }).catch(() => { trackerNote.textContent = 'Could not list your connectors. Is the claude command installed?' })
   const form = el('form', { class: 'three' },
     el('h3', {}, 'Team'),
     input('developers', 'Developers', 'How many tickets are built at once. 1 to 4.', data.team.developers, { number: true, min: 1, max: 4 }),
@@ -643,8 +662,9 @@ async function loadSettings(data) {
     input('ready', 'Label: ready for an agent', 'Tickets with this label are picked up.', data.labels.ready),
     input('handBack', 'Label: handed back to you', 'Put on tickets the team could not finish.', data.labels.handBack),
     el('h3', {}, 'Tracker'),
-    el('label', { class: 'wide' }, 'Radar9 cards', el('small', {}, 'Optional. When on, a feature started from a Radar9 card is kept in step: comments as the team works, and a move to In Review once its pull requests are merged. Needs the Radar9 connector on your Claude account. Saved for this machine only.'),
-      el('span', { class: 'tick' }, el('input', { type: 'checkbox', name: 'tracker', checked: data.tracker ? '' : null }), ' Update Radar9 cards')),
+    el('label', { class: 'wide' }, 'Work tracker', el('small', {}, 'Optional. The factory needs only GitHub. If you plan work in a tracker, choose its connector and a feature started from one of its cards is kept in step: a comment when the team starts, when a pull request opens, and a move to review once everything is merged. Saved for this machine only.'),
+      trackerPicker,
+      trackerNote),
     el('h3', {}, 'Names'),
     input('managerTitle', 'Title of the manager role', 'Shown on the board and in pull requests. Empty means Manager.', data.managerTitle, { placeholder: 'Manager' }),
     data.names.flatMap((r) => r.names.map((n, i) => input('name:' + r.id + ':' + i, r.names.length > 1 ? r.role + ' ' + (i + 1) : r.role, r.names.length > 1 && i >= r.count ? 'Used when you have ' + (i + 1) + ' developers.' : 'First name on the board.', n))),
@@ -659,7 +679,7 @@ async function loadSettings(data) {
     }
     say('Saving…')
     const res = await fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
-      team: { developers: f.developers, sendBacks: f.sendBacks, ticketsPerRun: f.ticketsPerRun }, model: f.model, labels: { ready: f.ready, handBack: f.handBack }, managerTitle: f.managerTitle, tracker: 'tracker' in f, names }) })
+      team: { developers: f.developers, sendBacks: f.sendBacks, ticketsPerRun: f.ticketsPerRun }, model: f.model, labels: { ready: f.ready, handBack: f.handBack }, managerTitle: f.managerTitle, tracker: f.tracker, names }) })
     const out = await res.json()
     if (!res.ok) return say(out.error, 'bad')
     await loadSettings(out)

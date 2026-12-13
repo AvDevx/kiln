@@ -50,12 +50,22 @@ export interface RepoConfig extends SharedRepo {
   path: string
 }
 
+/** A work tracker, reached through a connector on the user's Claude account. */
+export interface Tracker {
+  /** What people call it, for example "Linear". Used in prompts and messages. */
+  name: string
+  /** The connector as `claude mcp list` names it, for example "claude.ai Linear". */
+  connector: string
+  /** Tool names the updater may use. Leave out to allow the connector's whole tool set. */
+  tools?: string[]
+}
+
 export interface FactoryConfig {
   pack: string
   model: string
   labels: { ready: string; handBack: string }
-  /** Trackers to keep in step, by connector name. Optional: only "Radar9" is supported. A machine can set its own in factory.local.json. */
-  connectors?: string[]
+  /** A work tracker to keep in step with each feature. Optional. A machine can set its own in factory.local.json. */
+  tracker?: Tracker
   team: { developers: number; sendBacks: number; ticketsPerRun: number }
   /** First names for the team, by 'manager' or flow stage id; one per seat. Shown on the board only. */
   names?: Record<string, string[]>
@@ -118,15 +128,19 @@ export const allRepos: Record<string, Partial<RepoConfig>> = {}
 /** The repos written in the local file only: the ones the board can edit. */
 export const localRepos: Record<string, Partial<RepoConfig>> = {}
 
-/** The trackers this machine keeps in step: the local file's list if it has one, else the shared one. */
-export const connectors: string[] = []
-/** True when work is mirrored to a Radar9 card. Off unless a config file asks for it. */
-export const trackerOn = () => connectors.includes('Radar9')
+let chosen: Tracker | undefined
+/** The tracker this machine keeps in step, if any: the local file's choice, else the shared one. Off unless a config file names one. */
+export const tracker = (): Tracker | undefined => chosen
+export const trackerOn = () => chosen !== undefined
+/** The prefix Claude gives a connector's tools: "claude.ai Linear" becomes mcp__claude_ai_Linear. */
+export const toolPrefix = (connector: string) => `mcp__${connector.trim().replace(/[^A-Za-z0-9_-]/g, '_')}`
 
 /** Read the local file again. The board calls this after it saves the file. */
 export function loadRepos(): void {
-  const local = existsSync(LOCAL_FILE) ? readJson<{ connectors?: string[]; repos?: Record<string, Partial<RepoConfig>> }>(LOCAL_FILE, 'The local file') : {}
-  connectors.splice(0, connectors.length, ...(local.connectors ?? config.connectors ?? []))
+  const local = existsSync(LOCAL_FILE) ? readJson<{ tracker?: Tracker | null; repos?: Record<string, Partial<RepoConfig>> }>(LOCAL_FILE, 'The local file') : {}
+  // null in the local file means "none on this machine", even if the shared file names one.
+  const pick = local.tracker === undefined ? config.tracker : local.tracker
+  chosen = pick?.name && pick.connector ? pick : undefined
   for (const bag of [repos, allRepos, localRepos]) for (const key of Object.keys(bag)) delete bag[key]
   unplaced.length = 0
   Object.assign(localRepos, local.repos ?? {})

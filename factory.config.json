@@ -5,7 +5,6 @@
     "ready": "ready-for-agent",
     "handBack": "ready-for-human"
   },
-  "connectors": [],
   "team": {
     "developers": 2,
     "sendBacks": 2,
