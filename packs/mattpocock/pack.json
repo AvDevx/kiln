@@ -1,0 +1,18 @@
+{
+  "name": "mattpocock",
+  "title": "Matt Pocock skills",
+  "about": "Grill until nothing is assumed, cut tracer-bullet tickets, build test-first through agreed seams, review on two separate axes, and show evidence in the pull request.",
+  "plugin": { "name": "mattpocock-skills", "marketplace": "claude-plugins-official", "testedVersion": "1.3.1" },
+  "repoSetupSkill": "setup-matt-pocock-skills",
+  "start": {
+    "prompt": "start.md",
+    "invokes": ["grilling", "domain-modeling"],
+    "reads": { "TO_SPEC": "engineering/to-spec", "TO_TICKETS": "engineering/to-tickets" }
+  },
+  "prompts": {
+    "design.md": { "follows": ["codebase-design", "domain-modeling", "tdd"], "note": "Names the seams the developer will test at, standing in for the step where tdd confirms them with a person." },
+    "implement.md": { "follows": ["implement", "tdd"], "note": "Red before green, one vertical slice at a time, at the designer's seams. Refactoring is left to review, as tdd says." },
+    "review.md": { "follows": ["code-review", "pr"], "note": "Two axes, Standards and Spec, reported separately, with the smell baseline as judgement calls. Also writes Merge Danger." },
+    "test.md": { "follows": ["tdd", "pr"], "note": "Not a role in the skills. Built from tdd's rules for a test worth keeping and pr's rule that evidence is executed, not asserted." }
+  }
+}

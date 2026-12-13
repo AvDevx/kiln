@@ -1,0 +1,560 @@
+// The factory board: a local page showing every feature and its station.
+//
+//   bun run board            then open http://127.0.0.1:4180
+//
+// Read-only. It combines GitHub (issues, their parents, pull requests),
+// through your gh login, with the factory's own record of what is running.
+
+import { execFile, execFileSync } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { createServer, type IncomingMessage } from 'node:http'
+import { dirname, join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { cardOf } from './radar.ts'
+import { flow, MANAGER_TITLE, HANDBACK_LABEL, HERE, pack, promptPath, READY_LABEL, repos, config, type RepoConfig } from './config.ts'
+import { faceSvg, tileOf } from './faces.ts'
+import { isAlive, readEvents, type FactoryEvent } from './state.ts'
+
+const PORT = Number(process.env.FACTORY_BOARD_PORT ?? 4180)
+const run = promisify(execFile)
+
+// How long a finished feature stays on the board.
+const KEEP_DONE_DAYS = 7
+
+/** 'grilling', 'tickets', one id per stage of the configured flow, 'your-review' or 'merged'. */
+export type Station = string
+
+const BUILD = flow.find((s) => s.kind === 'build')!
+const STATIONS = [
+  { id: 'grilling', title: 'Grilling', about: 'You and Claude, talking it through', empty: 'No one in the hot seat' },
+  { id: 'tickets', title: 'Tickets cut', about: 'Written up, waiting for a run', empty: 'Nothing waiting' },
+  ...flow.map((s) => ({ id: s.id, title: s.station, about: s.about, empty: s.empty })),
+  { id: 'your-review', title: 'Your review', about: 'Pull requests waiting for you', empty: 'Nothing needs you' },
+  { id: 'merged', title: 'Shipped', about: 'Merged in the last 7 days', empty: 'Nothing shipped yet' }
+]
+
+type TicketStage =
+  | 'queued' // ready, waiting for a run
+  | 'blocked' // waiting on another ticket
+  | 'not-yours' // ready but not assigned to you
+  | 'starting' // the manager is planning it and the sandbox is being set up
+  | 'working' // a role has it; `at` says which flow stage
+  | 'waiting' // between stages, in line for the next role
+  | 'shipping'
+  | 'stopped' // a run died partway
+  | 'needs-you' // handed back to a person
+  | 'pr-open'
+  | 'merged'
+  | 'closed' // closed without a factory pull request
+
+interface Ticket {
+  number: number
+  title: string
+  url: string
+  stage: TicketStage
+  note?: string
+  /** Who has it right now, and which pass. */
+  role?: string
+  round?: number
+  /** The flow stage it is at, and that stage's name. */
+  at?: string
+  label?: string
+  /** The manager's plan for this ticket. */
+  plan?: string
+  pr?: { number: number; url: string; checks?: string }
+  /** Run logs that exist on this machine for the ticket. */
+  logs?: { label: string; path: string }[]
+}
+
+interface Feature {
+  id: string
+  repo: string
+  title: string
+  url?: string
+  card?: string
+  station: Station
+  note?: string
+  tickets: Ticket[]
+  updated: string
+}
+
+const QUERY = `query($o:String!,$n:String!){repository(owner:$o,name:$n){
+  issues(first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
+    number title state url createdAt updatedAt closedAt body
+    labels(first:20){nodes{name}} assignees(first:5){nodes{login}}
+    parent{number title url body} subIssues(first:1){totalCount}
+    blockedBy(first:10){nodes{number state}}
+  }}
+  pullRequests(first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
+    number state url headRefName createdAt mergedAt commits(last:1){nodes{commit{statusCheckRollup{state}}}}
+  }}
+}}`
+
+interface GqlIssue {
+  number: number
+  title: string
+  state: 'OPEN' | 'CLOSED'
+  url: string
+  createdAt: string
+  updatedAt: string
+  closedAt: string | null
+  body: string
+  labels: { nodes: { name: string }[] }
+  assignees: { nodes: { login: string }[] }
+  parent: { number: number; title: string; url: string; body: string } | null
+  subIssues: { totalCount: number }
+  blockedBy?: { nodes: { number: number; state: string }[] }
+}
+
+interface GqlPr {
+  number: number
+  state: 'OPEN' | 'CLOSED' | 'MERGED'
+  url: string
+  headRefName: string
+  createdAt: string
+  mergedAt: string | null
+  commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] }
+}
+
+async function gh(args: string[]): Promise<string> {
+  const { stdout } = await run('gh', args, { maxBuffer: 32 * 1024 * 1024 })
+  return stdout.trim()
+}
+
+async function fetchRepo(repo: RepoConfig): Promise<{ issues: GqlIssue[]; prs: GqlPr[] }> {
+  const [owner, name] = repo.github.split('/') as [string, string]
+  const call = (query: string) => gh(['api', 'graphql', '-f', `query=${query}`, '-f', `o=${owner}`, '-f', `n=${name}`])
+  let raw: string
+  try {
+    raw = await call(QUERY)
+  } catch {
+    // Issue dependencies are not on every GitHub plan; ask again without them.
+    raw = await call(QUERY.replace(/blockedBy\(first:10\)\{nodes\{number state\}\}/, ''))
+  }
+  const data = (JSON.parse(raw) as { data: { repository: { issues: { nodes: GqlIssue[] }; pullRequests: { nodes: GqlPr[] } } } }).data.repository
+  return { issues: data.issues.nodes, prs: data.pullRequests.nodes }
+}
+
+function latestBy<K>(events: FactoryEvent[], key: (e: FactoryEvent) => K | undefined): Map<K, FactoryEvent> {
+  const map = new Map<K, FactoryEvent>()
+  for (const e of events) {
+    const k = key(e)
+    if (k !== undefined) map.set(k, e)
+  }
+  return map
+}
+
+/** Stage ids from before the flow was configurable. */
+const OLD_LOGS: Record<string, string> = { implement: 'Build' }
+
+function logsFor(repo: RepoConfig, issue: number): { label: string; path: string }[] {
+  const dir = join(repo.path, '.sandcastle', 'logs')
+  if (!existsSync(dir)) return []
+  const logs: { label: string; path: string; at: number }[] = []
+  for (const file of readdirSync(dir)) {
+    const m = new RegExp(`^agent-issue-${issue}-([a-z][a-z0-9]*)-${issue}(?:-r(\\d+))?\\.log$`).exec(file)
+    if (!m) continue
+    const path = join(dir, file)
+    logs.push({ label: `${flow.find((f) => f.id === m[1])?.station ?? OLD_LOGS[m[1]!] ?? m[1]} log${m[2] ? ` (round ${m[2]})` : ''}`, path, at: statSync(path).mtimeMs })
+  }
+  return logs.sort((a, b) => a.at - b.at).map(({ label, path }) => ({ label, path }))
+}
+
+const WORKING: Record<string, TicketStage> = { planned: 'starting', stage: 'working', staged: 'waiting', shipping: 'shipping' }
+
+/** What GitHub knows about each ticket, kept for the run history. */
+const known = new Map<string, { title: string; url: string; card?: string; created: string; pr?: { url: string; number: number; opened: string; merged: string | null; state: string; checks?: string } }>()
+
+function ticketOf(repo: RepoConfig, issue: GqlIssue, pr: GqlPr | undefined, event: FactoryEvent | undefined, plan: FactoryEvent | undefined, me: string): Ticket {
+  const labels = issue.labels.nodes.map((l) => l.name)
+  const ticket: Ticket = { number: issue.number, title: issue.title, url: issue.url, stage: 'queued' }
+  const logs = logsFor(repo, issue.number)
+  if (logs.length) ticket.logs = logs
+  if (pr) ticket.pr = { number: pr.number, url: pr.url, checks: pr.commits.nodes[0]?.commit.statusCheckRollup?.state }
+  const running = event && event.kind in WORKING
+  if (plan?.detail) ticket.plan = plan.detail
+
+  if (pr?.state === 'MERGED') ticket.stage = 'merged'
+  else if (issue.state === 'CLOSED') ticket.stage = 'closed'
+  else if (pr?.state === 'OPEN') ticket.stage = 'pr-open'
+  else if (running && isAlive(event.pid)) {
+    ticket.stage = WORKING[event.kind]!
+    ticket.role = event.role
+    ticket.round = event.round
+    const at = flow.find((f) => f.id === event.stage)
+    if (at) Object.assign(ticket, { at: at.id, label: at.station })
+  } else if (running) {
+    ticket.stage = 'stopped'
+    ticket.note = `The run stopped ${event.kind === 'stage' ? `at ${flow.find((f) => f.id === event.stage)?.station ?? event.stage}` : event.kind === 'planned' ? 'while starting' : 'while opening the pull request'}. Start it again with --retry.`
+  } else if (event?.kind === 'failed') {
+    ticket.stage = 'stopped'
+    ticket.note = event.detail
+  } else if (labels.includes(HANDBACK_LABEL)) {
+    ticket.stage = 'needs-you'
+    ticket.note = event?.kind === 'handback' ? event.detail : 'Labelled for a person.'
+  } else if (issue.blockedBy?.nodes.some((b) => b.state === 'OPEN')) {
+    ticket.stage = 'blocked'
+    ticket.note = `Waiting on ${issue.blockedBy.nodes.filter((b) => b.state === 'OPEN').map((b) => `#${b.number}`).join(', ')}`
+  } else if (!issue.assignees.nodes.some((a) => a.login === me)) {
+    ticket.stage = 'not-yours'
+    ticket.note = issue.assignees.nodes.length ? `Assigned to ${issue.assignees.nodes.map((a) => a.login).join(', ')}` : 'Not assigned to anyone'
+  }
+  return ticket
+}
+
+function stationOf(tickets: Ticket[]): Station {
+  const stages = tickets.map((t) => t.stage)
+  const live = stages.filter((s) => s !== 'merged' && s !== 'closed')
+  if (live.length === 0) return 'merged'
+  // The furthest-back station with someone working decides where the card sits.
+  const at = new Set(tickets.filter((t) => t.stage === 'working' || t.stage === 'waiting').map((t) => t.at))
+  if (stages.includes('starting')) at.add(flow[0]!.id)
+  if (stages.includes('shipping')) at.add(flow.at(-1)!.id)
+  const first = flow.find((f) => at.has(f.id))
+  if (first) return first.id
+  if (live.every((s) => s === 'pr-open')) return 'your-review'
+  const started = stages.some((s) => ['pr-open', 'merged', 'stopped', 'needs-you'].includes(s))
+  return started ? BUILD.id : 'tickets'
+}
+
+async function repoFeatures(key: string, repo: RepoConfig, me: string, events: FactoryEvent[]): Promise<Feature[]> {
+  const { issues, prs } = await fetchRepo(repo)
+  const mine = events.filter((e) => e.repo === key)
+  const byIssue = latestBy(mine, (e) => e.issue)
+  const planByIssue = latestBy(mine.filter((e) => e.kind === 'planned'), (e) => e.issue)
+  const prByIssue = new Map<number, GqlPr>()
+  for (const pr of prs) {
+    const m = /^agent\/issue-(\d+)$/.exec(pr.headRefName)
+    // The list is newest first; keep the newest pull request per ticket.
+    if (m && !prByIssue.has(Number(m[1]))) prByIssue.set(Number(m[1]), pr)
+  }
+
+  const features = new Map<string, Feature>()
+  const cutoff = Date.now() - KEEP_DONE_DAYS * 86_400_000
+  for (const issue of issues) {
+    const labels = issue.labels.nodes.map((l) => l.name)
+    const itsPr = prByIssue.get(issue.number)
+    known.set(`${key}#${issue.number}`, { title: issue.title, url: issue.url, card: cardOf(issue.parent?.body) ?? cardOf(issue.body), created: issue.createdAt, pr: itsPr && { url: itsPr.url, number: itsPr.number, opened: itsPr.createdAt, merged: itsPr.mergedAt, state: itsPr.state, checks: itsPr.commits.nodes[0]?.commit.statusCheckRollup?.state } })
+    const isSpec = issue.subIssues.totalCount > 0
+    const onTheBelt = labels.includes(READY_LABEL) || labels.includes(HANDBACK_LABEL) || prByIssue.has(issue.number) || byIssue.has(issue.number) || issue.parent !== null
+    if (isSpec) {
+      // A spec is the feature itself; its tickets attach to it below.
+      const id = `${key}#${issue.number}`
+      const f = features.get(id)
+      if (!f) features.set(id, { id, repo: key, title: issue.title, url: issue.url, card: cardOf(issue.body), station: 'tickets', tickets: [], updated: issue.updatedAt })
+      continue
+    }
+    if (!onTheBelt) continue
+    const parent = issue.parent
+    const id = `${key}#${parent?.number ?? issue.number}`
+    let feature = features.get(id)
+    if (!feature) {
+      feature = { id, repo: key, title: parent?.title ?? issue.title, url: parent?.url ?? issue.url, card: cardOf(parent?.body) ?? cardOf(issue.body), station: 'tickets', tickets: [], updated: issue.updatedAt }
+      features.set(id, feature)
+    }
+    feature.tickets.push(ticketOf(repo, issue, prByIssue.get(issue.number), byIssue.get(issue.number), planByIssue.get(issue.number), me))
+    if (issue.updatedAt > feature.updated) feature.updated = issue.updatedAt
+  }
+
+  const out: Feature[] = []
+  const cardsOnBelt = new Set<string>()
+  for (const f of features.values()) {
+    f.tickets.sort((a, b) => a.number - b.number)
+    f.station = f.tickets.length ? stationOf(f.tickets) : 'tickets'
+    if (f.tickets.length === 0) f.note = 'The spec is written; no tickets yet.'
+    if (f.card) cardsOnBelt.add(f.card)
+    if (f.station === 'merged' && Date.parse(f.updated) < cutoff) continue
+    out.push(f)
+  }
+
+  // Features still being grilled have no issue yet; they exist only in the
+  // factory's own record.
+  for (const e of latestBy(mine.filter((x) => x.kind === 'grilling' || x.kind === 'grilled'), (x) => x.card).values()) {
+    const card = e.card!
+    if (cardsOnBelt.has(card) || Date.parse(e.ts) < cutoff) continue
+    const open = e.kind === 'grilling' && isAlive(e.pid)
+    out.push({ id: `${key}:${card}`, repo: key, title: card, card: /^[A-Z][A-Z0-9]*-\d+$/.test(card) ? card : undefined, station: 'grilling', note: open ? 'A grilling session is open.' : 'The grilling session ended without publishing tickets.', tickets: [], updated: e.ts })
+  }
+  return out
+}
+
+interface Member {
+  role: string
+  /** First name from the config, if one is set. */
+  name?: string
+  /** 'manager', or the id of the flow stage this member works at. Used to open their prompt. */
+  id: string
+  /** Which character to draw: 'manager', or the stage's kind when its id has no drawing of its own. */
+  kind: string
+  /** Which of several people in the same role (0 for the first). */
+  seat: number
+  doing?: string
+  ticket?: { number: number; title?: string; url?: string }
+}
+
+const named = (id: string, seat: number) => config.names?.[id]?.[seat]
+const CREW: Member[] = [
+  { role: MANAGER_TITLE, id: 'manager', kind: 'manager', seat: 0, name: named('manager', 0) },
+  ...flow.flatMap((s) => (s.kind === 'build' ? Array.from({ length: config.team.developers }, (_, i) => ({ role: `${s.role} ${i + 1}`, id: s.id, kind: s.kind, seat: i, name: named(s.id, i) })) : [{ role: s.role, id: s.id, kind: s.kind, seat: 0, name: named(s.id, 0) }]))
+]
+
+/** What each member of the team is doing right now, from the live runs. */
+function roster(events: FactoryEvent[], features: Feature[]): Member[] {
+  const tickets = new Map(features.flatMap((f) => f.tickets.map((t) => [`${f.repo}#${t.number}`, t] as const)))
+  const busy = new Map<string, Partial<Member>>()
+  let running = false
+  for (const e of latestBy(events, (x) => (x.issue === undefined ? undefined : `${x.repo}#${x.issue}`)).values()) {
+    if (!(e.kind in WORKING) || !isAlive(e.pid) || e.issue === undefined) continue
+    running = true
+    if (!e.role || e.kind === 'staged') continue
+    const t = tickets.get(`${e.repo}#${e.issue}`)
+    const what = e.kind === 'planned' ? 'Planning' : e.kind === 'shipping' ? 'Opening the pull request for' : (flow.find((f) => f.id === e.stage)?.station ?? 'Working on')
+    // The runner records the manager under a fixed key; the board shows the configured title.
+    busy.set(e.role === 'Manager' ? MANAGER_TITLE : e.role, { doing: `${what} #${e.issue}${(e.round ?? 1) > 1 ? `, round ${e.round}` : ''}`, ticket: { number: e.issue, title: t?.title, url: t?.url } })
+  }
+  if (running && !busy.has(MANAGER_TITLE)) busy.set(MANAGER_TITLE, { doing: 'Running the line' })
+  return CREW.map((m) => ({ ...m, colour: tileOf(m.id, m.kind, m.seat), ...busy.get(m.role) }))
+}
+
+// ---------------------------------------------------------------------------
+// Run history: what happened to each ticket, stage by stage
+// ---------------------------------------------------------------------------
+
+interface Step {
+  stage: string
+  label: string
+  role?: string
+  round: number
+  start: string
+  ms: number
+  verdict?: string
+  context?: string
+  log?: string
+  running?: boolean
+}
+
+interface Run {
+  repo: string
+  issue: number
+  title?: string
+  url?: string
+  card?: string
+  /** The manager's plan, and which optional stages it skipped. */
+  plan?: string
+  skipped: string[]
+  steps: Step[]
+  /** When the ticket was written, when the team picked it up, when its pull request opened and merged. */
+  created?: string
+  started: string
+  opened?: string
+  merged?: string
+  pr?: { url: string; number: number; checks?: string }
+  outcome: 'running' | 'stopped' | 'review' | 'merged' | 'closed' | 'handed-back' | 'failed'
+  note?: string
+  sendBacks: number
+}
+
+/** Event kinds from before the flow was configurable. They had no end record and no role. */
+const OLD_STAGES: Record<string, { stage: string; role: string }> = { implementing: { stage: 'build', role: `${BUILD.role} 1` }, reviewing: { stage: 'review', role: 'Reviewer' } }
+
+function runs(events: FactoryEvent[]): Run[] {
+  const groups = new Map<string, FactoryEvent[]>()
+  for (const e of events) {
+    if (e.issue === undefined) continue
+    const key = `${e.repo}#${e.issue}`
+    groups.set(key, [...(groups.get(key) ?? []), e])
+  }
+  const out: Run[] = []
+  for (const [key, list] of groups) {
+    list.sort((a, b) => a.ts.localeCompare(b.ts))
+    const first = list.find((e) => e.kind !== 'merged')
+    if (!first) continue
+    const info = known.get(key)
+    const run: Run = { repo: first.repo, issue: first.issue!, title: info?.title, url: info?.url, card: info?.card, skipped: [], steps: [], created: info?.created, started: first.ts, outcome: 'stopped', sendBacks: 0 }
+    list.forEach((e, i) => {
+      const old = OLD_STAGES[e.kind]
+      if (e.kind === 'planned') {
+        run.plan = e.detail
+        run.skipped = [...(e.detail ?? '').matchAll(/(\w+) skipped/g)].map((m) => m[1]!)
+      } else if (e.kind === 'stage' || old) {
+        const stage = e.stage ?? old!.stage
+        const round = e.round ?? 1
+        const done = list.slice(i + 1).find((d) => d.kind === 'staged' && d.stage === stage && (d.round ?? 1) === round)
+        const next = list[i + 1]
+        const live = !done && !next && isAlive(e.pid)
+        const ms = done?.ms ?? (next ? Date.parse(next.ts) - Date.parse(e.ts) : live ? Date.now() - Date.parse(e.ts) : 0)
+        run.steps.push({ stage, label: flow.find((f) => f.id === stage)?.station ?? stage, role: e.role ?? old?.role, round, start: e.ts, ms, verdict: done?.verdict, context: done?.context, log: e.log && existsSync(e.log) ? e.log : undefined, running: live || undefined })
+        run.sendBacks = Math.max(run.sendBacks, round - 1)
+      } else if (e.kind === 'pr') run.opened = e.ts
+      else if (e.kind === 'handback' || e.kind === 'failed') run.note = e.detail?.split('\n')[0]
+    })
+    const last = list.at(-1)!
+    if (info?.pr) {
+      run.pr = { url: info.pr.url, number: info.pr.number, checks: info.pr.checks }
+      run.opened ??= info.pr.opened
+      run.merged = info.pr.merged ?? undefined
+    }
+    run.merged ??= list.find((e) => e.kind === 'merged')?.ts
+    run.outcome = run.merged ? 'merged' : info?.pr?.state === 'CLOSED' ? 'closed' : run.opened ? 'review' : last.kind === 'handback' ? 'handed-back' : last.kind === 'failed' ? 'failed' : last.kind in WORKING && isAlive(last.pid) ? 'running' : 'stopped'
+    out.push(run)
+  }
+  return out.sort((a, b) => b.started.localeCompare(a.started))
+}
+
+// ---------------------------------------------------------------------------
+// Reading and rewriting a role's prompt from the board
+// ---------------------------------------------------------------------------
+
+/** Output tags the runner reads. A prompt that drops one would break the line without any error. */
+const NEEDS: Record<string, string[]> = { note: ['<note>', '<blocked>'], build: ['<summary>', '<blocked>'], gate: ['<verdict>', '<findings>'] }
+const CONFIG_FILE = join(HERE, 'factory.config.json')
+
+function git(args: string[]): string | undefined {
+  try {
+    return execFileSync('git', args, { cwd: HERE, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  } catch {
+    return undefined
+  }
+}
+
+function roleInfo(id: string): object | undefined {
+  if (id === 'manager') {
+    return {
+      id,
+      role: MANAGER_TITLE,
+      about: 'This role has no prompt file. It decides which optional roles a ticket needs from the rules below, and its pass, send-back and hand-over rules are fixed in the runner.',
+      rules: flow.filter((s) => s.optional).map((s) => ({ id: s.id, role: s.role, useWhen: s.useWhen ?? '', skipWhen: s.skipWhen ?? '' }))
+    }
+  }
+  const stage = flow.find((s) => s.id === id)
+  if (!stage) return undefined
+  const file = promptPath(stage.prompt)
+  const text = readFileSync(file, 'utf8')
+  const saved = git(['show', `HEAD:${relative(HERE, file)}`])
+  return { id, role: stage.role, file: relative(HERE, file), text, follows: pack.prompts[stage.prompt]?.follows ?? [], note: pack.prompts[stage.prompt]?.note, needs: NEEDS[stage.kind] ?? [], changed: saved !== undefined && saved !== text, canRestore: saved !== undefined }
+}
+
+/** Save a role's prompt or the manager's rules. Returns a refusal message, or undefined when saved. */
+function saveRole(id: string, body: { text?: unknown; rules?: unknown }): string | undefined {
+  if (id === 'manager') {
+    if (!Array.isArray(body.rules)) return 'Nothing to save.'
+    const raw = JSON.parse(readFileSync(CONFIG_FILE, 'utf8')) as { flow: { id: string; optional?: boolean; useWhen?: string; skipWhen?: string }[] }
+    for (const rule of body.rules as { id?: unknown; useWhen?: unknown; skipWhen?: unknown }[]) {
+      if (typeof rule.useWhen !== 'string' || typeof rule.skipWhen !== 'string' || !rule.useWhen.trim() || !rule.skipWhen.trim()) return 'Each rule needs both a "bring in" and a "skip" line.'
+      for (const list of [raw.flow, flow]) {
+        const stage = list.find((s) => s.id === rule.id && s.optional)
+        if (stage) Object.assign(stage, { useWhen: rule.useWhen.trim().slice(0, 600), skipWhen: rule.skipWhen.trim().slice(0, 600) })
+      }
+    }
+    writeFileSync(CONFIG_FILE, `${JSON.stringify(raw, null, 2)}\n`)
+    return undefined
+  }
+  const stage = flow.find((s) => s.id === id)
+  if (!stage) return 'No such role.'
+  if (typeof body.text !== 'string' || !body.text.trim()) return 'The prompt is empty.'
+  const missing = [...(NEEDS[stage.kind] ?? []), '<promise>COMPLETE</promise>'].filter((tag) => !(body.text as string).includes(tag))
+  if (missing.length) return `Not saved. The prompt must still tell the ${stage.role.toLowerCase()} to output ${missing.join(' and ')}: the runner reads ${missing.length > 1 ? 'them' : 'it'} to decide what happens next.`
+  writeFileSync(promptPath(stage.prompt), body.text.endsWith('\n') ? body.text : `${body.text}\n`)
+  return undefined
+}
+
+function restoreRole(id: string): string | undefined {
+  const stage = flow.find((s) => s.id === id)
+  if (!stage) return 'No such role.'
+  const saved = git(['show', `HEAD:${relative(HERE, promptPath(stage.prompt))}`])
+  if (saved === undefined) return 'There is no committed version of this prompt to go back to.'
+  writeFileSync(promptPath(stage.prompt), saved)
+  return undefined
+}
+
+const own = (req: IncomingMessage) => [`127.0.0.1:${PORT}`, `localhost:${PORT}`].includes(req.headers.host ?? '')
+
+/** A page on another site must not be able to rewrite the prompts through the reader's browser. */
+function fromThisPage(req: IncomingMessage): boolean {
+  return own(req) && [`127.0.0.1:${PORT}`, `localhost:${PORT}`].some((h) => req.headers.origin === `http://${h}`) && (req.headers['content-type'] ?? '').startsWith('application/json')
+}
+
+async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  let text = ''
+  for await (const chunk of req) {
+    text += String(chunk)
+    if (text.length > 400_000) throw new Error('Too large.')
+  }
+  return JSON.parse(text || '{}') as Record<string, unknown>
+}
+
+let cache: { at: number; body: string } | undefined
+let me: string | undefined
+
+async function snapshot(): Promise<string> {
+  if (cache && Date.now() - cache.at < 8_000) return cache.body
+  me ??= await gh(['api', 'user', '--jq', '.login'])
+  const events = readEvents()
+  const features: Feature[] = []
+  const errors: string[] = []
+  for (const [key, repo] of Object.entries(repos)) {
+    try {
+      features.push(...(await repoFeatures(key, repo, me, events)))
+    } catch (error) {
+      errors.push(`${key}: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`)
+    }
+  }
+  features.sort((a, b) => b.updated.localeCompare(a.updated))
+  const body = JSON.stringify({ generatedAt: new Date().toISOString(), me, repos: Object.keys(repos), features, team: roster(events, features), managerTitle: MANAGER_TITLE, runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
+  cache = { at: Date.now(), body }
+  return body
+}
+
+/** Last part of a run log. Only files in a listed repo's own log folder are served. */
+function logTail(path: string): string | undefined {
+  const allowed = Object.values(repos).some((r) => dirname(path) === join(r.path, '.sandcastle', 'logs') && path.endsWith('.log'))
+  if (!allowed || !existsSync(path)) return undefined
+  const size = statSync(path).size
+  const text = readFileSync(path, 'utf8')
+  return (size > 20_000 ? '…\n' : '') + text.slice(-20_000)
+}
+
+createServer(async (req, res) => {
+  const url = new URL(req.url ?? '/', 'http://localhost')
+  try {
+    if (url.pathname === '/') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(readFileSync(join(HERE, 'board.html')))
+    } else if (url.pathname === '/api/state') {
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      res.end(await snapshot())
+    } else if (url.pathname === '/api/log') {
+      const tail = logTail(url.searchParams.get('path') ?? '')
+      res.writeHead(tail === undefined ? 404 : 200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(tail ?? 'No such log.')
+    } else if (url.pathname === '/api/face') {
+      const member = CREW[Number(url.searchParams.get('i'))]
+      if (!member) return void res.writeHead(404).end('No such team member.')
+      const svg = faceSvg(member.id, member.kind, member.seat, url.searchParams.get('awake') === '1', url.searchParams.get('bare') === '1')
+      res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-cache' })
+      res.end(svg)
+    } else if (url.pathname === '/api/role' && req.method === 'GET') {
+      const info = own(req) ? roleInfo(url.searchParams.get('id') ?? '') : undefined
+      res.writeHead(info ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      res.end(JSON.stringify(info ?? { error: 'No such role.' }))
+    } else if ((url.pathname === '/api/role' || url.pathname === '/api/role/restore') && req.method === 'POST') {
+      if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
+      const id = url.searchParams.get('id') ?? ''
+      const refusal = url.pathname.endsWith('/restore') ? restoreRole(id) : saveRole(id, await readBody(req))
+      res.writeHead(refusal ? 400 : 200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(refusal ? { error: refusal } : roleInfo(id)))
+    } else {
+      res.writeHead(404).end('Not found')
+    }
+  } catch (error) {
+    if (res.headersSent) res.end()
+    else res.writeHead(500, { 'content-type': 'text/plain' }).end(error instanceof Error ? error.message : String(error))
+  }
+})
+  .on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code !== 'EADDRINUSE') throw error
+    console.log(`The board is already running. Open http://127.0.0.1:${PORT}`)
+    process.exit(0)
+  })
+  .listen(PORT, '127.0.0.1', () => console.log(`Factory board: http://127.0.0.1:${PORT}`))

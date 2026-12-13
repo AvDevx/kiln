@@ -1,0 +1,706 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Factory floor</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --floor: #1b2733; --floor-2: #223242; --steel: #33475a; --steel-hi: #4a6379; --rivet: #131c25;
+    --paint: #ffc928; --paint-ink: #2a2200;
+    --paper: #f4efe2; --paper-2: #e9e2d0; --ink: #1c2530; --faded: #5d6672; --rule: #cfc6b0;
+    --go: #2fbf71; --you: #ff9d2e; --halt: #ef4b3f; --off: #56687a;
+    --sign: "DIN Condensed", "Avenir Next Condensed", "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+    --body: "Avenir Next", "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; color: #dbe4ec; font: 14px/1.45 var(--body);
+    background:
+      linear-gradient(rgb(255 255 255 / 0.025) 1px, transparent 1px) 0 0 / 100% 44px,
+      linear-gradient(90deg, rgb(255 255 255 / 0.025) 1px, transparent 1px) 0 0 / 44px 100%,
+      var(--floor);
+  }
+  a { color: inherit; text-decoration: none; }
+  a:hover { text-decoration: underline; text-underline-offset: 2px; }
+  :focus-visible { outline: 2px solid var(--paint); outline-offset: 2px; }
+
+  /* ---- Header: the shift board ---- */
+  header.top { display: flex; align-items: center; gap: 18px; padding: 22px 28px 16px; flex-wrap: wrap; }
+  h1 { margin: 0; font: 700 34px/1 var(--sign); letter-spacing: 0.01em; color: #fff; }
+  #meta { color: #8fa3b5; font-size: 12px; margin: -8px 28px 14px; }
+  .pages { display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: var(--rivet); border: 1px solid var(--steel); }
+  .pages a { padding: 7px 16px 5px; border-radius: 7px; font: 700 18px/1 var(--sign); color: #a9bac9; }
+  .pages a:hover { text-decoration: none; color: #fff; }
+  .pages a[aria-current="page"] { background: var(--paint); color: var(--paint-ink); }
+  .page[hidden] { display: none; }
+  .lede { margin: 0 28px 16px; color: #a9bac9; max-width: 80ch; }
+
+  /* ---- Floor: a thin strip of the crew ---- */
+  .strip { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 28px 14px; padding: 0; list-style: none; }
+  .strip a { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px; border-radius: 999px; background: var(--rivet); border: 1px solid var(--steel); font-size: 12px; color: #8fa3b5; }
+  .strip a:hover { text-decoration: none; border-color: var(--paint); }
+  .strip a.busy { border-color: var(--go); color: #cdeedd; }
+  .strip img { width: 28px; height: 28px; border-radius: 50%; }
+  .strip b { font: 700 15px/1 var(--sign); color: #dbe4ec; padding-top: 2px; }
+
+  /* ---- Team ---- */
+
+  /* ---- Insights ---- */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 0 28px 22px; }
+  .tile { padding: 14px 16px; border-radius: 10px; background: var(--rivet); border: 1px solid var(--steel); }
+  .tile b { display: block; font: 700 34px/1 var(--sign); color: #fff; font-variant-numeric: tabular-nums; }
+  .tile span { display: block; margin-top: 6px; font-size: 13px; color: #dbe4ec; }
+  .tile small { display: block; margin-top: 3px; font-size: 12px; color: #8fa3b5; }
+  .panel { margin: 0 28px 22px; padding: 16px 18px; border-radius: 10px; background: var(--rivet); border: 1px solid var(--steel); }
+  .panel { overflow-x: auto; }
+  .panel h2 { margin: 0 0 4px; font: 700 22px/1 var(--sign); color: #fff; }
+  .panel > p { margin: 0 0 12px; font-size: 13px; color: #a9bac9; max-width: 80ch; }
+  .panel .callout { padding: 9px 12px; border-left: 3px solid var(--paint); background: rgb(255 201 40 / 0.08); color: #f3e6b8; border-radius: 0 6px 6px 0; }
+  .panel table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .panel th { text-align: left; font-weight: 600; font-size: 12px; color: #8fa3b5; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--steel); white-space: nowrap; }
+  .panel td { padding: 8px 10px 8px 0; border-bottom: 1px solid rgb(255 255 255 / 0.06); vertical-align: middle; font-variant-numeric: tabular-nums; }
+  .panel td.num, .panel th.num { text-align: right; }
+  .panel td small { color: #8fa3b5; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 0 0 10px; font-size: 12px; color: #a9bac9; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+  .split { display: flex; gap: 2px; height: 8px; }
+  .panel td:has(.split) { width: 30%; min-width: 180px; }
+  .split i { display: block; height: 100%; min-width: 3px; border-radius: 4px; }
+  .split i:hover { outline: 2px solid #fff; outline-offset: 1px; }
+  .plain { margin: 0; padding: 0; list-style: none; font-size: 13px; }
+  .plain li { padding: 7px 0; border-bottom: 1px solid rgb(255 255 255 / 0.06); } .plain li:last-child { border: 0; }
+  .plain small { color: #8fa3b5; }
+
+  /* ---- Runs ---- */
+  .run { margin: 0 28px 10px; border-radius: 10px; background: var(--rivet); border: 1px solid var(--steel); }
+  .run summary { display: flex; align-items: center; gap: 12px; padding: 12px 16px; cursor: pointer; list-style: none; }
+  .run summary::-webkit-details-marker { display: none; }
+  .run summary b { font: 700 19px/1 var(--sign); color: #fff; padding-top: 2px; }
+  .run summary .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .run summary small { color: #8fa3b5; white-space: nowrap; }
+  .pill { padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; border: 1px solid currentColor; white-space: nowrap; }
+  .pill.merged { color: #7fe0aa; } .pill.review { color: var(--you); } .pill.running { color: var(--paint); } .pill.bad { color: #ff9c93; } .pill.quiet { color: #8fa3b5; }
+  .run ol { margin: 0; padding: 4px 16px 14px 16px; list-style: none; }
+  .run li { display: grid; grid-template-columns: 74px 150px 1fr auto; gap: 12px; align-items: baseline; padding: 7px 0; border-top: 1px solid rgb(255 255 255 / 0.06); font-size: 13px; }
+  .run li time { color: #8fa3b5; font-variant-numeric: tabular-nums; font-size: 12px; }
+  .run li .what { font-weight: 600; color: #dbe4ec; }
+  .run li .more { color: #a9bac9; min-width: 0; }
+  .run li .dur { font-variant-numeric: tabular-nums; color: #dbe4ec; white-space: nowrap; }
+  .run li button { font: inherit; font-size: 12px; color: var(--paint); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+  .empty { margin: 0 28px; padding: 28px; border: 1px dashed var(--steel); border-radius: 10px; color: #8fa3b5; text-align: center; }
+  .counters { margin-left: auto; display: flex; gap: 10px; flex-wrap: wrap; }
+  .counter { display: flex; align-items: baseline; gap: 8px; padding: 6px 12px 5px; border-radius: 6px; background: var(--rivet); border: 1px solid var(--steel); }
+  .counter b { font: 700 24px/1 var(--sign); font-variant-numeric: tabular-nums; color: #fff; }
+  .counter span { font-size: 12px; color: #8fa3b5; }
+  .counter.on b { color: var(--go); } .counter.wait b { color: var(--you); }
+  #errors { margin: 0 28px 12px; padding: 10px 12px; border-radius: 6px; background: #4a1b17; color: #ffc9c4; display: none; white-space: pre-wrap; }
+
+  /* ---- The line: belt on top, stations hanging under it ---- */
+  .scroller { overflow-x: auto; padding: 0 28px 40px; }
+  .line { min-width: calc(var(--stations, 8) * 230px); }
+  .belt {
+    height: 26px; border-radius: 13px; border: 2px solid var(--rivet); position: relative;
+    background: repeating-linear-gradient(115deg, #2c3b4a 0 22px, #25323f 22px 44px);
+    box-shadow: inset 0 3px 0 rgb(255 255 255 / 0.06), inset 0 -4px 0 rgb(0 0 0 / 0.35);
+  }
+  body.running .belt { animation: roll 1.1s linear infinite; background-image: repeating-linear-gradient(115deg, var(--paint) 0 22px, #2a2f33 22px 44px); }
+  @keyframes roll { to { background-position: 48.5px 0; } }
+  /* ---- The crew: one character per team member ---- */
+  /* ---- Team: a party of character cards ---- */
+  .party { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; margin: 0 28px 20px; padding: 12px 18px; border-radius: 12px; border: 3px solid #0a1016; background: linear-gradient(#2b3d4f, #1c2936); box-shadow: 0 5px 0 #0a1016; }
+  .party h2 { margin: 0; font: 700 30px/1 var(--sign); color: var(--paint); padding-top: 4px; text-shadow: 0 2px 0 #0a1016; }
+  .party p { margin: 0; font-size: 13px; color: #a9bac9; }
+  .party .score { margin-left: auto; display: flex; gap: 18px; }
+  .party .score span { font-size: 12px; color: #a9bac9; }
+  .party .score b { display: block; font: 700 26px/1 var(--sign); color: #fff; font-variant-numeric: tabular-nums; }
+  .crew { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 22px 18px; margin: 0 28px 34px; padding: 0; list-style: none; }
+  .mate { --c: #a8d8ff; position: relative; display: flex; flex-direction: column; width: 100%; height: 100%; padding: 0; text-align: left; cursor: pointer; font: inherit; color: #c6d3df;
+    background: #131c25; border: 3px solid #0a1016; border-radius: 16px; box-shadow: 0 7px 0 #0a1016, inset 0 0 0 2px color-mix(in srgb, var(--c) 55%, transparent); overflow: hidden;
+    transition: transform 0.12s, box-shadow 0.12s; }
+  .mate:hover, .mate:focus-visible { transform: translateY(-4px) rotate(-0.6deg); box-shadow: 0 11px 0 #0a1016, inset 0 0 0 2px var(--c); }
+  .mate:active { transform: translateY(4px); box-shadow: 0 3px 0 #0a1016, inset 0 0 0 2px var(--c); }
+  .mate .stage { position: relative; height: 150px; background:
+      radial-gradient(circle at 50% 120%, rgb(255 255 255 / 0.55), transparent 60%),
+      repeating-linear-gradient(135deg, rgb(255 255 255 / 0.16) 0 10px, transparent 10px 20px), var(--c);
+    border-bottom: 3px solid #0a1016; }
+  .mate .face { position: absolute; left: 50%; bottom: 0; width: 150px; height: 150px; translate: -50% 0; }
+  .mate .face img { display: block; width: 100%; height: 100%; }
+  .mate.busy .face img { animation: hop 0.9s ease-in-out infinite alternate; transform-origin: 50% 100%; }
+  @keyframes hop { from { transform: translateY(0) scale(1, 1); } to { transform: translateY(-7px) scale(0.98, 1.03); } }
+  .mate .lvl { position: absolute; left: 10px; top: 10px; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: var(--paint); color: var(--paint-ink); border: 3px solid #0a1016; box-shadow: 0 3px 0 #0a1016; text-align: center; }
+  .mate .lvl small { display: block; font: 700 9px/1 var(--body); letter-spacing: 0.04em; margin-bottom: 4px; }
+  .mate .lvl b { display: block; font: 700 22px/0.9 var(--sign); color: inherit; padding: 0; }
+  .mate .lvl { width: 54px; height: 54px; }
+  .mate .state { position: absolute; right: 10px; top: 10px; padding: 4px 9px 3px; border-radius: 999px; border: 2px solid #0a1016; font: 700 12px/1 var(--body); background: #dfe7ee; color: #33475a; }
+  .mate.busy .state { background: var(--go); color: #04220f; }
+  .mate.busy .state::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: #04220f; animation: blink 1s ease-in-out infinite; }
+  .mate .body { display: flex; flex-direction: column; gap: 10px; flex: 1; padding: 12px 14px 14px; }
+  .mate .name { display: flex; align-items: baseline; gap: 8px; }
+  .mate .name b { font: 700 30px/1 var(--sign); color: #fff; padding-top: 3px; }
+  .mate .name i { font-style: normal; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 4px; background: color-mix(in srgb, var(--c) 22%, transparent); color: var(--c); }
+  .mate .xp { display: block; }
+  .mate .xp span { display: flex; justify-content: space-between; font-size: 11px; color: #8fa3b5; margin-bottom: 4px; }
+  .mate .bar { display: block; height: 12px; border-radius: 6px; background: #0a1016; border: 2px solid #0a1016; overflow: hidden; }
+  .mate .bar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(rgb(255 255 255 / 0.35), transparent 55%), var(--paint); }
+  .mate .bar.rate i { background: linear-gradient(rgb(255 255 255 / 0.35), transparent 55%), var(--go); }
+  .mate .quest { display: block; padding: 8px 10px; border-radius: 8px; background: #0a1016; font-size: 12px; line-height: 1.35; min-height: 50px; }
+  .mate .quest small { display: block; font-size: 11px; font-weight: 700; color: var(--paint); }
+  .mate .quest em { font-style: normal; color: #8fa3b5; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mate.busy .quest { box-shadow: inset 0 0 0 2px var(--go); }
+  .mate .nums { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .mate .nums span { padding: 6px 8px 5px; border-radius: 8px; background: #1c2936; font-size: 11px; color: #8fa3b5; }
+  .mate .nums b { display: block; font: 700 20px/1 var(--sign); color: #fff; padding-top: 2px; font-variant-numeric: tabular-nums; }
+  .mate .edit { margin-top: auto; display: block; text-align: center; padding: 8px 10px 6px; border-radius: 9px; border: 2px solid #0a1016; background: var(--paint); color: var(--paint-ink); font: 700 17px/1 var(--sign); box-shadow: 0 3px 0 #0a1016; }
+  @media (prefers-reduced-motion: reduce) { .mate, .mate.busy .face img, .mate.busy .state::before { animation: none; transition: none; } }
+
+  /* ---- Role editor ---- */
+  #rolebox header .face { width: 48px; height: 48px; flex: none; }
+  #rolebox header .face img { width: 100%; height: 100%; border-radius: 12px; }
+  #rolebox header p { margin: 2px 0 0; font-size: 12px; color: #8fa3b5; }
+  #rolebody { padding: 14px 16px; max-height: 68vh; overflow: auto; }
+  #rolebody p { margin: 0 0 10px; font-size: 13px; color: #a9bac9; max-width: 78ch; }
+  #rolebody label { display: block; margin: 12px 0 4px; font-weight: 600; font-size: 13px; }
+  #rolebody textarea { display: block; width: 100%; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--steel); background: #0a1016; color: #e3ecf4; resize: vertical;
+    font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #rolebody textarea.prompt { height: 52vh; }
+  #rolebody textarea.rule { height: 64px; font-family: var(--body); font-size: 13px; }
+  #rolebox footer { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--steel); }
+  #rolebox footer p { margin: 0; flex: 1; font-size: 13px; color: #a9bac9; }
+  #rolebox footer p.err { color: #ff9c93; } #rolebox footer p.ok { color: #7fe0aa; }
+  #rolebox footer button { font: 600 13px var(--body); padding: 8px 14px; border-radius: 6px; cursor: pointer; border: 1px solid var(--steel-hi); background: transparent; color: #d5e0ea; }
+  #rolebox footer button.main { background: var(--paint); border-color: var(--paint); color: var(--paint-ink); }
+  #rolebox footer button:disabled { opacity: 0.45; cursor: default; }
+  .note.holder { color: #14784a; font-weight: 600; }
+  .note.plan { font-style: italic; }
+  .belt-state { margin: 8px 2px 0; font-size: 12px; color: #8fa3b5; }
+  body.running .belt-state { color: var(--paint); }
+
+  .stations { display: grid; grid-template-columns: repeat(var(--stations, 8), minmax(0, 1fr)); gap: 14px; margin-top: 14px; align-items: start; }
+  .station { position: relative; }
+  .sign {
+    display: flex; align-items: center; gap: 10px; padding: 9px 12px 8px; border-radius: 8px 8px 0 0;
+    background: linear-gradient(var(--steel-hi), var(--steel)); border: 1px solid var(--rivet); border-bottom: 0;
+  }
+  .plate { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 4px; background: var(--paint); color: var(--paint-ink); font: 700 18px/1 var(--sign); padding-top: 2px; }
+  .sign h2 { margin: 0; font: 700 21px/1 var(--sign); color: #fff; padding-top: 3px; flex: 1; min-width: 0; }
+  .lamp { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--off); border: 2px solid var(--rivet); }
+  .lamp.go { background: var(--go); box-shadow: 0 0 10px 2px rgb(47 191 113 / 0.7); animation: blink 1.6s ease-in-out infinite; }
+  .lamp.you { background: var(--you); box-shadow: 0 0 10px 2px rgb(255 157 46 / 0.6); }
+  .lamp.halt { background: var(--halt); box-shadow: 0 0 10px 2px rgb(239 75 63 / 0.6); }
+  @keyframes blink { 50% { opacity: 0.45; } }
+  .bay { min-height: 190px; padding: 12px 10px 4px; border: 1px solid var(--rivet); border-top: 0; border-radius: 0 0 8px 8px; background: var(--floor-2); }
+  .who { margin: 0 2px 10px; font-size: 12px; color: #8fa3b5; }
+  .clear { margin: 26px 0; text-align: center; color: #5f7386; font: 700 17px/1.2 var(--sign); }
+  .clear small { display: block; font: 12px/1.4 var(--body); margin-top: 4px; }
+
+  /* ---- Job tickets ---- */
+  .job {
+    position: relative; margin: 0 0 14px; padding: 22px 12px 12px; color: var(--ink);
+    background: radial-gradient(circle at 50% 11px, var(--floor-2) 0 5px, transparent 5.5px), var(--paper);
+    border-radius: 3px 3px 5px 5px; border-top: 5px solid var(--edge, var(--off));
+    box-shadow: 0 6px 0 -3px var(--paper-2), 0 10px 18px rgb(0 0 0 / 0.35);
+    transform: rotate(var(--tilt, 0deg)); transition: transform 0.15s ease;
+  }
+  .job:nth-child(odd) { --tilt: -0.6deg; } .job:nth-child(even) { --tilt: 0.5deg; }
+  .job:hover, .job:focus-within { transform: rotate(0deg); }
+  .job[data-tone="go"] { --edge: var(--go); } .job[data-tone="you"] { --edge: var(--you); }
+  .job[data-tone="halt"] { --edge: var(--halt); } .job[data-tone="done"] { --edge: var(--ink); }
+  .job .tags { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
+  .card-ref { font: 700 15px/1 var(--sign); padding: 4px 7px 2px; border-radius: 3px; background: var(--ink); color: var(--paper); letter-spacing: 0.02em; }
+  .repo { font-size: 11px; color: var(--faded); }
+  .count { margin-left: auto; font-size: 11px; color: var(--faded); font-variant-numeric: tabular-nums; }
+  .job h3 { margin: 0; font: 700 20px/1.12 var(--sign); overflow-wrap: anywhere; }
+  .note { color: var(--faded); font-size: 12px; margin: 5px 0 0; overflow-wrap: anywhere; }
+  .meter { display: flex; gap: 3px; margin: 9px 0 1px; }
+  .meter i { flex: 1; height: 5px; border-radius: 1px; background: var(--rule); }
+  .meter i.done { background: var(--go); }
+  .job ul { list-style: none; margin: 10px 0 0; padding: 0; }
+  .job li { padding: 8px 0 0; margin-top: 8px; border-top: 1px dashed var(--rule); }
+  .t-title { font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
+  .t-title .num { color: var(--faded); font-variant-numeric: tabular-nums; }
+  .t-row { display: flex; gap: 8px; align-items: center; margin-top: 5px; flex-wrap: wrap; font-size: 12px; }
+  .stamp { font: 700 13px/1 var(--sign); padding: 4px 7px 2px; border-radius: 3px; border: 1.5px solid currentColor; white-space: nowrap; letter-spacing: 0.02em; }
+  .stamp.go { color: #14784a; } .stamp.you { color: #b25c00; } .stamp.halt { color: #c2281d; }
+  .stamp.idle { color: var(--faded); } .stamp.done { color: var(--ink); background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  .gear { display: inline-block; margin-right: 4px; animation: spin 2.4s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .link { color: var(--faded); text-decoration: underline; text-underline-offset: 2px; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+  .link:hover { color: var(--ink); }
+  .shipped {
+    position: absolute; right: 8px; top: 26px; transform: rotate(9deg); pointer-events: none;
+    font: 700 15px/1 var(--sign); color: #14784a; border: 2px solid #14784a; border-radius: 4px; padding: 5px 7px 2px; opacity: 0.85; background: rgb(244 239 226 / 0.85);
+  }
+  .job.arrive { animation: arrive 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+  @keyframes arrive { from { opacity: 0; translate: -26px -8px; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    body.running .belt, .lamp.go, .gear, .job.arrive { animation: none; }
+    .job { transition: none; }
+  }
+
+  dialog { width: min(920px, 92vw); border: 1px solid var(--steel); border-radius: 8px; background: #0f161d; color: #d5e0ea; padding: 0; }
+  dialog::backdrop { background: rgb(8 12 16 / 0.6); }
+  dialog header { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--steel); }
+  dialog h2 { font: 700 20px/1 var(--sign); margin: 0; padding-top: 3px; overflow-wrap: anywhere; }
+  dialog .link { margin-left: auto; color: #8fa3b5; } dialog .link:hover { color: #fff; }
+  dialog pre { margin: 0; padding: 14px 16px; max-height: 66vh; overflow: auto; font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Factory</h1>
+  <nav class="pages" aria-label="Pages">
+    <a href="#floor">Floor</a><a href="#team">Team</a><a href="#insights">Insights</a><a href="#runs">Runs</a>
+  </nav>
+  <div class="counters" id="counters"></div>
+</header>
+<p id="meta">Opening the shutters…</p>
+<div id="errors" role="alert"></div>
+
+<section class="page" id="page-floor">
+  <ul class="strip" id="strip" aria-label="The team"></ul>
+  <div class="scroller">
+    <div class="line">
+      <div class="belt" aria-hidden="true"></div>
+      <p class="belt-state" id="beltstate"></p>
+      <main class="stations" id="board"></main>
+    </div>
+  </div>
+</section>
+
+<section class="page" id="page-team" hidden>
+  <div class="party" id="party"></div>
+  <ul class="crew" id="crew"></ul>
+</section>
+
+<section class="page" id="page-insights" hidden>
+  <p class="lede" id="insightlede"></p>
+  <div id="insights"></div>
+</section>
+
+<section class="page" id="page-runs" hidden>
+  <p class="lede">What happened to each ticket, stage by stage. Newest first.</p>
+  <div id="runs"></div>
+</section>
+
+<dialog id="logbox">
+  <header><h2 id="logtitle"></h2><button class="link" id="logclose">Close</button></header>
+  <pre id="logtext"></pre>
+</dialog>
+<dialog id="rolebox">
+  <header><span class="face" id="roleface" aria-hidden="true"></span><div><h2 id="rolename"></h2><p id="rolemeta"></p></div><button class="link" id="roleclose">Close</button></header>
+  <div id="rolebody"></div>
+  <footer><p id="rolestatus" role="status"></p><button id="rolerestore">Go back to committed version</button><button class="main" id="rolesave">Save</button></footer>
+</dialog>
+<script>
+const STAGES = {
+  queued: ['Queued', 'idle'], blocked: ['Blocked', 'idle'], 'not-yours': ['Not yours', 'idle'],
+  starting: ['Starting', 'go'], working: ['Working', 'go'], waiting: ['In line', 'go'], shipping: ['Opening PR', 'go'],
+  stopped: ['Stopped', 'halt'], 'needs-you': ['Needs you', 'you'], 'pr-open': ['Your review', 'you'],
+  merged: ['Merged', 'done'], closed: ['Closed', 'idle']
+}
+const RUNNING = ['starting', 'working', 'waiting', 'shipping']
+const CHECKS = { SUCCESS: 'checks passed', FAILURE: 'checks failed', ERROR: 'checks failed', PENDING: 'checks running', EXPECTED: 'checks running' }
+let lastPlace = null // feature id -> station, to animate only real moves
+
+function el(tag, attrs = {}, ...kids) {
+  const node = document.createElement(tag)
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue
+    if (k === 'class') node.className = v
+    else if (k === 'onclick') node.addEventListener('click', v)
+    else node.setAttribute(k, v)
+  }
+  for (const kid of kids.flat()) if (kid !== undefined && kid !== null && kid !== false) node.append(kid)
+  return node
+}
+const link = (href, text, cls) => el('a', { href, target: '_blank', rel: 'noopener', class: cls }, text)
+
+async function showLog(path, title) {
+  const box = document.getElementById('logbox')
+  document.getElementById('logtitle').textContent = title
+  const pre = document.getElementById('logtext')
+  pre.textContent = 'Loading…'
+  if (!box.open) box.showModal()
+  const res = await fetch('/api/log?path=' + encodeURIComponent(path))
+  pre.textContent = await res.text()
+  pre.scrollTop = pre.scrollHeight
+}
+// ---- The crew's faces: voxel characters drawn by the board server ----
+function face(member, index, awake, bare) {
+  return el('span', { class: 'face', 'aria-hidden': 'true' }, el('img', { src: '/api/face?style=notionists&i=' + index + '&awake=' + (awake ? 1 : 0) + (bare ? '&bare=1' : ''), alt: '', draggable: 'false' }))
+}
+
+// ---- Pages ----
+const PAGES = ['floor', 'team', 'insights', 'runs']
+function showPage() {
+  const page = PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'floor'
+  for (const p of PAGES) document.getElementById('page-' + p).hidden = p !== page
+  for (const a of document.querySelectorAll('.pages a')) a.getAttribute('href') === '#' + page ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')
+  document.title = 'Factory: ' + page[0].toUpperCase() + page.slice(1)
+}
+addEventListener('hashchange', showPage)
+showPage()
+
+function span(ms) {
+  if (ms === undefined || ms === null || Number.isNaN(ms)) return 'not recorded'
+  const s = Math.round(ms / 1000)
+  if (s < 60) return s + 's'
+  if (s < 3600) return Math.floor(s / 60) + 'm' + (s % 60 ? ' ' + (s % 60) + 's' : '')
+  if (s < 86400) return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm'
+  return Math.floor(s / 86400) + 'd ' + Math.floor((s % 86400) / 3600) + 'h'
+}
+const median = (list) => { const a = list.filter((n) => Number.isFinite(n)).sort((x, y) => x - y); return a.length ? (a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2) : undefined }
+const mean = (list) => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : undefined)
+const share = (n, of) => (of ? Math.round((100 * n) / of) + '%' : 'no data yet')
+const agentMs = (run) => run.steps.reduce((a, st) => a + st.ms, 0)
+const reviewWait = (run) => (run.opened && run.outcome !== 'closed' ? (run.merged ? Date.parse(run.merged) : Date.now()) - Date.parse(run.opened) : undefined)
+const pickupWait = (run) => (run.created ? Date.parse(run.started) - Date.parse(run.created) : undefined)
+// One colour per stage, in flow order. The first four are checked for colour-blind separation on this background.
+const STAGE_COLOURS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#9887ef']
+const PILLS = { closed: ['Closed unmerged', 'quiet'], merged: ['Merged', 'merged'], review: ['Waiting for you', 'review'], running: ['Running', 'running'], stopped: ['Stopped', 'bad'], 'handed-back': ['Handed back', 'bad'], failed: ['Failed', 'bad'] }
+const pill = (run) => el('span', { class: 'pill ' + PILLS[run.outcome][1] }, PILLS[run.outcome][0])
+
+let lastPages = ''
+function renderPages(state) {
+  const key = JSON.stringify([state.team, state.runs, state.flow])
+  if (key === lastPages) return
+  lastPages = key
+  const runs = state.runs ?? [], flow = state.flow ?? [], team = state.team ?? []
+  const nameOf = (role) => { const m = team.find((x) => x.role === role); return m?.name ? m.name + ' (' + role.toLowerCase() + ')' : role ?? '' }
+  const colour = (stage) => STAGE_COLOURS[Math.max(0, flow.findIndex((f) => f.id === stage)) % STAGE_COLOURS.length]
+
+  // Floor: a thin strip.
+  document.getElementById('strip').replaceChildren(...team.map((m, i) =>
+    el('li', {}, el('a', { href: '#team', class: m.doing ? 'busy' : '', title: (m.name ?? m.role) + ': ' + (m.doing ?? 'idle') },
+      el('img', { src: '/api/face?style=notionists&i=' + i + '&awake=' + (m.doing ? 1 : 0), alt: '' }), el('b', {}, m.name ?? m.role), m.doing ?? 'idle'))))
+
+  // Team: a party of character cards. Every number is from the real run history.
+  const PER_LEVEL = 3
+  const sheet = (m) => {
+    if (m.id === 'manager') {
+      const planned = runs.filter((r) => r.plan)
+      const nums = flow.filter((f) => f.optional).map((f) => [planned.length ? planned.filter((r) => r.skipped.includes(f.role.toLowerCase())).length + ' of ' + planned.length : '0', 'skipped the ' + f.role.toLowerCase()])
+      nums.push([String(runs.filter((r) => r.outcome === 'handed-back').length), 'handed to you'], [String(planned.length), 'tickets planned'])
+      return { xp: planned.length, nums, rate: null }
+    }
+    const mine = runs.flatMap((r) => r.steps.filter((st) => st.role === m.role).map((st) => ({ ...st, run: r })))
+    const tickets = [...new Set(mine.map((x) => x.run.issue))]
+    const nums = [[String(tickets.length), 'tickets'], [mine.length ? span(median(mine.map((x) => x.ms))) : 'none yet', 'typical time']]
+    let rate = null
+    if (m.kind === 'build' && tickets.length) {
+      const clean = tickets.filter((n) => !mine.some((x) => x.run.issue === n && x.round > 1)).length
+      rate = ['Built without a send-back', clean, tickets.length]
+    } else if (m.kind === 'gate') {
+      const judged = mine.filter((x) => x.verdict === 'pass' || x.verdict === 'changes')
+      if (judged.length) rate = ['Work passed', judged.filter((x) => x.verdict === 'pass').length, judged.length]
+    }
+    return { xp: tickets.length, nums, rate }
+  }
+  const sheets = team.map(sheet)
+  const level = (xp) => 1 + Math.floor(xp / PER_LEVEL)
+  const working = team.filter((m) => m.doing).length
+  document.getElementById('party').replaceChildren(
+    el('h2', {}, 'The party'),
+    el('p', {}, working ? working + ' of ' + team.length + ' out on a ticket.' : 'Everyone is at camp. Start a run to send them out.', ' Pick a member to rewrite their prompt.'),
+    el('div', { class: 'score' },
+      el('span', {}, el('b', {}, String(runs.filter((r) => r.merged).length)), 'tickets shipped'),
+      el('span', {}, el('b', {}, String(sheets.reduce((a, s) => a + level(s.xp), 0))), 'party level')))
+  document.getElementById('crew').replaceChildren(...team.map((m, i) => {
+    const s = sheets[i], lv = level(s.xp), into = s.xp % PER_LEVEL
+    return el('li', {}, el('button', { class: 'mate' + (m.doing ? ' busy' : ''), type: 'button', style: '--c:' + (m.colour ?? '#a8d8ff'),
+        'aria-label': (m.name ? m.name + ', ' : '') + m.role + ', level ' + lv + ', ' + (m.doing ?? 'idle') + '. Edit this role', onclick: () => openRole(m, i) },
+      el('span', { class: 'stage' }, face(m, i, Boolean(m.doing), true),
+        el('span', { class: 'lvl', title: 'One level for every ' + PER_LEVEL + ' tickets' }, el('span', {}, el('small', {}, 'LV'), el('b', {}, String(lv)))),
+        el('span', { class: 'state' }, m.doing ? 'On a ticket' : 'At camp')),
+      el('span', { class: 'body' },
+        el('span', { class: 'name' }, el('b', {}, m.name ?? m.role), m.name && el('i', {}, m.role)),
+        el('span', { class: 'xp' }, el('span', {}, el('span', {}, 'Experience'), el('span', {}, into + ' of ' + PER_LEVEL + ' tickets to level ' + (lv + 1))),
+          el('span', { class: 'bar' }, el('i', { style: 'width:' + (100 * into) / PER_LEVEL + '%' }))),
+        el('span', { class: 'quest' }, el('small', {}, m.doing ? 'Current quest' : 'No quest'),
+          m.doing ?? 'Waiting for the next ticket.', m.ticket?.title && el('em', {}, m.ticket.title)),
+        el('span', { class: 'nums' }, s.nums.map(([big, label]) => el('span', {}, el('b', {}, big), label))),
+        s.rate && el('span', { class: 'xp' }, el('span', {}, el('span', {}, s.rate[0]), el('span', {}, s.rate[1] + ' of ' + s.rate[2])),
+          el('span', { class: 'bar rate' }, el('i', { style: 'width:' + (100 * s.rate[1]) / s.rate[2] + '%' }))),
+        el('span', { class: 'edit', 'aria-hidden': 'true' }, m.id === 'manager' ? 'Edit rules' : 'Edit prompt'))))
+  }))
+
+  renderInsights(runs, flow, nameOf, colour)
+  renderRuns(runs, nameOf)
+}
+
+function renderInsights(runs, flow, nameOf, colour) {
+  const box = document.getElementById('insights')
+  const finished = runs.filter((r) => r.outcome === 'merged' || r.outcome === 'review')
+  document.getElementById('insightlede').textContent = runs.length
+    ? 'Numbers to help you decide what to change. Based on ' + runs.length + (runs.length === 1 ? ' ticket' : ' tickets') + ', so read them as hints until there is more history.'
+    : 'Numbers to help you decide what to change.'
+  if (!runs.length) return box.replaceChildren(el('p', { class: 'empty' }, 'No ticket has been through the factory yet. Run bun run factory and this page fills in.'))
+
+  const week = Date.now() - 7 * 86400000
+  const firstPass = finished.filter((r) => r.sendBacks === 0).length
+  const agent = median(finished.map(agentMs)), wait = median(finished.map(reviewWait)), pickup = median(runs.map(pickupWait))
+  const trouble = runs.filter((r) => ['handed-back', 'failed', 'stopped'].includes(r.outcome))
+  const tile = (big, label, small) => el('div', { class: 'tile' }, el('b', {}, big), el('span', {}, label), small && el('small', {}, small))
+  const tiles = el('div', { class: 'tiles' },
+    tile(String(runs.filter((r) => r.merged && Date.parse(r.merged) > week).length), 'tickets shipped in 7 days', runs.filter((r) => r.merged).length + ' in all'),
+    tile(share(firstPass, finished.length), 'passed without a send-back', firstPass + ' of ' + finished.length + ' finished tickets'),
+    tile(span(agent), 'typical team time per ticket', 'from pickup to pull request'),
+    tile(span(wait), 'typical wait for your review', 'pull request opened to merged; open ones counted so far'),
+    tile(String(trouble.length), 'handed back, failed or stopped', 'of ' + runs.length + ' tickets'))
+
+  // Where the time goes. The waits are in days and the work in minutes, so they
+  // are numbers side by side, and only the team's own time is drawn as a split bar.
+  const used = flow.filter((f) => runs.some((r) => r.steps.some((st) => st.stage === f.id)))
+  const callout = agent && wait && wait > agent * 5
+    ? el('p', { class: 'callout' }, 'Pull requests wait about ' + span(wait) + ' for you, against ' + span(agent) + ' of team time. Reviewing sooner would speed the factory up more than any prompt change.')
+    : agent && pickup && pickup > agent * 5 ? el('p', { class: 'callout' }, 'Tickets wait about ' + span(pickup) + ' before a run picks them up. Running the factory more often is the biggest win.') : null
+  const longest = Math.max(1, ...runs.map(agentMs))
+  const timeRows = runs.map((r) => {
+    const total = agentMs(r)
+    return el('tr', {},
+      el('td', {}, el('a', { href: r.url ?? '#runs', target: r.url ? '_blank' : null, rel: 'noopener' }, '#' + r.issue), ' ', el('small', {}, r.title ?? '')),
+      el('td', { class: 'num' }, span(pickupWait(r))),
+      el('td', {}, el('div', { class: 'split', style: 'width:' + Math.max(4, (100 * total) / longest) + '%', role: 'img', 'aria-label': r.steps.map((st) => st.label + ' ' + span(st.ms)).join(', ') },
+        r.steps.filter((st) => st.ms > 0).map((st) => el('i', { style: 'flex:' + st.ms + ' 0 0;background:' + colour(st.stage), title: st.label + (st.round > 1 ? ', round ' + st.round : '') + ': ' + span(st.ms) + (st.role ? ', ' + nameOf(st.role) : '') })))),
+      el('td', { class: 'num' }, span(total)),
+      el('td', { class: 'num' }, r.opened ? span(reviewWait(r)) + (r.merged ? '' : ' so far') : ''),
+      el('td', {}, pill(r)))
+  })
+  const time = el('section', { class: 'panel' }, el('h2', {}, 'Where the time goes'),
+    el('p', {}, 'For each ticket: how long it sat before a run picked it up, how the team spent its time, and how long the pull request waited for you.'),
+    callout,
+    el('div', { class: 'legend' }, used.map((f) => el('span', {}, el('i', { style: 'background:' + colour(f.id) }), f.station))),
+    el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'Ticket'), el('th', { class: 'num' }, 'Waited for pickup'), el('th', {}, 'Team time, by station'), el('th', { class: 'num' }, 'Team time'), el('th', { class: 'num' }, 'Waited for you'), el('th', {}, 'Now'))), el('tbody', {}, timeRows)))
+
+  // Send-backs by gate.
+  const gates = flow.filter((f) => f.kind === 'gate')
+  const judged = runs.flatMap((r) => r.steps.filter((st) => st.verdict === 'pass' || st.verdict === 'changes' || st.verdict === 'none'))
+  const sendBacks = el('section', { class: 'panel' }, el('h2', {}, 'Send-backs'),
+    el('p', {}, 'How often each check sent work back to the developer. A check that rejects a lot points at the developer prompt or at vague tickets; one that never rejects may be too soft.'),
+    judged.length
+      ? el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'Check'), el('th', { class: 'num' }, 'Looked at'), el('th', { class: 'num' }, 'Passed'), el('th', { class: 'num' }, 'Sent back'), el('th', { class: 'num' }, 'No clear verdict'))),
+          el('tbody', {}, gates.map((g) => { const mine = judged.filter((st) => st.stage === g.id); const n = (v) => String(mine.filter((st) => st.verdict === v).length); return el('tr', {}, el('td', {}, g.station), el('td', { class: 'num' }, String(mine.length)), el('td', { class: 'num' }, n('pass')), el('td', { class: 'num' }, n('changes')), el('td', { class: 'num' }, n('none'))) })))
+      : el('p', {}, 'No verdicts recorded yet. Tickets built before the team existed had no verdicts; the next run records them.'))
+
+  // The manager's calls.
+  const planned = runs.filter((r) => r.plan)
+  const calls = el('section', { class: 'panel' }, el('h2', {}, "The manager's calls"),
+    el('p', {}, 'How often the manager skipped an optional role, and whether those tickets then ran into trouble. Skips that go wrong mean the skip rule is too loose: edit it on the Team page.'),
+    planned.length
+      ? el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'Role'), el('th', { class: 'num' }, 'Brought in'), el('th', { class: 'num' }, 'Skipped'), el('th', { class: 'num' }, 'Skipped, then sent back or failing checks'))),
+          el('tbody', {}, flow.filter((f) => f.optional).map((f) => { const sk = planned.filter((r) => r.skipped.includes(f.role.toLowerCase())); return el('tr', {}, el('td', {}, f.role), el('td', { class: 'num' }, String(planned.length - sk.length)), el('td', { class: 'num' }, String(sk.length)), el('td', { class: 'num' }, String(sk.filter((r) => r.sendBacks > 0 || r.pr?.checks === 'FAILURE' || r.outcome === 'handed-back').length))) })))
+      : el('p', {}, 'The manager has not planned a ticket yet.'))
+
+  const bad = el('section', { class: 'panel' }, el('h2', {}, 'Hand-backs, failures and stopped runs'),
+    el('p', {}, 'Tickets the team could not finish. The reason is usually in how the ticket was written.'),
+    trouble.length ? el('ul', { class: 'plain' }, trouble.map((r) => el('li', {}, pill(r), ' ', el('a', { href: '#runs' }, '#' + r.issue), ' ', r.title ?? '', el('br'), el('small', {}, r.note ?? 'No reason recorded.')))) : el('p', {}, 'None so far.'))
+
+  box.replaceChildren(tiles, time, sendBacks, calls, bad)
+}
+
+function renderRuns(runs, nameOf) {
+  const box = document.getElementById('runs')
+  if (!runs.length) return box.replaceChildren(el('p', { class: 'empty' }, 'No runs yet.'))
+  const open = new Set([...box.querySelectorAll('details[open]')].map((d) => d.dataset.id))
+  const at = (iso) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  const row = (when, what, more, dur) => el('li', {}, el('time', {}, when ? new Date(when).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''), el('span', { class: 'what' }, what), el('span', { class: 'more' }, more), el('span', { class: 'dur' }, dur))
+  box.replaceChildren(...runs.map((r, i) => {
+    const id = r.repo + '#' + r.issue
+    const d = el('details', { class: 'run', 'data-id': id },
+      el('summary', {}, el('b', {}, '#' + r.issue), el('span', { class: 't' }, r.title ?? 'Ticket ' + r.issue, r.card ? ' (' + r.card + ')' : ''), el('small', {}, at(r.started) + ', team time ' + span(agentMs(r)) + (r.sendBacks ? ', sent back ' + (r.sendBacks === 1 ? 'once' : r.sendBacks + ' times') : '')), pill(r)),
+      el('ol', {},
+        r.created && row(null, 'Ticket written', at(r.created), ''),
+        row(r.started, 'Picked up', r.plan ? managerName + ': ' + r.plan : 'No plan recorded (run from before the team).', r.created ? 'waited ' + span(pickupWait(r)) : ''),
+        r.steps.map((st) => row(st.start, st.label + (st.round > 1 ? ', round ' + st.round : ''),
+          [nameOf(st.role), st.verdict && st.verdict !== 'done' ? 'verdict: ' + (st.verdict === 'changes' ? 'sent back' : st.verdict === 'none' ? 'no clear verdict' : st.verdict) : null, st.context ? 'session size ' + st.context : null, st.running ? 'working now' : null].filter(Boolean).join(', '),
+          [span(st.ms), st.log && el('button', { type: 'button', onclick: () => showLog(st.log, '#' + r.issue + ' ' + st.label) }, 'log')].filter(Boolean).flatMap((x, n) => (n ? [' ', x] : [x])))),
+        r.opened && row(r.opened, 'Pull request opened', r.pr ? el('a', { href: r.pr.url, target: '_blank', rel: 'noopener' }, 'PR #' + r.pr.number) : '', ''),
+        r.merged && row(r.merged, 'Merged', at(r.merged), 'waited ' + span(reviewWait(r))),
+        !r.merged && r.opened && row(null, 'Waiting for your review', '', span(reviewWait(r)) + ' so far'),
+        r.note && row(null, PILLS[r.outcome][0], r.note, '')))
+    if (open.has(id) || (open.size === 0 && i === 0)) d.open = true
+    return d
+  }))
+}
+
+// ---- Clicking a team member: read and rewrite their prompt ----
+let role = null
+let roleTitle = ''
+const $ = (id) => document.getElementById(id)
+const roleValue = () => role?.rules ? JSON.stringify([...document.querySelectorAll('#rolebody textarea')].map((t) => t.value)) : ($('roletext')?.value ?? '')
+const roleDirty = () => role !== null && roleValue() !== role.loaded
+function roleStatus(text, tone) { const p = $('rolestatus'); p.textContent = text; p.className = tone ?? '' }
+
+function showRole(info) {
+  role = info
+  $('rolename').textContent = roleTitle || info.role
+  if (info.rules) {
+    $('rolemeta').textContent = 'Decides which optional roles each ticket gets'
+    $('rolebody').replaceChildren(el('p', {}, info.about),
+      ...(info.rules.length ? info.rules.flatMap((r) => [
+        el('label', { for: 'use-' + r.id }, 'Bring in the ' + r.role.toLowerCase() + ' when'), el('textarea', { class: 'rule', id: 'use-' + r.id, 'data-id': r.id, 'data-field': 'useWhen' }, r.useWhen),
+        el('label', { for: 'skip-' + r.id }, 'Skip the ' + r.role.toLowerCase() + ' when'), el('textarea', { class: 'rule', id: 'skip-' + r.id, 'data-id': r.id, 'data-field': 'skipWhen' }, r.skipWhen)])
+        : [el('p', {}, 'No role in the flow is optional, so there is nothing to decide.')]))
+    $('rolesave').textContent = 'Save rules'
+  } else {
+    $('rolemeta').textContent = (info.follows.length ? 'Follows the skills: ' + info.follows.join(', ') + '. ' : '') + 'File: ' + info.file
+    $('rolebody').replaceChildren(
+      el('p', {}, (info.note ? info.note + ' ' : '') + 'A change applies the next time the ' + info.role.toLowerCase() + ' starts on a ticket. Keep the placeholders in {{double braces}} and these output tags: ' + [...info.needs, '<promise>COMPLETE</promise>'].join(', ') + '.'),
+      el('label', { for: 'roletext' }, 'Prompt'), el('textarea', { class: 'prompt', id: 'roletext', spellcheck: 'false' }, info.text))
+    $('rolesave').textContent = 'Save prompt'
+  }
+  $('rolerestore').hidden = !info.changed
+  role.loaded = roleValue()
+}
+
+async function openRole(member, index) {
+  role = null
+  $('roleface').replaceChildren(...face(member, index, true).childNodes)
+  $('rolename').textContent = member.name ? member.name + ', ' + member.role.toLowerCase() : member.role
+  roleTitle = $('rolename').textContent
+  $('rolemeta').textContent = ''
+  $('rolebody').replaceChildren(el('p', {}, 'Loading…'))
+  $('rolerestore').hidden = true
+  roleStatus('')
+  if (!$('rolebox').open) $('rolebox').showModal()
+  try {
+    const res = await fetch('/api/role?id=' + encodeURIComponent(member.id))
+    const info = await res.json()
+    if (!res.ok) throw new Error(info.error)
+    showRole(info)
+  } catch (error) { $('rolebody').replaceChildren(el('p', {}, 'Could not load this role: ' + error.message)) }
+}
+
+async function sendRole(path, body, done) {
+  if (!role) return
+  $('rolesave').disabled = $('rolerestore').disabled = true
+  try {
+    const res = await fetch(path + '?id=' + encodeURIComponent(role.id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const info = await res.json()
+    if (!res.ok) return roleStatus(info.error, 'err')
+    showRole(info)
+    roleStatus(done, 'ok')
+  } catch (error) { roleStatus('Could not reach the board server: ' + error.message, 'err') }
+  finally { $('rolesave').disabled = $('rolerestore').disabled = false }
+}
+$('rolesave').addEventListener('click', () => {
+  if (!role) return
+  if (!role.rules) return sendRole('/api/role', { text: $('roletext').value }, 'Saved. It applies from the next ticket.')
+  const rules = role.rules.map((r) => ({ id: r.id, useWhen: $('use-' + r.id).value, skipWhen: $('skip-' + r.id).value }))
+  sendRole('/api/role', { rules }, 'Saved. It applies from the next run.')
+})
+$('rolerestore').addEventListener('click', () => {
+  if (confirm('Throw away the edits to this prompt and go back to the last committed version?')) sendRole('/api/role/restore', {}, 'Back to the committed version.')
+})
+const closeRole = () => { if (!roleDirty() || confirm('Close without saving your changes?')) $('rolebox').close() }
+$('roleclose').addEventListener('click', closeRole)
+$('rolebox').addEventListener('cancel', (event) => { event.preventDefault(); closeRole() })
+
+document.getElementById('logclose').addEventListener('click', () => document.getElementById('logbox').close())
+
+function ticketRow(t) {
+  const [name, tone] = STAGES[t.stage] ?? [t.stage, 'idle']
+  const label = t.stage === 'working' && t.label ? t.label : name
+  return el('li', {},
+    el('div', { class: 't-title' }, link(t.url, [el('span', { class: 'num' }, '#' + t.number + ' '), t.title])),
+    el('div', { class: 't-row' },
+      el('span', { class: 'stamp ' + tone }, RUNNING.includes(t.stage) && el('span', { class: 'gear', 'aria-hidden': 'true' }, '⚙'), label),
+      t.pr && link(t.pr.url, 'PR #' + t.pr.number, 'link'),
+      t.pr && t.stage === 'pr-open' && t.pr.checks && el('span', { class: 'note', style: 'margin:0' }, CHECKS[t.pr.checks] ?? t.pr.checks.toLowerCase()),
+      (t.logs ?? []).map((l) => el('button', { class: 'link', onclick: () => showLog(l.path, '#' + t.number + ' ' + l.label.toLowerCase()) }, l.label))),
+    t.role && el('p', { class: 'note holder' }, 'With ' + t.role + (t.round > 1 ? ', round ' + t.round + ' after a send-back' : '')),
+    t.note && el('p', { class: 'note' }, t.note),
+    t.plan && el('p', { class: 'note plan' }, managerName + ': ' + t.plan))
+}
+
+function toneOf(f) {
+  const stages = f.tickets.map((t) => t.stage)
+  if (f.station === 'merged') return 'done'
+  if (stages.some((s) => RUNNING.includes(s))) return 'go'
+  if (stages.includes('stopped')) return 'halt'
+  if (stages.some((s) => s === 'pr-open' || s === 'needs-you') || f.station === 'grilling') return 'you'
+  return 'idle'
+}
+
+function jobTicket(f, manyRepos, moved) {
+  const done = f.tickets.filter((t) => t.stage === 'merged' || t.stage === 'closed').length
+  return el('article', { class: 'job' + (moved ? ' arrive' : ''), 'data-tone': toneOf(f) },
+    f.station === 'merged' && el('span', { class: 'shipped', 'aria-hidden': 'true' }, 'Shipped'),
+    el('div', { class: 'tags' },
+      f.card && el('span', { class: 'card-ref' }, f.card),
+      manyRepos && el('span', { class: 'repo' }, f.repo),
+      f.tickets.length > 1 && el('span', { class: 'count' }, done + ' of ' + f.tickets.length + ' merged')),
+    el('h3', {}, f.url ? link(f.url, f.title) : f.title),
+    f.note && el('p', { class: 'note' }, f.note),
+    f.tickets.length > 1 && el('div', { class: 'meter', role: 'img', 'aria-label': done + ' of ' + f.tickets.length + ' tickets merged' },
+      f.tickets.map((t) => el('i', { class: t.stage === 'merged' || t.stage === 'closed' ? 'done' : '' }))),
+    f.tickets.length > 0 && el('ul', {}, f.tickets.map(ticketRow)))
+}
+
+function lampOf(features) {
+  const tones = features.map(toneOf)
+  if (tones.includes('go')) return 'go'
+  if (tones.includes('halt')) return 'halt'
+  if (tones.includes('you')) return 'you'
+  return ''
+}
+
+let managerName = 'Manager'
+function render(state) {
+  managerName = (state.team ?? []).find((m) => m.id === 'manager')?.name ?? state.managerTitle ?? 'Manager'
+  const manyRepos = state.repos.length > 1
+  const place = new Map(state.features.map((f) => [f.id, f.station]))
+  document.getElementById('board').replaceChildren(...state.stations.map(({ id, title: name, about: who, empty: clear }, i) => {
+    document.documentElement.style.setProperty('--stations', state.stations.length)
+    const here = state.features.filter((f) => f.station === id)
+    const lamp = id === 'merged' ? '' : lampOf(here)
+    return el('section', { class: 'station', 'data-station': id },
+      el('div', { class: 'sign' }, el('span', { class: 'plate' }, String(i + 1)), el('h2', {}, name), el('span', { class: 'lamp ' + lamp, 'aria-hidden': 'true' })),
+      el('div', { class: 'bay' },
+        el('p', { class: 'who' }, who),
+        here.length
+          ? here.map((f) => jobTicket(f, manyRepos, lastPlace !== null && lastPlace.get(f.id) !== f.station))
+          : el('p', { class: 'clear' }, clear)))
+  }))
+  lastPlace = place
+
+  const tickets = state.features.flatMap((f) => f.tickets)
+  const running = tickets.filter((t) => RUNNING.includes(t.stage)).length
+  const waiting = tickets.filter((t) => t.stage === 'pr-open' || t.stage === 'needs-you').length
+  const grilling = state.features.filter((f) => f.station === 'grilling').length
+  const queued = tickets.filter((t) => t.stage === 'queued').length
+  document.body.classList.toggle('running', running > 0)
+  document.getElementById('beltstate').textContent = running
+    ? 'Belt running: ' + running + (running === 1 ? ' agent' : ' agents') + ' at work.'
+    : queued ? 'Belt stopped. ' + queued + (queued === 1 ? ' ticket is' : ' tickets are') + ' ready: start a run with bun run factory.' : 'Belt stopped. Start a feature with bun run feature.'
+  renderPages(state)
+  const counter = (n, label, cls) => el('div', { class: 'counter ' + (n ? cls : '') }, el('b', {}, String(n)), el('span', {}, label))
+  document.getElementById('counters').replaceChildren(
+    counter(running, running === 1 ? 'agent working' : 'agents working', 'on'),
+    counter(waiting + grilling, 'waiting for you', 'wait'),
+    counter(state.features.filter((f) => f.station === 'merged').length, 'shipped this week', ''))
+  document.getElementById('meta').textContent = state.method + '. ' + state.repos.join(', ') + ', tickets assigned to ' + state.me + '. Checked at ' + new Date(state.generatedAt).toLocaleTimeString() + '.'
+  const errors = document.getElementById('errors')
+  errors.style.display = state.errors.length ? 'block' : 'none'
+  errors.textContent = state.errors.join('\n')
+}
+
+async function refresh() {
+  try {
+    const res = await fetch('/api/state')
+    if (!res.ok) throw new Error(await res.text())
+    render(await res.json())
+  } catch (error) {
+    const errors = document.getElementById('errors')
+    errors.style.display = 'block'
+    errors.textContent = 'The board lost contact with the factory: ' + error.message + '. Is bun run board still running?'
+  }
+}
+refresh()
+setInterval(refresh, 5000)
+</script>
+</body>
+</html>

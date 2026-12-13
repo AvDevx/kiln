@@ -1,0 +1,175 @@
+// Everything the factory can be told without editing code.
+//
+//   factory.config.json   tracked. The pack of skills, the flow, the team,
+//                         labels, model and repos. The same on every machine.
+//   factory.local.json    ignored. The repos this machine works on: each one's
+//                         settings and where its checkout is. Private repo
+//                         names stay here, out of git.
+//   packs/<name>/         the role prompts and the list of skills they follow.
+//
+// Moving to another machine: copy the folder (or clone it), run `bun run setup`.
+
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+export const HERE = dirname(fileURLToPath(import.meta.url))
+
+export interface Stage {
+  /** Short name used in log file names and events. */
+  id: string
+  /** note: writes a handoff note, no code. build: writes the code. gate: gives a pass or changes verdict. */
+  kind: 'note' | 'build' | 'gate'
+  role: string
+  /** Prompt file inside the pack's prompts folder. */
+  prompt: string
+  /** Board column title, subtitle and empty text. */
+  station: string
+  about: string
+  empty: string
+  /** How many tickets this role handles at once. Left out for the build stage, which uses team.developers. */
+  desk?: number
+  /** The manager may skip an optional stage, guided by useWhen and skipWhen. */
+  optional?: boolean
+  useWhen?: string
+  skipWhen?: string
+  /** Which output tags become which pull request sections. */
+  prSections?: Record<string, string>
+}
+
+interface SharedRepo {
+  github: string
+  baseBranch: string
+  install: string
+  checks: string[]
+  copyToWorktree: string[]
+  readOnlyFromCheckout: string[]
+}
+export interface RepoConfig extends SharedRepo {
+  path: string
+}
+
+export interface FactoryConfig {
+  pack: string
+  model: string
+  labels: { ready: string; handBack: string }
+  connectors: string[]
+  team: { developers: number; sendBacks: number; ticketsPerRun: number }
+  /** First names for the team, by 'manager' or flow stage id; one per seat. Shown on the board only. */
+  names?: Record<string, string[]>
+  /** What a role is called on the board and in pull requests, by role id. Only 'manager' is read today. */
+  titles?: Record<string, string>
+  flow: Stage[]
+  /** Repos that are safe to name in git. Private ones go in factory.local.json instead. */
+  repos?: Record<string, SharedRepo>
+}
+
+export interface Pack {
+  name: string
+  title: string
+  about: string
+  plugin: { name: string; marketplace: string; testedVersion: string }
+  repoSetupSkill?: string
+  start: { prompt: string; invokes: string[]; reads: Record<string, string> }
+  prompts: Record<string, { follows: string[]; note: string }>
+}
+
+function readJson<T>(file: string, what: string): T {
+  if (!existsSync(file)) throw new Error(`${what} is missing: ${file}`)
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as T
+  } catch (error) {
+    throw new Error(`${what} is not valid JSON (${file}): ${error instanceof Error ? error.message : error}`)
+  }
+}
+
+/** Problems with the flow that would make a run misbehave. Empty when it is sound. */
+export function flowProblems(flow: Stage[], packDir: string): string[] {
+  const problems: string[] = []
+  const builds = flow.filter((s) => s.kind === 'build')
+  if (builds.length !== 1) problems.push(`The flow needs exactly one "build" stage; it has ${builds.length}.`)
+  const at = flow.findIndex((s) => s.kind === 'build')
+  flow.forEach((s, i) => {
+    if (!['note', 'build', 'gate'].includes(s.kind)) problems.push(`Stage "${s.id}" has an unknown kind "${s.kind}".`)
+    if (s.kind === 'note' && at >= 0 && i > at) problems.push(`Stage "${s.id}" writes a note, so it must come before the build stage.`)
+    if (s.kind === 'gate' && i < at) problems.push(`Stage "${s.id}" gives a verdict, so it must come after the build stage.`)
+    if (s.kind === 'build' && s.optional) problems.push('The build stage cannot be optional.')
+    if (flow.findIndex((o) => o.id === s.id) !== i) problems.push(`Two stages share the id "${s.id}".`)
+    if (!/^[a-z][a-z0-9]*$/.test(s.id)) problems.push(`Stage id "${s.id}" must be lowercase letters and digits.`)
+    if (!existsSync(join(packDir, 'prompts', s.prompt))) problems.push(`Stage "${s.id}" names the prompt ${s.prompt}, which the pack does not have.`)
+  })
+  return problems
+}
+
+export const config = readJson<FactoryConfig>(join(HERE, 'factory.config.json'), 'The factory config')
+export const packDir = join(HERE, 'packs', config.pack)
+export const pack = readJson<Pack>(join(packDir, 'pack.json'), `The "${config.pack}" pack`)
+
+const LOCAL_FILE = join(HERE, 'factory.local.json')
+const local = existsSync(LOCAL_FILE) ? readJson<{ repos?: Record<string, Partial<RepoConfig>> }>(LOCAL_FILE, 'The local file') : {}
+
+/** Repos that have a folder on this machine. */
+export const repos: Record<string, RepoConfig> = {}
+/** Repos in the config that this machine has no folder for yet. */
+export const unplaced: string[] = []
+/** Every repo named in either file, local settings laid over shared ones. */
+export const allRepos: Record<string, Partial<RepoConfig>> = {}
+for (const key of new Set([...Object.keys(config.repos ?? {}), ...Object.keys(local.repos ?? {})])) allRepos[key] = { ...config.repos?.[key], ...local.repos?.[key] }
+for (const [key, repo] of Object.entries(allRepos)) {
+  if (repo.path && repo.github) repos[key] = { baseBranch: 'main', install: '', checks: [], copyToWorktree: [], readOnlyFromCheckout: [], ...repo } as RepoConfig
+  else unplaced.push(key)
+}
+
+export const flow = config.flow
+export const READY_LABEL = config.labels.ready
+export const HANDBACK_LABEL = config.labels.handBack
+export const MODEL = config.model
+
+export const promptPath = (file: string) => join(packDir, 'prompts', file)
+
+export function repoOrFail(key: string): RepoConfig {
+  const repo = repos[key]
+  if (repo) return repo
+  const why = unplaced.includes(key) ? `"${key}" has no folder on this machine yet. Run: bun run setup` : `Unknown repo "${key}". Known repos: ${Object.keys(allRepos).join(', ') || 'none yet; add one to factory.local.json (see factory.local.example.json)'}`
+  console.error(why)
+  process.exit(1)
+}
+
+/** Newest installed folder of the pack's plugin, if it is installed. */
+export function pluginDir(): string | undefined {
+  const cache = join(homedir(), '.claude', 'plugins', 'cache')
+  const found: string[] = []
+  if (existsSync(cache)) {
+    for (const marketplace of readdirSync(cache)) {
+      const plugin = join(cache, marketplace, pack.plugin.name)
+      if (!existsSync(plugin)) continue
+      for (const version of readdirSync(plugin)) if (existsSync(join(plugin, version, 'skills'))) found.push(join(plugin, version))
+    }
+  }
+  found.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  return found.at(-1)
+}
+
+/** The SKILL.md of one of the plugin's skills, by name ("tdd") or by group and name ("engineering/tdd"). */
+export function skillFile(name: string): string | undefined {
+  const dir = pluginDir()
+  if (!dir) return undefined
+  const skills = join(dir, 'skills')
+  const direct = join(skills, name, 'SKILL.md')
+  if (existsSync(direct)) return direct
+  for (const group of readdirSync(skills)) {
+    const file = join(skills, group, name, 'SKILL.md')
+    if (existsSync(file)) return file
+  }
+  return undefined
+}
+
+/** Every skill the pack depends on. */
+export function packSkills(): string[] {
+  const names = [...pack.start.invokes, ...Object.values(pack.start.reads), ...Object.values(pack.prompts).flatMap((p) => p.follows)]
+  return [...new Set(names.map((n) => n.split('/').at(-1)!))].sort()
+}
+
+/** What the manager role is called. Its job is the same whatever the title. */
+export const MANAGER_TITLE = config.titles?.manager ?? 'Manager'

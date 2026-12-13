@@ -1,0 +1,141 @@
+// Check that this machine has everything the factory needs, and say how to
+// fix what is missing.
+//
+//   bun run setup          check only; changes nothing
+//   bun run setup --fix    also apply the safe fixes: create .env and
+//                          factory.local.json from their templates, install
+//                          the pack's plugin, create missing labels
+//
+// It never writes credentials. Those you fill in yourself.
+
+import { execFileSync } from 'node:child_process'
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { allRepos, config, flow, flowProblems, HERE, pack, packDir, packSkills, pluginDir, repos, skillFile, unplaced } from './config.ts'
+
+const FIX = process.argv.includes('--fix')
+let failed = 0
+let fixed = 0
+
+function tryRun(cmd: string, args: string[], cwd?: string): string | undefined {
+  try {
+    return execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000 }).trim()
+  } catch {
+    return undefined
+  }
+}
+
+const ok = (what: string) => console.log(`  ok    ${what}`)
+function bad(what: string, fix: string, apply?: () => boolean): void {
+  if (FIX && apply?.()) {
+    fixed++
+    console.log(`  fixed ${what}`)
+    return
+  }
+  failed++
+  console.log(`  MISSING ${what}\n          ${fix.replaceAll('\n', '\n          ')}`)
+}
+const head = (title: string) => console.log(`\n${title}`)
+
+console.log(`Factory setup check${FIX ? ' (applying safe fixes)' : ''}. Method: ${pack.title}.`)
+
+head('This machine')
+if (process.platform === 'darwin') ok('macOS (the sandbox needs it)')
+else bad('macOS', 'The sandbox the factory uses only exists on macOS.')
+for (const [tool, how] of [
+  ['git', 'Install Xcode command line tools: xcode-select --install'],
+  ['bun', 'Install Bun: https://bun.sh'],
+  ['gh', 'Install the GitHub CLI: brew install gh'],
+  ['claude', 'Install Claude Code: https://claude.com/claude-code']
+] as const) {
+  if (tryRun('sh', ['-c', `command -v ${tool}`])) ok(tool)
+  else bad(tool, how)
+}
+if (existsSync(join(HERE, 'node_modules', '@ai-hero', 'sandcastle'))) ok('factory dependencies installed')
+else bad('factory dependencies', `Run: cd ${HERE} && bun install`, () => tryRun('bun', ['install'], HERE) !== undefined)
+
+head('Logins')
+const me = tryRun('gh', ['api', 'user', '--jq', '.login'])
+if (me) ok(`GitHub, as ${me}`)
+else bad('GitHub login', 'Run: gh auth login')
+
+const envFile = join(HERE, '.env')
+const hasKey = existsSync(envFile) && /^(CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY)=\S+/m.test(readFileSync(envFile, 'utf8'))
+if (hasKey) ok('agent credential in .env')
+else {
+  if (!existsSync(envFile) && FIX) {
+    copyFileSync(join(HERE, '.env.example'), envFile)
+    console.log('  fixed created .env from .env.example (still empty)')
+  }
+  bad('agent credential', `Run "claude setup-token" in your terminal and paste the token after CLAUDE_CODE_OAUTH_TOKEN= in\n${envFile}\nIt is a secret: do not paste it into a chat.`)
+}
+
+head(`Skills: the "${pack.name}" pack`)
+const plugin = pluginDir()
+const id = `${pack.plugin.name}@${pack.plugin.marketplace}`
+if (plugin) {
+  const version = plugin.split('/').at(-1)
+  ok(`${pack.plugin.name} plugin ${version}${version === pack.plugin.testedVersion ? '' : ` (the pack was written against ${pack.plugin.testedVersion})`}`)
+} else bad(`${pack.plugin.name} plugin`, `Run: claude plugin install ${id}`, () => tryRun('claude', ['plugin', 'install', id]) !== undefined && pluginDir() !== undefined)
+if (pluginDir()) {
+  const missing = packSkills().filter((s) => !skillFile(s))
+  if (missing.length === 0) ok(`all ${packSkills().length} skills the pack uses: ${packSkills().join(', ')}`)
+  else bad(`skills: ${missing.join(', ')}`, `The installed ${pack.plugin.name} plugin does not have them. Update the plugin, or edit ${join(packDir, 'pack.json')}.`)
+}
+const broken = flowProblems(flow, packDir)
+if (broken.length === 0) ok(`flow: ${flow.map((s) => s.station + (s.optional ? '?' : '')).join(' -> ')}`)
+else for (const b of broken) bad('flow', `${b}\nFix it in ${join(HERE, 'factory.config.json')}`)
+
+head('Connectors')
+const mcp = tryRun('claude', ['mcp', 'list']) ?? ''
+for (const name of config.connectors) {
+  const line = mcp.split('\n').find((l) => l.toLowerCase().includes(name.toLowerCase()))
+  if (line && !/fail|needs auth|not connected/i.test(line)) ok(`${name} connector`)
+  else bad(`${name} connector`, `Connect ${name} to your Claude account (claude.ai > Settings > Connectors), then check with: claude mcp list\nWithout it the factory still builds, but cannot update ${name} cards.`)
+}
+
+head('Repos')
+const localFile = join(HERE, 'factory.local.json')
+if (unplaced.length) {
+  bad(`incomplete repos: ${unplaced.join(', ')}`, `Each repo needs at least "github" (owner/name) and "path" (its checkout on this machine) in ${localFile}. See factory.local.example.json.`)
+}
+if (Object.keys(allRepos).length === 0) {
+  bad('no repos yet', `Name the repos this machine works on in ${localFile}. Copy factory.local.example.json and edit it. That file is not in git, so private repo names stay off GitHub.`)
+  if (FIX && !existsSync(localFile)) {
+    writeFileSync(localFile, readFileSync(join(HERE, 'factory.local.example.json'), 'utf8'))
+    console.log(`  fixed created ${localFile} from the example; edit it before running`)
+  }
+}
+for (const [key, repo] of Object.entries(repos)) {
+  console.log(`  ${key} (${repo.github})`)
+  if (!existsSync(join(repo.path, '.git'))) {
+    bad(`${key}: checkout`, `${repo.path} is not a git checkout. Fix the path in ${localFile}, or run: gh repo clone ${repo.github} ${repo.path}`)
+    continue
+  }
+  const origin = tryRun('git', ['remote', 'get-url', 'origin'], repo.path) ?? ''
+  if (origin.toLowerCase().replace(/\.git$/, '').endsWith(repo.github.toLowerCase())) ok(`${key}: checkout at ${repo.path}`)
+  else bad(`${key}: checkout`, `${repo.path} points at ${origin || 'no remote'}, not ${repo.github}.`)
+  if (tryRun('git', ['ls-remote', '--exit-code', '--heads', 'origin', repo.baseBranch], repo.path)) ok(`${key}: base branch ${repo.baseBranch}`)
+  else bad(`${key}: base branch`, `origin has no branch called ${repo.baseBranch}.`)
+  if (me) {
+    const have = (tryRun('gh', ['label', 'list', '--repo', repo.github, '--limit', '200', '--json', 'name', '--jq', '.[].name']) ?? '').split('\n')
+    for (const label of Object.values(config.labels)) {
+      if (have.includes(label)) ok(`${key}: label ${label}`)
+      else bad(`${key}: label ${label}`, `Run: gh label create ${label} --repo ${repo.github}`, () => tryRun('gh', ['label', 'create', label, '--repo', repo.github]) !== undefined)
+    }
+  }
+  if (existsSync(join(repo.path, 'docs', 'agents', 'issue-tracker.md'))) ok(`${key}: agent skills configured in the repo`)
+  else if (pack.repoSetupSkill) bad(`${key}: agent skills config`, `Open Claude in ${repo.path} and run /${pack.repoSetupSkill}`)
+  if (existsSync(join(repo.path, 'node_modules'))) ok(`${key}: dependencies installed`)
+  else bad(`${key}: dependencies`, `Run: cd ${repo.path} && ${repo.install}`)
+}
+
+console.log('')
+if (fixed) console.log(`Fixed ${fixed} thing(s).`)
+if (failed) {
+  console.log(`${failed} thing(s) still need you. Fix them and run this again${FIX ? '' : ', or run "bun run setup --fix" to apply the safe ones'}.`)
+  process.exit(1)
+}
+console.log('Everything is in place. Last step, once per repo (takes a few minutes):')
+for (const key of Object.keys(repos)) console.log(`  bun run factory ${key} --check-sandbox`)
+console.log('Then: bun run board, and bun run feature <repo> <card>.')

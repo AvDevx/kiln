@@ -1,0 +1,605 @@
+// The factory runner.
+//
+//   bun run factory <repo> [--dry-run] [--max <n>] [--issue <number>] [--retry]
+//   bun run factory <repo> --sync
+//   bun run factory <repo> --check-sandbox
+//
+// For the chosen repo it finds open issues labelled ready-for-agent that are
+// assigned to you and unblocked, and puts a team on each, two tickets at a
+// time, each on its own branch inside a macOS sandbox:
+//   - the manager decides whether the ticket needs the designer and tester;
+//   - the designer writes a design note (no code);
+//   - a developer builds it test-first and commits;
+//   - the reviewer checks the code against the ticket and the standards;
+//   - the tester verifies each acceptance criterion independently.
+// A "changes" verdict from the reviewer or tester sends the ticket back to
+// the developer, at most twice. The runner itself (outside the sandbox, with
+// your own gh login) then pushes the branch and opens a pull request. It
+// never merges.
+
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { claudeCode, createSandbox } from '@ai-hero/sandcastle'
+import { seatbelt } from '@ai-hero/sandcastle/sandboxes/seatbelt'
+import { allRepos, config, MANAGER_TITLE, flow, flowProblems, HANDBACK_LABEL, HERE, MODEL, pack, packDir, promptPath, READY_LABEL, repoOrFail, type RepoConfig, type Stage } from './config.ts'
+import { Desk, planTicket } from './manager.ts'
+import { cardOf, updateRadar, type RadarGoal } from './radar.ts'
+import { record } from './state.ts'
+
+const AGENT_KEYS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']
+
+/** How many tickets are worked on at once: one per developer. */
+const PARALLEL = config.team.developers
+const MAX_SEND_BACKS = config.team.sendBacks
+
+// ---------------------------------------------------------------------------
+// Arguments
+// ---------------------------------------------------------------------------
+
+interface Args {
+  repoKey: string
+  dryRun: boolean
+  checkSandbox: boolean
+  retry: boolean
+  sync: boolean
+  max: number
+  issue?: number
+}
+
+function parseArgs(argv: string[]): Args {
+  const args: Args = { repoKey: '', dryRun: false, checkSandbox: false, retry: false, sync: false, max: config.team.ticketsPerRun }
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!
+    if (a === '--dry-run') args.dryRun = true
+    else if (a === '--retry') args.retry = true
+    else if (a === '--sync') args.sync = true
+    else if (a === '--check-sandbox') args.checkSandbox = true
+    else if (a === '--max') args.max = positiveInt(argv[++i], '--max')
+    else if (a === '--issue') args.issue = positiveInt(argv[++i], '--issue')
+    else if (a.startsWith('-')) fail(`Unknown option ${a}`)
+    else if (!args.repoKey) args.repoKey = a
+    else fail(`Unexpected argument ${a}`)
+  }
+  if (!args.repoKey) {
+    fail(`Usage: bun run factory <repo> [--dry-run] [--max <n>] [--issue <number>] [--retry]\n       bun run factory <repo> --sync\n       bun run factory <repo> --check-sandbox\nRepos: ${Object.keys(allRepos).join(', ')}`)
+  }
+  return args
+}
+
+function positiveInt(value: string | undefined, flag: string): number {
+  const n = Number(value)
+  if (!Number.isInteger(n) || n < 1) fail(`${flag} needs a whole number of 1 or more`)
+  return n
+}
+
+function fail(message: string): never {
+  console.error(message)
+  process.exit(1)
+}
+
+// ---------------------------------------------------------------------------
+// Shell helpers. These run on the host, as you, never inside the sandbox.
+// ---------------------------------------------------------------------------
+
+function sh(cmd: string, args: string[], cwd?: string): string {
+  return execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024 }).trim()
+}
+
+function tryRun(cmd: string, args: string[], cwd?: string): string | undefined {
+  try {
+    return sh(cmd, args, cwd)
+  } catch {
+    return undefined
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Credentials for the agent. Only the Claude login goes into the sandbox;
+// GitHub access stays outside it.
+// ---------------------------------------------------------------------------
+
+function loadAgentEnv(): Record<string, string> {
+  const file = join(HERE, '.env')
+  const env: Record<string, string> = {}
+  if (existsSync(file)) {
+    for (const line of readFileSync(file, 'utf8').split('\n')) {
+      const match = /^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line)
+      if (!match) continue
+      const key = match[1]!
+      const value = match[2]!.replace(/^(['"])(.*)\1$/, '$2')
+      if (AGENT_KEYS.includes(key) && value) env[key] = value
+    }
+  }
+  return env
+}
+
+// ---------------------------------------------------------------------------
+// Picking tickets
+// ---------------------------------------------------------------------------
+
+interface Issue {
+  number: number
+  title: string
+  body: string
+  url: string
+  /** Radar9 card this ticket belongs to, if its body names one. */
+  card?: string
+}
+
+interface Skipped {
+  number: number
+  title: string
+  reason: string
+}
+
+interface ApiIssue {
+  number: number
+  title: string
+  body: string | null
+  state: string
+  html_url: string
+  pull_request?: unknown
+  assignees?: { login: string }[]
+  issue_dependencies_summary?: { blocked_by?: number }
+  sub_issues_summary?: { total?: number }
+}
+
+const branchFor = (issue: number) => `agent/issue-${issue}`
+
+const worktreeFor = (repo: RepoConfig, branch: string) => join(repo.path, '.sandcastle', 'worktrees', branch.replaceAll('/', '-'))
+
+/**
+ * A branch left by a run that was stopped before the agent committed anything:
+ * it exists only locally and has no commits beyond the base branch.
+ */
+function isLeftover(repo: RepoConfig, branch: string): boolean {
+  if (tryRun('git', ['ls-remote', '--exit-code', '--heads', 'origin', branch], repo.path) !== undefined) return false
+  return tryRun('git', ['rev-list', '--count', `origin/${repo.baseBranch}..refs/heads/${branch}`], repo.path) === '0'
+}
+
+function discardLeftover(repo: RepoConfig, branch: string): void {
+  tryRun('git', ['worktree', 'remove', '--force', worktreeFor(repo, branch)], repo.path)
+  tryRun('git', ['worktree', 'prune'], repo.path)
+  sh('git', ['branch', '-D', branch], repo.path)
+}
+
+function findWork(repo: RepoConfig, me: string, only: number | undefined, retry: boolean): { ready: Issue[]; skipped: Skipped[] } {
+  const raw = sh('gh', ['api', '--paginate', '--slurp', `repos/${repo.github}/issues?state=open&labels=${READY_LABEL}&sort=created&direction=asc&per_page=100`])
+  const issues = (JSON.parse(raw) as ApiIssue[][]).flat().filter((i) => !i.pull_request)
+
+  const ready: Issue[] = []
+  const skipped: Skipped[] = []
+  for (const i of issues) {
+    if (only !== undefined && i.number !== only) continue
+    const body = i.body ?? ''
+    const reason = skipReason(repo, me, i, body, retry)
+    if (reason) skipped.push({ number: i.number, title: i.title, reason })
+    else ready.push({ number: i.number, title: i.title, body, url: i.html_url, card: cardOf(body) })
+  }
+  return { ready, skipped }
+}
+
+function skipReason(repo: RepoConfig, me: string, issue: ApiIssue, body: string, retry: boolean): string | undefined {
+  // The factory only builds tickets assigned to the person running it.
+  const assignees = (issue.assignees ?? []).map((a) => a.login)
+  if (!assignees.includes(me)) return assignees.length ? `assigned to ${assignees.join(', ')}, not to you` : `not assigned to you (${me})`
+  if ((issue.issue_dependencies_summary?.blocked_by ?? 0) > 0) return 'blocked by an open issue'
+
+  // Fallback used where GitHub issue dependencies are not available.
+  const line = /^\s*Blocked by:\s*(.+)$/im.exec(body)
+  for (const ref of line?.[1]?.match(/#\d+/g) ?? []) {
+    const state = tryRun('gh', ['api', `repos/${repo.github}/issues/${ref.slice(1)}`, '--jq', '.state'])
+    if (state === 'open') return `blocked by open issue ${ref}`
+  }
+
+  const branch = branchFor(issue.number)
+  if (tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path) !== undefined) {
+    if (!isLeftover(repo, branch)) return `local branch ${branch} already exists and has work on it`
+    if (!retry) return `a stopped run left an empty branch ${branch}; add --retry to discard it and start again`
+    return undefined
+  }
+  if (tryRun('git', ['ls-remote', '--exit-code', '--heads', 'origin', branch], repo.path) !== undefined) {
+    return `branch ${branch} already exists on GitHub`
+  }
+  return undefined
+}
+
+function ticketContext(repo: RepoConfig, issue: Issue): { parentSpec: string; comments: string } {
+  const parent = tryRun('gh', ['api', `repos/${repo.github}/issues/${issue.number}/parent`, '--jq', '"#\\(.number): \\(.title)\\n\\n\\(.body // "")"'])
+  const comments = tryRun('gh', ['api', `repos/${repo.github}/issues/${issue.number}/comments`, '--jq', '.[] | "\\(.user.login): \\(.body)\\n"'])
+  return {
+    parentSpec: parent || '(This ticket has no parent spec issue.)',
+    comments: comments || '(No comments.)'
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Radar9 updates. Started in the background so they never hold up a build;
+// the runner waits for them all before it exits.
+// ---------------------------------------------------------------------------
+
+const radarUpdates: Promise<void>[] = []
+
+function radar(card: string | undefined, goal: RadarGoal, facts: string[]): void {
+  if (!card) return
+  radarUpdates.push(updateRadar(card, goal, facts.map((f) => `- ${f}`).join('\n')).then((line) => console.log(`  ${line}`)))
+}
+
+// ---------------------------------------------------------------------------
+// Catching up on what happened since the last run: pull requests you merged.
+// GitHub only closes an issue automatically on a merge into the default
+// branch, so the runner closes tickets merged into the base branch itself.
+// ---------------------------------------------------------------------------
+
+interface MergedPr {
+  number: number
+  url: string
+  headRefName: string
+}
+
+function syncMerged(repoKey: string, repo: RepoConfig, dryRun: boolean): void {
+  const prs = JSON.parse(sh('gh', ['pr', 'list', '--repo', repo.github, '--state', 'merged', '--base', repo.baseBranch, '--limit', '100', '--json', 'number,url,headRefName'])) as MergedPr[]
+  const closedCards = new Map<string, string[]>()
+  const closedNow = new Set<number>()
+  const note = (card: string | undefined, fact: string) => card && closedCards.set(card, [...(closedCards.get(card) ?? []), fact])
+  for (const pr of prs) {
+    const match = /^agent\/issue-(\d+)$/.exec(pr.headRefName)
+    if (!match) continue
+    const number = Number(match[1])
+    const issue = JSON.parse(tryRun('gh', ['api', `repos/${repo.github}/issues/${number}`]) ?? 'null') as ApiIssue | null
+    if (!issue || issue.state !== 'open') continue
+    console.log(`  ${dryRun ? 'would close' : 'closing'} #${number} ${issue.title} (merged in ${pr.url})`)
+    if (dryRun) continue
+    sh('gh', ['issue', 'close', String(number), '--repo', repo.github, '--comment', `Merged into \`${repo.baseBranch}\` in ${pr.url}. Closed by the factory runner.`])
+    record({ repo: repoKey, kind: 'merged', issue: number, detail: pr.url })
+    closedNow.add(number)
+    note(cardOf(issue.body), `Ticket #${number} "${issue.title}" was merged into ${repo.baseBranch}: ${pr.url}`)
+  }
+
+  // Listed directly, not searched: GitHub's search lags behind a close by
+  // minutes. Even this list can lag, so tickets closed above are left out.
+  const open = (JSON.parse(sh('gh', ['api', '--paginate', '--slurp', `repos/${repo.github}/issues?state=open&per_page=100`])) as ApiIssue[][]).flat().filter((i) => !i.pull_request && !closedNow.has(i.number))
+
+  // A spec is finished when every one of its tickets is closed.
+  for (const spec of open) {
+    if ((spec.sub_issues_summary?.total ?? 0) === 0) continue
+    const tickets = JSON.parse(tryRun('gh', ['api', '--paginate', '--slurp', `repos/${repo.github}/issues/${spec.number}/sub_issues?per_page=100`]) ?? '[[{"state":"open","number":0}]]') as { number: number; state: string }[][]
+    if (!tickets.flat().every((t) => t.state === 'closed' || closedNow.has(t.number))) continue
+    console.log(`  ${dryRun ? 'would close' : 'closing'} spec #${spec.number} ${spec.title} (every ticket is closed)`)
+    if (dryRun) continue
+    sh('gh', ['issue', 'close', String(spec.number), '--repo', repo.github, '--comment', 'Every ticket of this spec is closed. Closed by the factory runner.'])
+    closedNow.add(spec.number)
+    note(cardOf(spec.body), `Spec #${spec.number} "${spec.title}" is complete: every one of its tickets is closed.`)
+  }
+  for (const [card, facts] of closedCards) {
+    const stillOpen = open.filter((i) => !closedNow.has(i.number) && cardOf(i.body) === card)
+    if (stillOpen.length === 0) {
+      radar(card, 'in-review', [...facts, 'Every GitHub ticket for this card is now merged and closed.', 'A person merged each pull request after reviewing it.'])
+    } else {
+      radar(card, 'comment', [...facts, `Still open for this card: ${stillOpen.map((i) => `#${i.number} ${i.title}`).join('; ')}`])
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Working one ticket
+// ---------------------------------------------------------------------------
+
+function ensureIgnored(repo: RepoConfig): void {
+  // Sandcastle keeps its logs and working copies in <repo>/.sandcastle/.
+  // Ignore it locally so the repo's git status stays clean.
+  const exclude = sh('git', ['rev-parse', '--git-path', 'info/exclude'], repo.path)
+  const file = exclude.startsWith('/') ? exclude : join(repo.path, exclude)
+  const current = existsSync(file) ? readFileSync(file, 'utf8') : ''
+  if (!/^\.sandcastle\/?$/m.test(current)) {
+    mkdirSync(dirname(file), { recursive: true })
+    appendFileSync(file, `${current.endsWith('\n') || current === '' ? '' : '\n'}.sandcastle/\n`)
+  }
+}
+
+function openSandbox(repo: RepoConfig, branch: string, setup: string) {
+  return createSandbox({
+    cwd: repo.path,
+    branch,
+    baseBranch: `origin/${repo.baseBranch}`,
+    sandbox: seatbelt({
+      mounts: repo.readOnlyFromCheckout.map((p) => ({ hostPath: join(repo.path, p), sandboxPath: join(repo.path, p), readonly: true }))
+    }),
+    copyToWorktree: [...repo.copyToWorktree],
+    timeouts: { copyToWorktreeMs: 300_000 },
+    hooks: { sandbox: { onSandboxReady: [{ command: setup, timeoutMs: 900_000 }] } }
+  })
+}
+
+// Starts the sandbox on a throwaway branch and runs the repo's install and
+// check commands inside it, with no agent. Use it when adding a repo: if the
+// checks fail here on untouched code, an agent could never make them pass.
+async function checkSandbox(repo: RepoConfig): Promise<boolean> {
+  const branch = 'agent/sandbox-check'
+  const logName = '.factory-sandbox-check.log'
+  const worktree = worktreeFor(repo, branch)
+  const steps = [repo.install, ...repo.checks, 'command -v claude', 'echo FACTORY-CHECK-OK']
+  let ok = false
+  try {
+    const sandbox = await openSandbox(repo, branch, `( ${steps.join(' && ')} ) > ${logName} 2>&1; true`)
+    const log = readFileSync(join(sandbox.worktreePath, logName), 'utf8')
+    ok = log.includes('FACTORY-CHECK-OK')
+    if (!ok) console.log(log.split('\n').slice(-40).join('\n'))
+    await sandbox.close()
+  } finally {
+    tryRun('git', ['worktree', 'remove', '--force', worktree], repo.path)
+    tryRun('git', ['branch', '-D', branch], repo.path)
+  }
+  return ok
+}
+
+function between(text: string, tag: string): string | undefined {
+  const all = [...text.matchAll(new RegExp(`<${tag}>\\s*([\\s\\S]*?)\\s*</${tag}>`, 'g'))]
+  return all.at(-1)?.[1]?.trim() || undefined
+}
+
+function handBack(repo: RepoConfig, issue: Issue, why: string, logFile?: string): void {
+  const body = [`The factory runner picked this ticket up and stopped without opening a pull request.`, '', why, '', logFile ? `Run log on the machine that ran it: \`${logFile}\`` : '', '', `Moved from \`${READY_LABEL}\` to \`${HANDBACK_LABEL}\`.`].join('\n')
+  sh('gh', ['issue', 'comment', String(issue.number), '--repo', repo.github, '--body', body])
+  sh('gh', ['issue', 'edit', String(issue.number), '--repo', repo.github, '--remove-label', READY_LABEL, '--add-label', HANDBACK_LABEL])
+}
+
+// A stage with a desk takes that many tickets at once; the others queue.
+// `git` keeps two sandboxes from being created in the same repository at the
+// same moment.
+const desks = new Map(flow.filter((s) => s.desk).map((s) => [s.id, new Desk(s.desk!)]))
+const gitDesk = new Desk(1)
+const BUILD_AT = flow.findIndex((s) => s.kind === 'build')
+
+type Verdict = 'pass' | 'changes' | 'none'
+
+function verdictOf(stdout: string): Verdict {
+  const v = between(stdout, 'verdict')?.toLowerCase()
+  return v === 'pass' || v === 'changes' ? v : 'none'
+}
+
+const quote = (text: string) => `> ${text.replace(/\n/g, '\n> ')}`
+
+async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agentEnv: Record<string, string>, worker: number): Promise<string> {
+  const branch = branchFor(issue.number)
+  const baseRef = `origin/${repo.baseBranch}`
+  const logBase = join(repo.path, '.sandcastle', 'logs', branch.replaceAll('/', '-'))
+  const say = (message: string) => console.log(`  [#${issue.number}] ${message}`)
+  const { parentSpec, comments } = ticketContext(repo, issue)
+  const baseArgs = {
+    ISSUE_NUMBER: String(issue.number),
+    ISSUE_TITLE: issue.title,
+    ISSUE_BODY: issue.body || '(The ticket has no description.)',
+    PARENT_SPEC: parentSpec,
+    ISSUE_COMMENTS: comments,
+    CHECK_COMMANDS: repo.checks.map((c) => `- \`${c}\``).join('\n'),
+    CHECK_COMMANDS_INLINE: repo.checks.map((c) => `\`${c}\``).join(', '),
+    BASE_REF: baseRef
+  }
+
+  // The manager decides which optional stages this ticket needs.
+  const optional = flow.filter((s) => s.optional)
+  const plan = await planTicket(issue.title, issue.body, parentSpec, optional, flow.filter((s) => !s.optional).map((s) => s.role.toLowerCase()))
+  const used = (s: Stage) => !s.optional || plan.use[s.id] !== false
+  const teamLine = optional.map((s) => `${s.role.toLowerCase()} ${used(s) ? 'assigned' : 'skipped'}`).join(', ') || 'whole team assigned'
+  record({ repo: repoKey, kind: 'planned', issue: issue.number, role: 'Manager', detail: `${teamLine}. ${plan.why}` })
+  say(`manager: ${teamLine}. ${plan.why}`)
+  radar(issue.card, 'in-progress', [`The factory team started on GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, `${MANAGER_TITLE}'s plan: ${teamLine}. ${plan.why}`])
+
+  const sandbox = await gitDesk.use(async () => {
+    if (tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path) !== undefined) {
+      say('discarding the empty branch left by a stopped run')
+      discardLeftover(repo, branch)
+    }
+    return openSandbox(repo, branch, repo.install)
+  })
+
+  /** Pull request sections by heading, filled from each stage's output tags. */
+  const sections = new Map<string, string>()
+  const runStage = (s: Stage, round: number, extra: Record<string, string>) => {
+    const work = async () => {
+      const role = s.kind === 'build' ? `${s.role} ${worker}` : s.role
+      const name = `${s.id}-${issue.number}${round > 1 ? `-r${round}` : ''}`
+      record({ repo: repoKey, kind: 'stage', stage: s.id, issue: issue.number, role, round, log: `${logBase}-${name}.log` })
+      say(`${role}${round > 1 ? ` (round ${round})` : ''} started`)
+      // Pass only the values this prompt asks for.
+      const text = readFileSync(promptPath(s.prompt), 'utf8')
+      const promptArgs = Object.fromEntries(Object.entries({ ...baseArgs, ...extra }).filter(([key]) => text.includes(`{{${key}}}`)))
+      const started = Date.now()
+      const result = await sandbox.run({ name, agent: claudeCode(MODEL, { env: agentEnv }), promptFile: promptPath(s.prompt), promptArgs, maxIterations: 1 })
+      // What the dashboard needs to show how the stage went.
+      const outcome = s.kind === 'gate' ? verdictOf(result.stdout) : between(result.stdout, 'blocked') ? 'blocked' : 'done'
+      const context = /Context window:\s*(\S+)/.exec(existsSync(result.logFilePath ?? '') ? readFileSync(result.logFilePath!, 'utf8').slice(-2000) : '')?.[1]
+      record({ repo: repoKey, kind: 'staged', stage: s.id, issue: issue.number, role, round, ms: Date.now() - started, verdict: outcome, context, commits: result.commits.length })
+      for (const [tag, heading] of Object.entries(s.prSections ?? {})) {
+        const value = between(result.stdout, tag)
+        if (value) sections.set(heading, value)
+      }
+      return result
+    }
+    return desks.get(s.id)?.use(work) ?? work()
+  }
+  const giveUp = (reason: string, log?: string) => {
+    handBack(repo, issue, reason, log)
+    record({ repo: repoKey, kind: 'handback', issue: issue.number, role: 'Manager', detail: reason })
+    radar(issue.card, 'comment', [`The factory team could not finish GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, `Reason: ${reason}`, `The ticket was moved to ${HANDBACK_LABEL} and needs a person.`])
+    return 'handed back to a person'
+  }
+
+  const build = flow[BUILD_AT]!
+  const builder = `${build.role} ${worker}`
+  let unresolved: string | undefined
+  const sendBacks: string[] = []
+  const flags: string[] = []
+
+  try {
+    // Notes written before any code: design, and anything else the flow puts there.
+    const notes: string[] = []
+    for (const s of flow.slice(0, BUILD_AT)) {
+      if (!used(s)) continue
+      const r = await runStage(s, 1, {})
+      const blocked = between(r.stdout, 'blocked')
+      if (blocked) return giveUp(`The ${s.role.toLowerCase()} could not go on:\n\n${quote(blocked)}`, r.logFilePath)
+      const note = between(r.stdout, 'note')
+      if (note) notes.push(`### From the ${s.role.toLowerCase()}\n\n${note}`)
+    }
+    const NOTES = notes.join('\n\n') || 'None. Nobody worked on this ticket before you. Work from the ticket.'
+
+    const gates = flow.slice(BUILD_AT + 1).filter(used)
+    let feedback = 'None. This is the first pass.'
+    let commits = 0
+    rounds: for (let round = 1; round <= MAX_SEND_BACKS + 1; round++) {
+      const dev = await runStage(build, round, { NOTES, FEEDBACK: feedback })
+      const blocked = between(dev.stdout, 'blocked')
+      commits += dev.commits.length
+      if (blocked) return giveUp(`The ${build.role.toLowerCase()} reported:\n\n${quote(blocked)}`, dev.logFilePath)
+      if (commits === 0) return giveUp(`The ${build.role.toLowerCase()} made no commits and gave no reason.`, dev.logFilePath)
+      const DEV_SUMMARY = between(dev.stdout, 'summary') ?? `The ${build.role.toLowerCase()} left no summary. Read the diff.`
+
+      for (const gate of gates) {
+        const r = await runStage(gate, round, { NOTES, DEV_SUMMARY })
+        const verdict = verdictOf(r.stdout)
+        const findings = between(r.stdout, 'findings') ?? `_The ${gate.role.toLowerCase()} left no note._`
+        if (verdict === 'none') flags.push(`The ${gate.role.toLowerCase()} gave no clear verdict; the manager let the work through. Read the "${gate.station}" notes with care.`)
+        if (verdict !== 'changes') continue
+        if (round > MAX_SEND_BACKS) {
+          unresolved = `The ${gate.role.toLowerCase()} still wants changes after ${MAX_SEND_BACKS} send-backs:\n\n${findings}`
+          break rounds
+        }
+        sendBacks.push(`Round ${round}: the ${gate.role.toLowerCase()} sent it back.`)
+        say(`manager: the ${gate.role.toLowerCase()} asked for changes, sending back to ${builder} (${round} of ${MAX_SEND_BACKS})`)
+        feedback = `From the ${gate.role.toLowerCase()}:\n\n${findings}`
+        continue rounds
+      }
+      break
+    }
+  } finally {
+    await sandbox.close()
+  }
+
+  record({ repo: repoKey, kind: 'shipping', issue: issue.number, role: 'Manager' })
+  say(unresolved ? 'manager: out of send-backs, opening a draft pull request for a person' : 'manager: passed, opening the pull request')
+
+  // Push with git hooks off. The hooks live in the repo, so an agent could
+  // have edited them, and they would run its code on this machine outside the
+  // sandbox. The checks already ran inside the sandbox, and CI runs them again.
+  sh('git', ['-c', 'core.hooksPath=/dev/null', 'push', '--set-upstream', 'origin', `refs/heads/${branch}:refs/heads/${branch}`], repo.path)
+
+  // Sections in the order the flow gives them, with early notes folded away at the end.
+  const section = (st: Stage): string[] =>
+    Object.values(st.prSections ?? {}).flatMap((heading) => {
+      const text = sections.get(heading) ?? (used(st) ? undefined : `The manager did not assign the ${st.role.toLowerCase()} to this ticket.`)
+      if (!text) return []
+      return st.kind === 'note' ? [`<details><summary>${heading}</summary>`, '', text, '', '</details>', ''] : [`## ${heading}`, '', text, '']
+    })
+  const body = [
+    unresolved ? `> **Not ready to merge.** ${unresolved.split('\n')[0]} The details are under "Unresolved" below.\n` : '',
+    ...section(build),
+    ...(unresolved ? ['## Unresolved', '', unresolved, ''] : []),
+    ...flow.slice(BUILD_AT + 1).flatMap(section),
+    '## How the team handled it',
+    '',
+    `- **${MANAGER_TITLE}:** ${teamLine}. ${plan.why}`,
+    `- **Built by:** ${builder}`,
+    ...(sendBacks.length ? sendBacks.map((s) => `- **Sent back:** ${s}`) : ['- **Sent back:** never']),
+    ...flags.map((f) => `- **Note:** ${f}`),
+    `- **Method:** ${pack.title}`,
+    '',
+    ...flow.slice(0, BUILD_AT).filter(used).flatMap(section),
+    `Closes #${issue.number}`,
+    '',
+    'Built unattended by the factory team (agents). It has not been checked by a person.',
+    '',
+    '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
+  ].join('\n')
+  const bodyFile = join(tmpdir(), `factory-pr-${process.pid}-${issue.number}.md`)
+  writeFileSync(bodyFile, body)
+  const create = ['pr', 'create', '--repo', repo.github, '--base', repo.baseBranch, '--head', branch, '--title', issue.title, '--body-file', bodyFile]
+  // Draft pull requests are not available on every GitHub plan.
+  const url = (unresolved ? tryRun('gh', [...create, '--draft']) : undefined) ?? sh('gh', create)
+  record({ repo: repoKey, kind: 'pr', issue: issue.number, role: 'Manager', detail: url })
+  if (unresolved) {
+    sh('gh', ['issue', 'edit', String(issue.number), '--repo', repo.github, '--remove-label', READY_LABEL, '--add-label', HANDBACK_LABEL])
+    radar(issue.card, 'comment', [`The factory team opened a pull request for GitHub ticket #${issue.number} "${issue.title}" that is NOT ready to merge: ${url}`, unresolved.split('\n')[0]!, `The ticket was moved to ${HANDBACK_LABEL} and needs a person.`])
+    return `${url} (not ready: needs a person)`
+  }
+  radar(issue.card, 'comment', [`Pull request opened for GitHub ticket #${issue.number} "${issue.title}": ${url}`, `Team: ${teamLine}. Sent back ${sendBacks.length} time(s).`, 'It was built and checked by agents and has not been checked by a person.', `It is waiting for a person to review and merge it into ${repo.baseBranch}.`])
+  return url
+}
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+
+const args = parseArgs(process.argv.slice(2))
+const repo = repoOrFail(args.repoKey)
+const broken = flowProblems(flow, packDir)
+if (broken.length) fail(`The flow in factory.config.json has problems:\n${broken.map((b) => `  - ${b}`).join('\n')}`)
+if (!existsSync(join(repo.path, '.git'))) fail(`${repo.path} is not a git checkout`)
+
+console.log(`Factory: ${args.repoKey} (${repo.github}), base ${repo.baseBranch}, label ${READY_LABEL}, assigned to you`)
+sh('git', ['fetch', '--quiet', 'origin', repo.baseBranch], repo.path)
+
+if (args.checkSandbox) {
+  ensureIgnored(repo)
+  console.log('Running install and checks inside the sandbox, with no agent ...')
+  const ok = await checkSandbox(repo)
+  console.log(ok ? 'Sandbox check passed: install, checks and the claude command all work inside it.' : 'Sandbox check FAILED (output above).')
+  process.exit(ok ? 0 : 1)
+}
+
+const me = sh('gh', ['api', 'user', '--jq', '.login'])
+syncMerged(args.repoKey, repo, args.dryRun)
+if (args.sync) {
+  await Promise.all(radarUpdates)
+  process.exit(0)
+}
+
+const { ready, skipped } = findWork(repo, me, args.issue, args.retry)
+for (const s of skipped) console.log(`  skip #${s.number} ${s.title} (${s.reason})`)
+const batch = ready.slice(0, args.max)
+for (const i of batch) console.log(`  pick #${i.number} ${i.title} -> ${branchFor(i.number)}`)
+if (ready.length > batch.length) console.log(`  ${ready.length - batch.length} more ready issue(s) left for the next run (--max ${args.max})`)
+if (batch.length === 0) console.log('  Nothing to pick up.')
+
+if (args.dryRun) {
+  console.log('Dry run: no agent started, nothing changed.')
+  process.exit(0)
+}
+if (batch.length === 0) {
+  await Promise.all(radarUpdates)
+  process.exit(0)
+}
+
+const agentEnv = loadAgentEnv()
+if (Object.keys(agentEnv).length === 0) {
+  fail(`No Claude login found. Copy .env.example to .env in ${HERE} and fill in one of: ${AGENT_KEYS.join(', ')}`)
+}
+ensureIgnored(repo)
+
+console.log(`\nMethod: ${pack.title}. Flow: ${flow.map((s) => s.station + (s.optional ? '?' : '')).join(' -> ')} (? = the manager may skip it).`)
+console.log(`Up to ${PARALLEL} tickets at once, at most ${MAX_SEND_BACKS} send-backs each.`)
+console.log('Agents take several minutes each and print little here. Leave it running.')
+console.log(`Watch on the board (bun run board), or: tail -f ${join(repo.path, '.sandcastle', 'logs')}/*.log\n`)
+
+let failures = 0
+const queue = [...batch]
+async function developer(worker: number): Promise<void> {
+  for (let issue = queue.shift(); issue; issue = queue.shift()) {
+    console.log(`  [#${issue.number}] ${issue.title} -> ${flow[BUILD_AT]!.role} ${worker}`)
+    try {
+      console.log(`  [#${issue.number}] result: ${await workTicket(args.repoKey, repo, issue, agentEnv, worker)}`)
+    } catch (error) {
+      failures++
+      const message = error instanceof Error ? error.message : String(error)
+      record({ repo: args.repoKey, kind: 'failed', issue: issue.number, detail: message })
+      console.error(`  [#${issue.number}] failed: ${message}`)
+      console.error(`  [#${issue.number}] The branch ${branchFor(issue.number)} may exist locally; inspect it, then delete it to let the factory retry.`)
+    }
+  }
+}
+await Promise.all(Array.from({ length: Math.min(PARALLEL, batch.length) }, (_, i) => developer(i + 1)))
+await Promise.all(radarUpdates)
+process.exit(failures > 0 ? 1 : 0)

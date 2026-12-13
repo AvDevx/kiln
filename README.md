@@ -1,0 +1,211 @@
+# Factory
+
+One runner for the whole org. It picks up GitHub issues labelled `ready-for-agent` in a listed repo, puts a team of agents on each one in a sandbox, and opens a pull request. A person reviews and merges. The runner never merges.
+
+It is built on [Sandcastle](https://github.com/mattpocock/sandcastle) and follows the flow of the mattpocock-skills plugin: tickets come from `/to-tickets`, the build is test-first, and the review checks the work against the ticket and the repo's standards.
+
+## Commands
+
+```bash
+bun run feature web-app PROJ-123
+```
+
+Starts a feature from a Radar9 card (or a quoted idea). Opens a Claude session in the repo that reads the card, grills you, and, once you confirm, writes the spec and tickets to GitHub and links them on the card. When you exit the session it lists the ready tickets and asks before building them.
+
+```bash
+bun run board
+```
+
+Serves the board at http://127.0.0.1:4180: every feature, its Radar9 card, its tickets and which station it is on. It refreshes itself and changes nothing.
+
+```bash
+bun run factory web-app
+```
+
+Builds up to three ready tickets, two at a time, then stops. `--max 5` changes the limit. `--issue 42` restricts it to one ticket. `--retry` discards the empty branch a stopped run left behind.
+
+```bash
+bun run factory web-app --dry-run
+```
+
+Shows which tickets it would pick up and which it would skip, and why. Starts no agent and changes nothing.
+
+```bash
+bun run factory web-app --sync
+```
+
+Catches up on pull requests you merged: closes their tickets and updates Radar9. Every real run does this first.
+
+```bash
+bun run factory web-app --check-sandbox
+```
+
+Runs the repo's install and check commands inside the sandbox, with no agent. Run this when you add a repo or change its checks.
+
+## The team
+
+| Role | Count | Job | Writes |
+|---|---|---|---|
+| Manager (shown as "Assistant to the manager", set under `titles` in `factory.config.json`) | 1 | Decides whether a ticket needs the designer and tester, sends work back, opens the pull request, hands over to you | Nothing |
+| Designer | 1 | Works out how to build it and leaves a design note | Nothing |
+| Developer | 2 | Builds test-first, following the design; answers feedback | Code and tests |
+| Reviewer | 1 | Checks the code against the ticket and the repo's standards; gives a verdict | Small fixes |
+| Tester | 1 | Verifies each acceptance criterion and tries to break it; gives a verdict | Tests only |
+
+- **Two tickets at once,** one per developer. The designer, reviewer and tester each take one ticket at a time, so the second ticket waits its turn at those desks.
+- **Send-backs.** A `changes` verdict from the reviewer or tester returns the ticket to its developer with the findings, at most twice. After that the manager opens a draft pull request marked not ready, and moves the ticket to `ready-for-human`.
+- **Scaled to the ticket.** The manager's judgement (does this need design? testing?) is one short Claude call with no tools. Every ticket always gets a developer and the reviewer. The gates themselves are plain rules in `run.ts`, so a ticket cannot talk its way past them.
+- **Handoff notes.** Each role's note goes to the next role and into the pull request: summary, how the team handled it, review, test evidence, design.
+- **Cost.** Up to five agent sessions per ticket, plus two or three per send-back.
+
+The roles, their order, which ones the manager may skip, and the team sizes all come from `factory.config.json`. The role prompts come from the pack it names. The manager is `manager.ts`.
+
+## The floor
+
+| Station | Who works | Radar9 card |
+|---|---|---|
+| 1. Grilling | You and Claude | Description written, moved to In Progress |
+| 2. Tickets cut | Claude | GitHub link added |
+| 3. Design | Designer | Comment: the team started, with the manager's plan |
+| 4. Building | Developer | |
+| 5. Code review | Reviewer | |
+| 6. Testing | Tester | |
+| 7. Your review | You | Comment: pull request link |
+| 8. Shipped | | Moved to In Review once every ticket is merged |
+
+The runner never moves a card to Done. That stays with a person.
+
+## The board
+
+`bun run board` opens the dashboard at http://127.0.0.1:4180. It has four pages, each with its own address, so a refresh or a bookmark stays put.
+
+| Page | Address | What it answers |
+|---|---|---|
+| Floor | `#floor` | Where is each feature right now? The belt and its stations, which come from the flow in `factory.config.json`, with the crew as a thin strip. |
+| Team | `#team` | Who is doing what, and how has their work gone? One card per member with their numbers. |
+| Insights | `#insights` | What should I change? Where the time goes per ticket, how many tickets passed without a send-back, send-backs by check, the manager's skip decisions and how they turned out, and tickets the team could not finish. |
+| Runs | `#runs` | What happened on one ticket? Each stage with who did it, how long it took, the verdict, the session size and its log. |
+
+On the Team page:
+
+- **Click a team member** to read and rewrite that role's prompt. Saving writes the pack's prompt file, and the change applies the next time that role starts on a ticket. The editor refuses a prompt that drops the output tags the runner depends on, and can go back to the last committed version.
+- **Click the manager** to edit when each optional role is brought in or skipped. That writes `useWhen` and `skipWhen` in `factory.config.json`.
+
+Edits made on the board are ordinary file changes: review them with `git diff` and commit the ones you want to keep. The board only accepts saves from its own page on this machine.
+
+The characters are DiceBear's Notionists style by Zoish (CC0), drawn on this machine from the installed package, so the board fetches nothing from the internet. Each role's look is set in `faces.ts`; first names are under `names` in `factory.config.json`.
+
+### Where the numbers come from
+
+Each run appends to `state/events.jsonl`. When a stage finishes, the runner records how long it took, its verdict, how many commits it made and how full the agent's session got. Pickup and review waits come from GitHub's own times for the ticket and its pull request.
+
+- Runs from before stage results were recorded still appear. Their durations are worked out from the gaps between records, their verdicts are blank, and their work is credited to the first developer.
+- Cost in money is not shown. A subscription token reports none.
+- `state/` is not in git, so the history stays on the machine that ran the tickets.
+
+## Setting up a machine
+
+```
+bun install
+bun run setup          # checks everything, changes nothing
+bun run setup --fix    # also applies the safe fixes
+```
+
+Setup checks, and tells you how to fix: the tools (git, bun, gh, claude), your GitHub login, the agent credential, the pack's plugin and each skill it uses, the flow, the connectors, and for each repo its folder, base branch, labels and agent-skills config. `--fix` creates `.env` and `factory.local.json` from templates, installs the plugin and creates missing labels. It never writes a credential: you paste the token from `claude setup-token` into `.env` yourself.
+
+Then run `bun run factory <repo> --check-sandbox` once per repo.
+
+## Configuration
+
+| File | Tracked | Holds |
+|---|---|---|
+| `factory.config.json` | Yes | The pack, the flow, team sizes, names, labels, model and connectors. The same on every machine. |
+| `factory.local.json` | No | The repos this machine works on: each one's GitHub name, checkout folder, base branch, install command and checks. It is not in git, so private repo names never reach GitHub. Copy `factory.local.example.json` to start. |
+| `.env` | No | The agent credential. |
+| `packs/<name>/pack.json` | Yes | The plugin a pack needs and the skills each prompt follows. |
+| `packs/<name>/prompts/` | Yes | The role prompts and the grilling prompt. |
+
+### The flow
+
+`flow` in `factory.config.json` is the list of stages a ticket goes through, in order. The runner, the manager and the board all read it.
+
+- `kind`: `note` (writes a handoff note before any code, in a `<note>` tag), `build` (writes the code; exactly one), or `gate` (gives a `pass` or `changes` verdict after the build).
+- `optional`: the manager may skip it, guided by `useWhen` and `skipWhen`.
+- `desk`: how many tickets that role handles at once.
+- `prSections`: which of the role's output tags become which pull request headings.
+- `station`, `about`, `empty`: the board column.
+
+`team` sets `developers` (tickets at once), `sendBacks` and `ticketsPerRun`.
+
+To add a stage, write its prompt in the pack and add an entry to `flow`. To remove one, delete its entry. `bun run setup` reports a flow that cannot work.
+
+### Packs
+
+A pack is a way of working: a plugin of skills plus role prompts written from those skills. The factory ships one, `mattpocock`:
+
+| Stage | Prompt | Skills it follows |
+|---|---|---|
+| Grilling, spec, tickets | `start.md` | grilling, domain-modeling, to-spec, to-tickets (run live, from the plugin) |
+| Design | `design.md` | codebase-design, domain-modeling, tdd (seams) |
+| Building | `implement.md` | implement, tdd |
+| Code review | `review.md` | code-review, pr (Merge Danger) |
+| Testing | `test.md` | tdd, pr (Evidence). The skills have no tester role; this one is built from their rules. |
+
+The grilling session runs on your machine and uses the installed skills directly. The sandboxed agents cannot reach your plugins, so their prompts carry the skills' rules in their own text. After a plugin update, reread the skills and update the prompts; setup tells you when the installed version differs from the one the pack was written against.
+
+To use a different method, copy `packs/mattpocock` to a new folder, rewrite `pack.json` and the prompts, and set `"pack"` in `factory.config.json`. Prompts must keep the output tags: `<note>`, `<summary>`, `<verdict>`, `<findings>`, `<blocked>`.
+
+## What happens to one issue
+
+1. **Pick.** Open, labelled `ready-for-agent`, assigned to you (the `gh` login running it), no open blocker, and no `agent/issue-<n>` branch yet. Oldest first.
+2. **Branch.** `agent/issue-<n>`, cut from the freshly fetched base branch, in a separate working copy under `<repo>/.sandcastle/worktrees/`. Your own checkout is not touched.
+3. **Team.** Manager plan, design, build, review, test, with send-backs, as described under The team.
+4. **Ship.** The runner pushes the branch and opens a pull request into the base branch.
+5. **After you merge.** The next run, or `--sync`, closes the ticket. GitHub only closes tickets by itself on merges into the default branch.
+
+If the agent cannot finish, the runner comments on the issue with the reason and moves it from `ready-for-agent` to `ready-for-human`. No pull request is opened.
+
+## What the agent can and cannot reach
+
+The agent runs with Claude Code's permission prompts off. The macOS sandbox is what contains it.
+
+| | |
+|---|---|
+| Can write | Its working copy, and the repo's git data (to commit) |
+| Can read | The working copy, system tools, and the paths in `readOnlyFromCheckout` |
+| Cannot reach | Your home folder, SSH keys, `gh` login, other repos, the rest of the main checkout |
+| Has | One credential: the Claude login from `.env` |
+| Network | On. It needs it to reach Claude and to install packages |
+
+GitHub access never enters the sandbox. Listing issues, pushing and opening pull requests are done by the runner, outside the sandbox, with your own `gh` login.
+
+The push skips the repo's git hooks on purpose. Hooks are files in the repo, so an agent could have edited them, and they would run its code on your machine outside the sandbox. The same checks have already run inside the sandbox, and CI runs them again on the pull request.
+
+Installed Claude Code plugins and skills are not available inside the sandbox, because they live in your home folder. The prompts carry the rules instead. The repo's own `CLAUDE.md` and `docs/agents/` are read, because they are in the working copy.
+
+## Radar9
+
+The runner cannot call Radar9 itself; only a Claude session has that connector. Each card update is one short `claude -p` call on your machine, outside the sandbox, limited to a fixed list of Radar9 tools with no delete among them (`radar.ts`). A ticket belongs to a card when its body has a line `Radar9: PROJ-123`. Updates run in the background and never stop a build.
+
+## Adding a repo
+
+Add it under `repos` in `factory.local.json`, following `factory.local.example.json`, then run `bun run setup`, `--check-sandbox` and `--dry-run`. The runner adds `.sandcastle/` to the repo's local `.git/info/exclude` on first use.
+
+## Things to know
+
+- A real run spends Claude usage: up to five agent sessions per ticket, more with send-backs.
+- A run is quiet for several minutes per agent. It prints a `tail -f` command you can run in another terminal to watch.
+- If you stop a run (Ctrl-C) before the agent commits, an empty `agent/issue-<n>` branch stays and the issue is skipped. Add `--retry` to discard that branch and start again.
+- If a run fails after the agent committed, the branch is kept with its work. Inspect it, then delete it yourself to let the runner retry.
+- Logs are in `<repo>/.sandcastle/logs/`.
+- One run works two tickets at a time. Do not start a second run on the same repo while one is going.
+- Two tickets that touch the same files can conflict when you merge the second pull request.
+- Sandcastle is version 0.x; expect its options to change on upgrade.
+
+## Licence and credits
+
+MIT; see `LICENSE`.
+
+- The role prompts are adapted from Matt Pocock's `mattpocock-skills` plugin, which is MIT licensed. See `packs/mattpocock/NOTICE.md`.
+- The agents run in sandboxes made by Sandcastle (`@ai-hero/sandcastle`).
+- The team's characters are DiceBear's Notionists style by Zoish, CC0.

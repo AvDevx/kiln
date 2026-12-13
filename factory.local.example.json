@@ -1,0 +1,21 @@
+{
+  "repos": {
+    "web-app": {
+      "github": "acme/web-app",
+      "path": "/absolute/path/to/your/checkout",
+      "baseBranch": "main",
+      "install": "bun install --frozen-lockfile",
+      "checks": [
+        "bun run lint",
+        "bun run test"
+      ],
+      "copyToWorktree": [
+        "node_modules"
+      ],
+      "readOnlyFromCheckout": [
+        "package.json",
+        "node_modules"
+      ]
+    }
+  }
+}

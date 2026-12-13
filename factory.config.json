@@ -1,0 +1,100 @@
+{
+  "pack": "mattpocock",
+  "model": "sonnet",
+  "labels": {
+    "ready": "ready-for-agent",
+    "handBack": "ready-for-human"
+  },
+  "connectors": [
+    "Radar9"
+  ],
+  "team": {
+    "developers": 2,
+    "sendBacks": 2,
+    "ticketsPerRun": 3
+  },
+  "names": {
+    "manager": [
+      "Natasha"
+    ],
+    "design": [
+      "Iris"
+    ],
+    "build": [
+      "Leo",
+      "Sam",
+      "Kai",
+      "Zoe"
+    ],
+    "review": [
+      "Nora"
+    ],
+    "test": [
+      "Theo"
+    ]
+  },
+  "titles": {
+    "manager": "Assistant to the manager"
+  },
+  "flow": [
+    {
+      "id": "design",
+      "kind": "note",
+      "role": "Designer",
+      "prompt": "design.md",
+      "station": "Design",
+      "about": "The designer works out how",
+      "empty": "Drawing board is clear",
+      "desk": 1,
+      "optional": true,
+      "useWhen": "the ticket touches several files or features, adds a new concept, screen or data shape, or leaves real choices about how to build it",
+      "skipWhen": "it is a contained change where the ticket already says what to change and where",
+      "prSections": {
+        "note": "Design note"
+      }
+    },
+    {
+      "id": "build",
+      "kind": "build",
+      "role": "Developer",
+      "prompt": "implement.md",
+      "station": "Building",
+      "about": "A developer at work in the sandbox",
+      "empty": "Bench is clear",
+      "prSections": {
+        "summary": "Summary"
+      }
+    },
+    {
+      "id": "review",
+      "kind": "gate",
+      "role": "Reviewer",
+      "prompt": "review.md",
+      "station": "Code review",
+      "about": "The reviewer reads the change",
+      "empty": "Nothing to inspect",
+      "desk": 1,
+      "prSections": {
+        "findings": "Review",
+        "merge-danger": "Merge Danger"
+      }
+    },
+    {
+      "id": "test",
+      "kind": "gate",
+      "role": "Tester",
+      "prompt": "test.md",
+      "station": "Testing",
+      "about": "The tester tries to break it",
+      "empty": "Nothing on the rig",
+      "desk": 1,
+      "optional": true,
+      "useWhen": "the ticket changes behaviour a user or another part of the system depends on: logic, state, data, a flow",
+      "skipWhen": "there is no behaviour to verify, such as wording, a constant, a comment or documentation",
+      "prSections": {
+        "findings": "Evidence"
+      }
+    }
+  ],
+  "repos": {}
+}
