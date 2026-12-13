@@ -12,7 +12,7 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { cardOf } from './radar.ts'
-import { flow, MANAGER_TITLE, HANDBACK_LABEL, HERE, pack, promptPath, READY_LABEL, repos, config, type RepoConfig } from './config.ts'
+import { allRepos, flow, loadRepos, LOCAL_FILE, localRepos, MANAGER_TITLE, HANDBACK_LABEL, HERE, pack, promptPath, READY_LABEL, repos, config, type RepoConfig } from './config.ts'
 import { faceSvg, tileOf } from './faces.ts'
 import { isAlive, readEvents, type FactoryEvent } from './state.ts'
 
@@ -468,6 +468,69 @@ function restoreRole(id: string): string | undefined {
   return undefined
 }
 
+// ---------------------------------------------------------------------------
+// Repos: which repositories this machine's factory works on
+// ---------------------------------------------------------------------------
+
+const lines = (v: unknown) => (Array.isArray(v) ? v : String(v ?? '').split('\n')).map((x) => String(x).trim()).filter(Boolean)
+
+function repoList(): object {
+  return {
+    file: relative(HERE, LOCAL_FILE),
+    repos: Object.entries(allRepos).map(([key, r]) => ({
+      key,
+      github: r.github ?? '',
+      path: r.path ?? '',
+      baseBranch: r.baseBranch ?? 'main',
+      install: r.install ?? '',
+      checks: r.checks ?? [],
+      copyToWorktree: r.copyToWorktree ?? [],
+      readOnlyFromCheckout: r.readOnlyFromCheckout ?? [],
+      // A repo written in the tracked config can be adjusted here but not removed here.
+      removable: key in localRepos && !(key in (config.repos ?? {})),
+      ready: key in repos,
+      checkout: Boolean(r.path) && existsSync(join(r.path!, '.git'))
+    }))
+  }
+}
+
+function writeLocal(next: Record<string, Partial<RepoConfig>>): void {
+  const raw = existsSync(LOCAL_FILE) ? (JSON.parse(readFileSync(LOCAL_FILE, 'utf8')) as Record<string, unknown>) : {}
+  writeFileSync(LOCAL_FILE, `${JSON.stringify({ ...raw, repos: next }, null, 2)}\n`)
+  loadRepos()
+  cache = undefined
+}
+
+/** Add or change one repo in the local file. Returns a refusal message, or undefined when saved. */
+function saveRepo(body: Record<string, unknown>): string | undefined {
+  const key = String(body.key ?? '').trim()
+  const was = String(body.was ?? '').trim()
+  const github = String(body.github ?? '').trim()
+  const path = String(body.path ?? '').trim().replace(/\/+$/, '')
+  const baseBranch = String(body.baseBranch ?? '').trim()
+  if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(key)) return 'The short name must be lowercase letters, digits and dashes, like "web-app". It is what you type after bun run factory.'
+  if (!/^[\w.-]+\/[\w.-]+$/.test(github)) return 'The GitHub repository must look like owner/name.'
+  if (!path.startsWith('/')) return 'The folder must be a full path starting with /.'
+  if (!existsSync(join(path, '.git'))) return `${path} is not a git checkout on this machine. Clone the repo first: gh repo clone ${github} ${path}`
+  if (!/^[\w./-]+$/.test(baseBranch)) return 'The base branch is missing or has characters a branch name cannot have.'
+  if (key !== was && key in allRepos) return `There is already a repo called "${key}".`
+  if (was && was !== key && was in (config.repos ?? {})) return `"${was}" is named in factory.config.json, so it cannot be renamed here.`
+  const next = { ...localRepos }
+  if (was && was !== key) delete next[was]
+  next[key] = { github, path, baseBranch, install: String(body.install ?? '').trim(), checks: lines(body.checks), copyToWorktree: lines(body.copyToWorktree), readOnlyFromCheckout: lines(body.readOnlyFromCheckout) }
+  writeLocal(next)
+  return undefined
+}
+
+function removeRepo(key: string): string | undefined {
+  if (!(key in localRepos)) return 'No such repo in the local file.'
+  if (key in (config.repos ?? {})) return `"${key}" is named in factory.config.json. Remove it there.`
+  const next = { ...localRepos }
+  delete next[key]
+  writeLocal(next)
+  return undefined
+}
+
 const own = (req: IncomingMessage) => [`127.0.0.1:${PORT}`, `localhost:${PORT}`].includes(req.headers.host ?? '')
 
 /** A page on another site must not be able to rewrite the prompts through the reader's browser. */
@@ -534,6 +597,15 @@ createServer(async (req, res) => {
       const svg = faceSvg(member.id, member.kind, member.seat, url.searchParams.get('awake') === '1', url.searchParams.get('bare') === '1')
       res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-cache' })
       res.end(svg)
+    } else if (url.pathname === '/api/repos' && req.method === 'GET') {
+      res.writeHead(own(req) ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      res.end(JSON.stringify(own(req) ? repoList() : { error: 'Not found.' }))
+    } else if ((url.pathname === '/api/repos' || url.pathname === '/api/repos/remove') && req.method === 'POST') {
+      if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
+      const body = await readBody(req)
+      const refusal = url.pathname.endsWith('/remove') ? removeRepo(String(body.key ?? '')) : saveRepo(body)
+      res.writeHead(refusal ? 400 : 200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(refusal ? { error: refusal } : repoList()))
     } else if (url.pathname === '/api/role' && req.method === 'GET') {
       const info = own(req) ? roleInfo(url.searchParams.get('id') ?? '') : undefined
       res.writeHead(info ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' })

@@ -77,7 +77,7 @@ The runner never moves a card to Done. That stays with a person.
 
 ## The board
 
-`bun run board` opens the dashboard at http://127.0.0.1:4180. It has four pages, each with its own address, so a refresh or a bookmark stays put.
+`bun run board` opens the dashboard at http://127.0.0.1:4180. It has five pages, each with its own address, so a refresh or a bookmark stays put.
 
 | Page | Address | What it answers |
 |---|---|---|
@@ -85,6 +85,7 @@ The runner never moves a card to Done. That stays with a person.
 | Team | `#team` | Who is doing what, and how has their work gone? One card per member with their numbers. |
 | Insights | `#insights` | What should I change? Where the time goes per ticket, how many tickets passed without a send-back, send-backs by check, the manager's skip decisions and how they turned out, and tickets the team could not finish. |
 | Runs | `#runs` | What happened on one ticket? Each stage with who did it, how long it took, the verdict, the session size and its log. |
+| Repos | `#repos` | Which repositories does the factory work on? Add, change or remove one: its GitHub name, checkout folder, base branch, install command and checks. Saves go to `factory.local.json`, and the runner uses them on its next run. A repo is refused unless its folder is a git checkout on this machine. |
 
 On the Team page:
 
@@ -189,7 +190,7 @@ The runner cannot call Radar9 itself; only a Claude session has that connector. 
 
 ## Adding a repo
 
-Add it under `repos` in `factory.local.json`, following `factory.local.example.json`, then run `bun run setup`, `--check-sandbox` and `--dry-run`. The runner adds `.sandcastle/` to the repo's local `.git/info/exclude` on first use.
+Add it on the board's Repos page, or by hand under `repos` in `factory.local.json` following `factory.local.example.json`. Then run `bun run setup`, `--check-sandbox` and `--dry-run`. The runner adds `.sandcastle/` to the repo's local `.git/info/exclude` on first use.
 
 ## Things to know
 

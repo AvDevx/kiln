@@ -89,6 +89,26 @@
   .run li .more { color: #a9bac9; min-width: 0; }
   .run li .dur { font-variant-numeric: tabular-nums; color: #dbe4ec; white-space: nowrap; }
   .run li button { font: inherit; font-size: 12px; color: var(--paint); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+  /* ---- Repos ---- */
+  .repo { margin: 0 28px 14px; padding: 16px 18px; border-radius: 10px; background: var(--rivet); border: 1px solid var(--steel); }
+  .repo > header { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+  .repo h2 { margin: 0; font: 700 24px/1 var(--sign); color: #fff; padding-top: 3px; }
+  .repo > header small { color: #8fa3b5; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .repo form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; margin-top: 12px; }
+  .repo label { display: block; font-size: 13px; font-weight: 600; color: #dbe4ec; }
+  .repo label small { display: block; font-weight: 400; font-size: 12px; color: #8fa3b5; margin: 2px 0 5px; }
+  .repo label.wide { grid-column: 1 / -1; }
+  .repo input, .repo textarea { display: block; width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--steel); background: #0a1016; color: #e3ecf4; font: 13px/1.4 ui-monospace, Menlo, monospace; }
+  .repo textarea { height: 62px; resize: vertical; }
+  .repo .acts { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; }
+  .repo .acts p { flex: 1; margin: 0; font-size: 13px; color: #a9bac9; }
+  .repo .acts p.bad { color: #ff9c93; } .repo .acts p.good { color: #7fe0aa; }
+  .repo button, .addrepo { font: 600 13px var(--body); padding: 8px 14px; border-radius: 6px; cursor: pointer; border: 1px solid var(--steel-hi); background: transparent; color: #d5e0ea; }
+  .repo button.main, .addrepo { background: var(--paint); border-color: var(--paint); color: var(--paint-ink); }
+  .repo button.danger { color: #ff9c93; border-color: #7a3b36; }
+  .addrepo { margin: 4px 28px 28px; }
+  code { font: 12px ui-monospace, Menlo, monospace; padding: 1px 5px; border-radius: 4px; background: #0a1016; }
+  @media (max-width: 720px) { .repo form { grid-template-columns: 1fr; } }
   .empty { margin: 0 28px; padding: 28px; border: 1px dashed var(--steel); border-radius: 10px; color: #8fa3b5; text-align: center; }
   .counters { margin-left: auto; display: flex; gap: 10px; flex-wrap: wrap; }
   .counter { display: flex; align-items: baseline; gap: 8px; padding: 6px 12px 5px; border-radius: 6px; background: var(--rivet); border: 1px solid var(--steel); }
@@ -252,7 +272,7 @@
 <header class="top">
   <h1>Factory</h1>
   <nav class="pages" aria-label="Pages">
-    <a href="#floor">Floor</a><a href="#team">Team</a><a href="#insights">Insights</a><a href="#runs">Runs</a>
+    <a href="#floor">Floor</a><a href="#team">Team</a><a href="#insights">Insights</a><a href="#runs">Runs</a><a href="#repos">Repos</a>
   </nav>
   <div class="counters" id="counters"></div>
 </header>
@@ -278,6 +298,11 @@
 <section class="page" id="page-insights" hidden>
   <p class="lede" id="insightlede"></p>
   <div id="insights"></div>
+</section>
+
+<section class="page" id="page-repos" hidden>
+  <p class="lede">The repositories this machine's factory works on. They are saved in <code>factory.local.json</code>, which is not in git, so private repo names stay on this machine.</p>
+  <div id="repos"></div>
 </section>
 
 <section class="page" id="page-runs" hidden>
@@ -334,7 +359,7 @@ function face(member, index, awake, bare) {
 }
 
 // ---- Pages ----
-const PAGES = ['floor', 'team', 'insights', 'runs']
+const PAGES = ['floor', 'team', 'insights', 'runs', 'repos']
 function showPage() {
   const page = PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'floor'
   for (const p of PAGES) document.getElementById('page-' + p).hidden = p !== page
@@ -525,6 +550,60 @@ function renderRuns(runs, nameOf) {
     return d
   }))
 }
+
+// ---- Repos: add, change and remove the repositories the factory works on ----
+let repoDraft = false
+async function loadRepoPage(list) {
+  list ??= await (await fetch('/api/repos')).json()
+  const box = document.getElementById('repos')
+  const field = (name, label, hint, value, o = {}) => el('label', { class: o.wide ? 'wide' : '' }, label, el('small', {}, hint),
+    o.area ? el('textarea', { name, spellcheck: 'false' }, value) : el('input', { name, value, spellcheck: 'false', autocomplete: 'off', placeholder: o.placeholder ?? '' }))
+  const card = (r, isNew) => {
+    const status = el('p', { role: 'status' })
+    const say = (text, tone) => { status.textContent = text; status.className = tone ?? '' }
+    const form = el('form', {},
+      field('key', 'Short name', 'What you type after bun run factory.', r.key, { placeholder: 'web-app' }),
+      field('github', 'GitHub repository', 'As owner/name.', r.github, { placeholder: 'acme/web-app' }),
+      field('path', 'Folder on this machine', 'Full path to your checkout.', r.path, { placeholder: '/Users/you/code/web-app' }),
+      field('baseBranch', 'Base branch', 'Agents branch from it and pull requests target it.', r.baseBranch),
+      field('install', 'Install command', 'Run once in each sandbox before the agent starts.', r.install, { wide: true, placeholder: 'bun install --frozen-lockfile' }),
+      field('checks', 'Checks', 'One command per line. The developer and reviewer must get these passing.', r.checks.join('\n'), { area: true, wide: true }),
+      field('copyToWorktree', 'Copy into each sandbox', 'One path per line, to save reinstalling.', r.copyToWorktree.join('\n'), { area: true }),
+      field('readOnlyFromCheckout', 'Readable from your checkout', 'One path per line.', r.readOnlyFromCheckout.join('\n'), { area: true }),
+      el('div', { class: 'acts' }, status,
+        isNew ? el('button', { type: 'button', onclick: () => { repoDraft = false; loadRepoPage() } }, 'Cancel')
+          : r.removable ? el('button', { type: 'button', class: 'danger', onclick: async () => {
+              if (!confirm('Remove "' + r.key + '" from the factory? Its checkout and its GitHub repository are not touched.')) return
+              const res = await fetch('/api/repos/remove', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: r.key }) })
+              const out = await res.json()
+              res.ok ? loadRepoPage(out) : say(out.error, 'bad')
+            } }, 'Remove') : null,
+        el('button', { type: 'submit', class: 'main' }, isNew ? 'Add repo' : 'Save')))
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault()
+      const body = Object.fromEntries(new FormData(form))
+      body.was = isNew ? '' : r.key
+      say('Saving…')
+      const res = await fetch('/api/repos', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      const out = await res.json()
+      if (!res.ok) return say(out.error, 'bad')
+      repoDraft = false
+      await loadRepoPage(out)
+      refresh()
+    })
+    return el('section', { class: 'repo' },
+      el('header', {}, el('h2', {}, isNew ? 'New repo' : r.key), el('small', {}, isNew ? '' : r.github),
+        !isNew && el('span', { class: 'pill ' + (r.ready && r.checkout ? 'merged' : 'bad') }, r.ready && r.checkout ? 'Ready' : r.ready ? 'Folder is not a checkout' : 'Incomplete')),
+      form)
+  }
+  const blank = { key: '', github: '', path: '', baseBranch: 'main', install: '', checks: [], copyToWorktree: ['node_modules'], readOnlyFromCheckout: ['package.json', 'node_modules'] }
+  box.replaceChildren(
+    ...(list.repos.length || repoDraft ? [] : [el('p', { class: 'empty' }, 'No repos yet. Add the first one so the factory has somewhere to work.')]),
+    ...list.repos.map((r) => card(r, false)),
+    repoDraft ? card(blank, true) : el('button', { class: 'addrepo', type: 'button', onclick: () => { repoDraft = true; loadRepoPage(list) } }, 'Add a repo'))
+}
+addEventListener('hashchange', () => location.hash === '#repos' && loadRepoPage())
+if (location.hash === '#repos') loadRepoPage()
 
 // ---- Clicking a team member: read and rewrite their prompt ----
 let role = null

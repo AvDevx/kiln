@@ -106,20 +106,30 @@ export const config = readJson<FactoryConfig>(join(HERE, 'factory.config.json'),
 export const packDir = join(HERE, 'packs', config.pack)
 export const pack = readJson<Pack>(join(packDir, 'pack.json'), `The "${config.pack}" pack`)
 
-const LOCAL_FILE = join(HERE, 'factory.local.json')
-const local = existsSync(LOCAL_FILE) ? readJson<{ repos?: Record<string, Partial<RepoConfig>> }>(LOCAL_FILE, 'The local file') : {}
+export const LOCAL_FILE = join(HERE, 'factory.local.json')
 
 /** Repos that have a folder on this machine. */
 export const repos: Record<string, RepoConfig> = {}
-/** Repos in the config that this machine has no folder for yet. */
+/** Repos named in a config file that are missing their GitHub name or folder. */
 export const unplaced: string[] = []
 /** Every repo named in either file, local settings laid over shared ones. */
 export const allRepos: Record<string, Partial<RepoConfig>> = {}
-for (const key of new Set([...Object.keys(config.repos ?? {}), ...Object.keys(local.repos ?? {})])) allRepos[key] = { ...config.repos?.[key], ...local.repos?.[key] }
-for (const [key, repo] of Object.entries(allRepos)) {
-  if (repo.path && repo.github) repos[key] = { baseBranch: 'main', install: '', checks: [], copyToWorktree: [], readOnlyFromCheckout: [], ...repo } as RepoConfig
-  else unplaced.push(key)
+/** The repos written in the local file only: the ones the board can edit. */
+export const localRepos: Record<string, Partial<RepoConfig>> = {}
+
+/** Read the repos again. The board calls this after it saves the local file. */
+export function loadRepos(): void {
+  const local = existsSync(LOCAL_FILE) ? readJson<{ repos?: Record<string, Partial<RepoConfig>> }>(LOCAL_FILE, 'The local file') : {}
+  for (const bag of [repos, allRepos, localRepos]) for (const key of Object.keys(bag)) delete bag[key]
+  unplaced.length = 0
+  Object.assign(localRepos, local.repos ?? {})
+  for (const key of new Set([...Object.keys(config.repos ?? {}), ...Object.keys(localRepos)])) allRepos[key] = { ...config.repos?.[key], ...localRepos[key] }
+  for (const [key, repo] of Object.entries(allRepos)) {
+    if (repo.path && repo.github) repos[key] = { baseBranch: 'main', install: '', checks: [], copyToWorktree: [], readOnlyFromCheckout: [], ...repo } as RepoConfig
+    else unplaced.push(key)
+  }
 }
+loadRepos()
 
 export const flow = config.flow
 export const READY_LABEL = config.labels.ready
