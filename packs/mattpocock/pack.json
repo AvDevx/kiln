@@ -6,6 +6,7 @@
   "repoSetupSkill": "setup-matt-pocock-skills",
   "start": {
     "prompt": "start.md",
+    "promptAcross": "start-across.md",
     "invokes": ["grilling", "domain-modeling"],
     "reads": { "TO_SPEC": "engineering/to-spec", "TO_TICKETS": "engineering/to-tickets" }
   },

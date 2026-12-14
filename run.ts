@@ -17,13 +17,13 @@
 // your own gh login) then pushes the branch and opens a pull request. It
 // never merges.
 
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { claudeCode, createSandbox } from '@ai-hero/sandcastle'
 import { seatbelt } from '@ai-hero/sandcastle/sandboxes/seatbelt'
-import { allRepos, trackerOn, config, MANAGER_TITLE, flow, flowProblems, HANDBACK_LABEL, HERE, MODEL, pack, packDir, promptPath, READY_LABEL, repoOrFail, type RepoConfig, type Stage } from './config.ts'
+import { allRepos, repos, trackerOn, config, MANAGER_TITLE, flow, flowProblems, HANDBACK_LABEL, HERE, MODEL, pack, packDir, promptPath, READY_LABEL, repoOrFail, type RepoConfig, type Stage } from './config.ts'
 import { Desk, planTicket } from './manager.ts'
 import { cardOf, updateTracker, type TrackerGoal } from './tracker.ts'
 import { record } from './state.ts'
@@ -62,8 +62,9 @@ function parseArgs(argv: string[]): Args {
     else if (!args.repoKey) args.repoKey = a
     else fail(`Unexpected argument ${a}`)
   }
-  if (!args.repoKey) {
-    fail(`Usage: bun run kiln <repo> [--dry-run] [--max <n>] [--issue <number>] [--retry]\n       bun run kiln <repo> --sync\n       bun run kiln <repo> --check-sandbox\nRepos: ${Object.keys(allRepos).join(', ')}`)
+  // No repo named means every repo, one after another. Two things only make sense for one repo.
+  if (!args.repoKey && (args.checkSandbox || args.issue !== undefined)) {
+    fail(`Name the repo for ${args.checkSandbox ? '--check-sandbox' : '--issue'}.\nUsage: bun run kiln [<repo>] [--dry-run] [--max <n>] [--retry] [--sync]\n       bun run kiln <repo> --issue <number>\n       bun run kiln <repo> --check-sandbox\nRepos: ${Object.keys(allRepos).join(', ')}`)
   }
   return args
 }
@@ -191,10 +192,11 @@ function skipReason(repo: RepoConfig, me: string, issue: ApiIssue, body: string,
   if ((issue.issue_dependencies_summary?.blocked_by ?? 0) > 0) return 'blocked by an open issue'
 
   // Fallback used where GitHub issue dependencies are not available.
+  // Also how a ticket waits on one in another repo: "Blocked by: owner/name#12, #7".
   const line = /^\s*Blocked by:\s*(.+)$/im.exec(body)
-  for (const ref of line?.[1]?.match(/#\d+/g) ?? []) {
-    const state = tryRun('gh', ['api', `repos/${repo.github}/issues/${ref.slice(1)}`, '--jq', '.state'])
-    if (state === 'open') return `blocked by open issue ${ref}`
+  for (const m of line?.[1]?.matchAll(/([\w.-]+\/[\w.-]+)?#(\d+)/g) ?? []) {
+    const state = tryRun('gh', ['api', `repos/${m[1] ?? repo.github}/issues/${m[2]}`, '--jq', '.state'])
+    if (state === 'open') return `blocked by open issue ${m[0]}`
   }
 
   const branch = branchFor(issue.number)
@@ -210,7 +212,10 @@ function skipReason(repo: RepoConfig, me: string, issue: ApiIssue, body: string,
 }
 
 function ticketContext(repo: RepoConfig, issue: Issue): { parentSpec: string; comments: string } {
-  const parent = tryRun('gh', ['api', `repos/${repo.github}/issues/${issue.number}/parent`, '--jq', '"#\\(.number): \\(.title)\\n\\n\\(.body // "")"'])
+  const shape = '"#\\(.number): \\(.title)\\n\\n\\(.body // "")"'
+  // A ticket whose spec lives in another repo names it on a line of its own: "Spec: owner/name#12".
+  const far = /^\s*Spec:\s*([\w.-]+\/[\w.-]+)#(\d+)\s*$/im.exec(issue.body)
+  const parent = tryRun('gh', ['api', `repos/${repo.github}/issues/${issue.number}/parent`, '--jq', shape]) || (far ? tryRun('gh', ['api', `repos/${far[1]}/issues/${far[2]}`, '--jq', shape]) : undefined)
   const comments = tryRun('gh', ['api', `repos/${repo.github}/issues/${issue.number}/comments`, '--jq', '.[] | "\\(.user.login): \\(.body)\\n"'])
   return {
     parentSpec: parent || '(This ticket has no parent spec issue.)',
@@ -278,11 +283,17 @@ function syncMerged(repoKey: string, repo: RepoConfig, dryRun: boolean): void {
     note(cardOf(spec.body), `Spec #${spec.number} "${spec.title}" is complete: every one of its tickets is closed.`)
   }
   for (const [card, facts] of closedCards) {
-    const stillOpen = open.filter((i) => !closedNow.has(i.number) && cardOf(i.body) === card)
+    const stillOpen = open.filter((i) => !closedNow.has(i.number) && cardOf(i.body) === card).map((i) => `#${i.number} ${i.title}`)
+    // A feature can have tickets in several repos. The card is finished only when none of them has one open.
+    for (const [key, other] of Object.entries(repos)) {
+      if (key === repoKey) continue
+      const theirs = (JSON.parse(tryRun('gh', ['api', '--paginate', '--slurp', `repos/${other.github}/issues?state=open&per_page=100`]) ?? '[]') as ApiIssue[][]).flat()
+      stillOpen.push(...theirs.filter((i) => !i.pull_request && cardOf(i.body) === card).map((i) => `${other.github}#${i.number} ${i.title}`))
+    }
     if (stillOpen.length === 0) {
       track(card, 'in-review', [...facts, 'Every GitHub ticket for this card is now merged and closed.', 'A person merged each pull request after reviewing it.'])
     } else {
-      track(card, 'comment', [...facts, `Still open for this card: ${stillOpen.map((i) => `#${i.number} ${i.title}`).join('; ')}`])
+      track(card, 'comment', [...facts, `Still open for this card: ${stillOpen.join('; ')}`])
     }
   }
 }
@@ -585,6 +596,19 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
 // ---------------------------------------------------------------------------
 
 const args = parseArgs(process.argv.slice(2))
+if (!args.repoKey) {
+  // Every repo in turn, each in its own run. A ticket waiting on one in another repo is skipped until that one is merged,
+  // so a feature spread over several repos builds in the order its blockers set, over as many runs as that takes.
+  const keys = Object.keys(repos)
+  if (keys.length === 0) fail('No repos yet. Add one on the board\'s Repos page.')
+  let worst = 0
+  for (const key of keys) {
+    const child = spawnSync(process.execPath, [...process.execArgv, process.argv[1]!, key, ...process.argv.slice(2)], { cwd: HERE, stdio: 'inherit' })
+    worst = Math.max(worst, child.status ?? 1)
+    console.log('')
+  }
+  process.exit(worst)
+}
 const repo = repoOrFail(args.repoKey)
 const broken = flowProblems(flow, packDir)
 if (broken.length) fail(`The flow in kiln.config.json has problems:\n${broken.map((b) => `  - ${b}`).join('\n')}`)

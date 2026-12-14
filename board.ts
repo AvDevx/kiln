@@ -53,6 +53,8 @@ interface Ticket {
   number: number
   title: string
   url: string
+  /** The repo it is built in: a feature can have tickets in several. */
+  repo?: string
   stage: TicketStage
   /** Where its own card sits on the board. */
   station?: Station
@@ -86,7 +88,7 @@ const QUERY = `query($o:String!,$n:String!){repository(owner:$o,name:$n){
   issues(first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
     number title state url createdAt updatedAt closedAt body
     labels(first:20){nodes{name}} assignees(first:5){nodes{login}}
-    parent{number title url body} subIssues(first:1){totalCount}
+    parent{number title url body repository{nameWithOwner}} subIssues(first:1){totalCount}
     blockedBy(first:10){nodes{number state}}
   }}
   pullRequests(first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
@@ -105,7 +107,7 @@ interface GqlIssue {
   body: string
   labels: { nodes: { name: string }[] }
   assignees: { nodes: { login: string }[] }
-  parent: { number: number; title: string; url: string; body: string } | null
+  parent: { number: number; title: string; url: string; body: string; repository: { nameWithOwner: string } } | null
   subIssues: { totalCount: number }
   blockedBy?: { nodes: { number: number; state: string }[] }
 }
@@ -243,17 +245,19 @@ async function repoFeatures(key: string, repo: RepoConfig, me: string, events: F
     const onTheBelt = labels.includes(config.labels.ready) || labels.includes(config.labels.handBack) || prByIssue.has(issue.number) || byIssue.has(issue.number) || issue.parent !== null
     if (isSpec) {
       // A spec is the feature itself; its tickets attach to it below.
-      const id = `${key}#${issue.number}`
+      const id = `${repo.github}#${issue.number}`
       const f = features.get(id)
       if (!f) features.set(id, { id, repo: key, title: issue.title, url: issue.url, card: cardOf(issue.body), station: 'tickets', tickets: [], updated: issue.updatedAt })
       continue
     }
     if (!onTheBelt) continue
     const parent = issue.parent
-    const id = `${key}#${parent?.number ?? issue.number}`
+    // The spec can live in another repo: as a real parent there, or named on a "Spec: owner/name#12" line.
+    const far = parent ? undefined : /^\s*Spec:\s*([\w.-]+\/[\w.-]+)#(\d+)\s*$/im.exec(issue.body)
+    const id = parent ? `${parent.repository.nameWithOwner}#${parent.number}` : far ? `${far[1]}#${far[2]}` : `${repo.github}#${issue.number}`
     let feature = features.get(id)
     if (!feature) {
-      feature = { id, repo: key, title: parent?.title ?? issue.title, url: parent?.url ?? issue.url, card: cardOf(parent?.body) ?? cardOf(issue.body), station: 'tickets', tickets: [], updated: issue.updatedAt }
+      feature = { id, repo: key, title: parent?.title ?? (far ? `Spec ${far[1]}#${far[2]}` : issue.title), url: parent?.url ?? (far ? `https://github.com/${far[1]}/issues/${far[2]}` : issue.url), card: cardOf(parent?.body) ?? cardOf(issue.body), station: 'tickets', tickets: [], updated: issue.updatedAt }
       features.set(id, feature)
     }
     feature.tickets.push(ticketOf(repo, issue, prByIssue.get(issue.number), byIssue.get(issue.number), planByIssue.get(issue.number), me))
@@ -264,7 +268,7 @@ async function repoFeatures(key: string, repo: RepoConfig, me: string, events: F
   const cardsOnBelt = new Set<string>()
   for (const f of features.values()) {
     f.tickets.sort((a, b) => a.number - b.number)
-    for (const t of f.tickets) t.station = stationOf([t])
+    for (const t of f.tickets) Object.assign(t, { station: stationOf([t]), repo: key })
     f.station = f.tickets.length ? stationOf(f.tickets) : 'tickets'
     if (f.tickets.length === 0) f.note = 'The spec is written; no tickets yet.'
     if (f.card) cardsOnBelt.add(f.card)
@@ -307,7 +311,7 @@ const crew = (): Member[] => [
 
 /** What each member of the team is doing right now, from the live runs. */
 function roster(events: FactoryEvent[], features: Feature[]): Member[] {
-  const tickets = new Map(features.flatMap((f) => f.tickets.map((t) => [`${f.repo}#${t.number}`, t] as const)))
+  const tickets = new Map(features.flatMap((f) => f.tickets.map((t) => [`${t.repo ?? f.repo}#${t.number}`, t] as const)))
   const busy = new Map<string, Partial<Member>>()
   let running = false
   for (const e of latestBy(events, (x) => (x.issue === undefined ? undefined : `${x.repo}#${x.issue}`)).values()) {
@@ -713,6 +717,32 @@ async function snapshot(): Promise<string> {
     } catch (error) {
       errors.push(`${key}: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`)
     }
+  }
+  // One feature can have tickets in several repos: each repo reported its share, under the same spec.
+  const whole = new Map<string, Feature>()
+  for (const f of features) {
+    const seen = whole.get(f.id)
+    if (!seen) {
+      whole.set(f.id, f)
+      continue
+    }
+    // The repo that holds the spec knows its real title; the others only know where it is.
+    if (seen.title.startsWith('Spec ') && !f.title.startsWith('Spec ')) Object.assign(seen, { title: f.title, url: f.url, repo: f.repo, note: f.note })
+    seen.card ??= f.card
+    seen.tickets.push(...f.tickets)
+    if (f.updated > seen.updated) seen.updated = f.updated
+    if (seen.tickets.length) {
+      seen.station = stationOf(seen.tickets)
+      delete seen.note
+    }
+  }
+  features.splice(0, features.length, ...whole.values())
+  // A feature started with no repo named is being grilled across all of them: it has no repo of its own yet.
+  const cutoff = Date.now() - KEEP_DONE_DAYS * 86_400_000
+  for (const e of latestBy(events.filter((x) => x.repo === '*' && (x.kind === 'grilling' || x.kind === 'grilled')), (x) => x.card).values()) {
+    if (features.some((f) => f.card === e.card) || Date.parse(e.ts) < cutoff) continue
+    const open = e.kind === 'grilling' && isAlive(e.pid)
+    features.push({ id: `*:${e.card}`, repo: 'several repos', title: e.card!, card: /^[A-Z][A-Z0-9]*-\d+$/.test(e.card!) ? e.card : undefined, station: 'grilling', note: open ? 'A grilling session is open, across every repo.' : 'The grilling session ended without publishing tickets.', tickets: [], updated: e.ts })
   }
   features.sort((a, b) => b.updated.localeCompare(a.updated))
   const body = JSON.stringify({ generatedAt: new Date().toISOString(), me, repos: Object.keys(repos), features, team: roster(events, features), managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })

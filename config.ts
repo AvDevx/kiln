@@ -92,7 +92,8 @@ export interface Pack {
   about: string
   plugin: { name: string; marketplace: string; testedVersion: string }
   repoSetupSkill?: string
-  start: { prompt: string; invokes: string[]; reads: Record<string, string> }
+  /** `promptAcross` is the prompt for a feature started without a repo: it finds the repos first. */
+  start: { prompt: string; promptAcross?: string; invokes: string[]; reads: Record<string, string> }
   prompts: Record<string, { follows: string[]; note: string }>
 }
 

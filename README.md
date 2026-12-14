@@ -7,10 +7,16 @@ It is built on [Sandcastle](https://github.com/mattpocock/sandcastle) and follow
 ## Commands
 
 ```bash
+bun run feature PROJ-123
+```
+
+Starts a feature from a quoted idea, or from a tracker card if you have connected one (see Tracker). Opens a Claude session that first finds which of your repos the feature touches and checks that with you, then grills you and, once you confirm, writes the spec and tickets to GitHub. When you exit the session it lists the ready tickets and asks before building them.
+
+```bash
 bun run feature web-app PROJ-123
 ```
 
-Starts a feature from a quoted idea, or from a tracker card if you have connected one (see Tracker). Opens a Claude session in the repo that grills you and, once you confirm, writes the spec and tickets to GitHub. When you exit the session it lists the ready tickets and asks before building them.
+The same, kept to one repo: name it when you already know where the change belongs. See Features across repos.
 
 ```bash
 bun run board
@@ -19,10 +25,16 @@ bun run board
 Serves the board at http://127.0.0.1:4180: every feature, its tickets and which station it is on. It refreshes itself and changes nothing.
 
 ```bash
+bun run kiln
+```
+
+Goes through every repo in turn and builds the tickets that are ready in each. Takes the same options as below, except the two that need one repo.
+
+```bash
 bun run kiln web-app
 ```
 
-Builds up to three ready tickets, two at a time, then stops. `--max 5` changes the limit. `--issue 42` restricts it to one ticket. `--retry` discards the empty branch a stopped run left behind.
+One repo only. Builds up to three ready tickets, two at a time, then stops. `--max 5` changes the limit. `--issue 42` restricts it to one ticket. `--retry` discards the empty branch a stopped run left behind.
 
 ```bash
 bun run kiln web-app --dry-run
@@ -209,6 +221,20 @@ How it works, and its limits:
 - A ticket belongs to a card when the first line of its body is `Tracker: PROJ-123`. The grilling session adds that line when you start a feature from a card: `bun run feature <repo> PROJ-123`.
 - Card references must look like `PROJ-123`: capital letters, a dash, a number.
 - Updates run in the background and never stop a build. If one fails, the run says so and carries on.
+
+## Features across repos
+
+A feature often needs more than one repository: a screen in one, the service behind it in another. Start it without naming a repo and the session opens with every repo readable. Before it asks you anything about the design it traces the behaviour through the code and tells you which repos must change, which it ruled out, and why. You confirm or correct that, then it grills the feature once as a whole.
+
+How the tickets are cut:
+
+- **One spec** for the feature, in the repo where most of the work lands.
+- **One repo per ticket**, published in that repo's own GitHub Issues. A ticket in another repo than the spec carries a line `Spec: owner/name#12`, which is how the runner gives its agents the spec.
+- **Provider before consumer.** A ticket that uses what another repo's ticket provides is blocked by it, with a line `Blocked by: owner/name#7`. The runner skips it until that issue is closed, which happens when its pull request is merged. So the feature builds over several runs, in the order its blockers set.
+- **Each ticket safe to merge alone.** The agents building one side cannot reach a running copy of the other, so both tickets quote the agreed contract in full.
+- **Work no agent can do** becomes a `ready-for-human` ticket that blocks what depends on it: a change in a repo Kiln does not have, a deploy, a credential.
+
+With a tracker connected, every ticket carries the same card. The card moves to review only when no repo has an open ticket for it. The board shows each ticket as its own card with its repo's name, all under the one feature.
 
 ## Adding a repo
 
