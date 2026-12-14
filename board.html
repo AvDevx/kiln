@@ -216,6 +216,16 @@
 
   .stations { display: grid; grid-template-columns: repeat(var(--stations, 8), minmax(0, 1fr)); gap: 14px; margin-top: 14px; align-items: start; }
   .station { position: relative; }
+  /* The last column folds down to a strip, so finished work stops taking a column's width. */
+  .stations.folded { grid-template-columns: repeat(calc(var(--stations, 8) - 1), minmax(0, 1fr)) 46px; }
+  .fold { all: unset; cursor: pointer; flex: none; width: 22px; height: 22px; border-radius: 4px; display: grid; place-items: center; color: #c9d6e2; font: 700 15px/1 var(--sign); }
+  .fold:hover { background: rgb(255 255 255 / 0.12); color: #fff; }
+  .fold:focus-visible { outline: 2px solid var(--paint); outline-offset: 2px; }
+  .station.folded .sign { flex-direction: column; gap: 8px; padding: 9px 4px 12px; border-radius: 8px; border-bottom: 1px solid var(--rivet); }
+  .station.folded .sign h2 { writing-mode: vertical-rl; flex: none; padding: 0; font-size: 17px; }
+  .station.folded .lamp, .station.folded .bay { display: none; }
+  .station .tally { display: none; }
+  .station.folded .tally { display: block; font: 700 15px/1 var(--sign); color: #fff; background: rgb(255 255 255 / 0.14); border-radius: 10px; padding: 4px 6px 2px; }
   .sign {
     display: flex; align-items: center; gap: 10px; padding: 9px 12px 8px; border-radius: 8px 8px 0 0;
     background: linear-gradient(var(--steel-hi), var(--steel)); border: 1px solid var(--rivet); border-bottom: 0;
@@ -1018,8 +1028,14 @@ function render(state) {
     document.documentElement.style.setProperty('--stations', state.stations.length)
     const here = cards.filter((c) => c.station === id)
     const lamp = id === 'merged' ? '' : lampOf(here)
-    return el('section', { class: 'station', 'data-station': id },
-      el('div', { class: 'sign' }, el('span', { class: 'plate' }, String(i + 1)), el('h2', {}, name), el('span', { class: 'lamp ' + lamp, 'aria-hidden': 'true' })),
+    // Only the last column folds: it is where finished work piles up.
+    const folds = id === 'merged' && i === state.stations.length - 1
+    const shut = folds && localStorage.getItem('kiln-merged-folded') === '1'
+    if (folds) document.getElementById('board').classList.toggle('folded', shut)
+    const fold = folds && el('button', { class: 'fold', type: 'button', 'aria-expanded': String(!shut), title: (shut ? 'Show ' : 'Hide ') + name, 'aria-label': (shut ? 'Show ' : 'Hide ') + name + ' (' + here.length + ')',
+      onclick: () => { localStorage.setItem('kiln-merged-folded', shut ? '0' : '1'); render(state) } }, shut ? '‹' : '›')
+    return el('section', { class: 'station' + (shut ? ' folded' : ''), 'data-station': id },
+      el('div', { class: 'sign' }, shut && fold, el('span', { class: 'plate' }, String(i + 1)), el('h2', {}, name), el('span', { class: 'tally' }, String(here.length)), el('span', { class: 'lamp ' + lamp, 'aria-hidden': 'true' }), !shut && fold),
       el('div', { class: 'bay' },
         el('p', { class: 'who' }, who),
         here.length

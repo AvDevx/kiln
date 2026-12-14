@@ -239,6 +239,32 @@ How the tickets are cut:
 
 With a tracker connected, every ticket carries the same card. The card moves to review only when no repo has an open ticket for it. The board shows each ticket as its own card with its repo's name, all under the one feature.
 
+## Testing against a backend on your machine
+
+By default a browser test stubs every server call. If you run your services locally behind a gateway, the tester can use them instead, so a frontend ticket is checked end to end, including against a backend ticket that is built but not merged.
+
+Add a `live` section to `kiln.local.json`:
+
+```json
+"live": {
+  "gateway": "http://localhost:8090",
+  "use": ["your-dev-runner", "use"],
+  "worktrees": ".claude/worktrees",
+  "repos": ["web-app"],
+  "rules": "Use only the warehouse named Test and the client named Kiln."
+}
+```
+
+- `gateway` is where the services answer. If nothing answers there, the tester falls back to stubs and the pull request says so.
+- `use` is the command that makes your dev runner run a service from a working copy; Kiln adds the path. `worktrees` is the folder inside a repo that it accepts working copies from.
+- `repos` are the frontends whose tester may use it. `rules` is told to the tester as you wrote it.
+
+Then put an account for the tester in `.env` as `KILN_LIVE_USER` and `KILN_LIVE_PASSWORD`. It reaches the sandbox for the tester's stage only.
+
+When a ticket relies on unmerged work in a backend repo, Kiln makes a working copy of that branch, asks your runner to run the service from it, waits, runs the tester, then puts the service back and removes the copy. One tester uses the live backend at a time.
+
+Know what your local services are connected to. If they use a shared database, the tester's clicks land in it. The tester is told to change only what the ticket needs, never to do anything that notifies someone or cannot be undone, and to list what it changed; it is an agent following instructions, not a guarantee. Tests it leaves in the repo still use stubs.
+
 ## Adding a repo
 
 On the board's Repos page, choose Add a repo and give the folder of your checkout. Kiln reads the rest from it: the GitHub name from `origin`, the base branch, the language and package manager, the install command and the checks. It shows what it found and what adding the repo will do, and nothing happens until you confirm.

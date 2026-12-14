@@ -147,9 +147,26 @@ export const trackerOn = () => chosen !== undefined
 /** The prefix Claude gives a connector's tools: "claude.ai Linear" becomes mcp__claude_ai_Linear. */
 export const toolPrefix = (connector: string) => `mcp__${connector.trim().replace(/[^A-Za-z0-9_-]/g, '_')}`
 
+/**
+ * Testing against services that run on this machine. Set in kiln.local.json only: it names this machine's own tools.
+ * `gateway` is where those services answer. `use` is the command that makes the dev runner run a service from a
+ * working copy (the path is added as the last argument). `worktrees` is the folder inside a repo that runner accepts
+ * working copies from. `repos` are the frontends whose tester may use it. `rules` is told to the tester as written.
+ */
+export interface Live {
+  gateway: string
+  use?: string[]
+  worktrees?: string
+  repos?: string[]
+  rules?: string
+}
+
+export let live: Live | undefined
+
 /** Read the local file again. The board calls this after it saves the file. */
 export function loadRepos(): void {
-  const local = existsSync(LOCAL_FILE) ? readJson<{ tracker?: Tracker | null; repos?: Record<string, Partial<RepoConfig>> }>(LOCAL_FILE, 'The local file') : {}
+  const local = existsSync(LOCAL_FILE) ? readJson<{ tracker?: Tracker | null; repos?: Record<string, Partial<RepoConfig>>; live?: Live }>(LOCAL_FILE, 'The local file') : {}
+  live = local.live?.gateway ? local.live : undefined
   // null in the local file means "none on this machine", even if the shared file names one.
   const pick = local.tracker === undefined ? config.tracker : local.tracker
   chosen = pick?.name && pick.connector ? pick : undefined

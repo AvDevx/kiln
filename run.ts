@@ -27,6 +27,7 @@ import { allRepos, repos, trackerOn, config, MANAGER_TITLE, flow, flowProblems, 
 import { Desk, planTicket } from './manager.ts'
 import { cardOf, updateTracker, type TrackerGoal } from './tracker.ts'
 import { record } from './state.ts'
+import { gatewayUp, liveFor, liveLogin, liveNote, switchTo, type Switched } from './live.ts'
 
 const AGENT_KEYS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']
 
@@ -174,6 +175,8 @@ interface Ahead {
   stackOn?: { branch: string; pr: string; issue: number }
   /** Built but unmerged work this ticket relies on, in this repo or another: what the agents are told. */
   notes: string[]
+  /** Unmerged work in other repos here that it relies on: what a live backend has to be running. */
+  relies?: { key: string; issue: number; branch: string }[]
 }
 
 /** What each picked ticket is built on top of, by issue number. */
@@ -213,7 +216,11 @@ function blockers(repo: RepoConfig, issue: ApiIssue, body: string): { reason: st
     const pr = builtPr(b.github, b.number)
     if (!pr) return { reason: `blocked by ${b.github === repo.github ? `#${b.number}` : key}, which is not built yet` }
     if (b.github === repo.github) here.push({ branch: branchFor(b.number), pr, issue: b.number })
-    else out.notes.push(`This ticket relies on ${key}, which is built but not merged: ${pr}. That service is not running here and you cannot reach it. Build against the contract this ticket quotes, and stub its calls in tests.`)
+    else {
+      const theirs = Object.entries(repos).find(([, other]) => other.github === b.github)?.[0]
+      if (theirs) (out.relies ??= []).push({ key: theirs, issue: b.number, branch: branchFor(b.number) })
+    }
+    if (b.github !== repo.github) out.notes.push(`This ticket relies on ${key}, which is built but not merged: ${pr}. Build against the contract this ticket quotes, and stub its calls in the tests you write. Do not expect that service to be running, unless this stage's browser note says a live backend is.`)
   }
   if (here.length) {
     for (const h of here) tryRun('git', ['fetch', '--quiet', 'origin', h.branch], repo.path)
@@ -478,6 +485,16 @@ function handBack(repo: RepoConfig, issue: Issue, why: string, logFile?: string)
 // same moment.
 const desks = new Map(flow.filter((s) => s.desk).map((s) => [s.id, new Desk(s.desk!)]))
 const gitDesk = new Desk(1)
+// One tester at a time on the live backend: a service runs from one checkout, so two tickets cannot each have their own.
+const liveDesk = new Desk(1)
+/** Backends switched for a tester that is still running. Put back if the run is stopped. */
+const borrowed = new Set<Switched>()
+const giveBack = () => {
+  for (const b of borrowed) b.restore()
+  borrowed.clear()
+}
+process.on('exit', giveBack)
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => (giveBack(), process.exit(130)))
 const BUILD_AT = flow.findIndex((s) => s.kind === 'build')
 
 type Verdict = 'pass' | 'changes' | 'none'
@@ -527,17 +544,44 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
 
   /** Pull request sections by heading, filled from each stage's output tags. */
   const sections = new Map<string, string>()
+  /** What the tester had of the live backend, for the pull request. */
+  let liveLine = ''
   const runStage = (s: Stage, round: number, extra: Record<string, string>) => {
-    const work = async () => {
+    // The live backend is for the gate that drives a browser, and only with a sign-in to use.
+    const login = s.kind === 'gate' && liveFor(repoKey) && readFileSync(promptPath(s.prompt), 'utf8').includes('{{BROWSER}}') ? liveLogin() : undefined
+    const template = promptPath('browser-live.md')
+    const live = async () => {
+      if (!login || !existsSync(template)) return work()
+      return liveDesk.use(async () => {
+        if (!(await gatewayUp())) {
+          liveLine = 'The local backend was not running, so the tester used stubbed replies.'
+          say('the local backend is not answering; the tester uses stubbed replies')
+          return work()
+        }
+        const switched = (on?.relies ?? []).map((r) => switchTo(repos[r.key]!, r.key, r.issue, r.branch))
+        for (const sw of switched) if (sw.ok) borrowed.add(sw)
+        for (const sw of switched) say(`live backend: ${sw.line}`)
+        liveLine = ['The tester had the local backend, which uses shared data, not a private copy.', ...switched.map((sw) => sw.line)].join(' ')
+        try {
+          return await work({ BROWSER: liveNote(readFileSync(template, 'utf8'), switched) }, login)
+        } finally {
+          for (const sw of switched) {
+            sw.restore()
+            borrowed.delete(sw)
+          }
+        }
+      })
+    }
+    const work = async (over: Record<string, string> = {}, more: Record<string, string> = {}) => {
       const role = s.kind === 'build' ? `${s.role} ${worker}` : s.role
       const name = `${s.id}-${issue.number}${round > 1 ? `-r${round}` : ''}`
       record({ repo: repoKey, kind: 'stage', stage: s.id, issue: issue.number, role, round, log: `${logBase}-${name}.log` })
       say(`${role}${round > 1 ? ` (round ${round})` : ''} started`)
       // Pass only the values this prompt asks for.
       const text = readFileSync(promptPath(s.prompt), 'utf8')
-      const promptArgs = Object.fromEntries(Object.entries({ ...baseArgs, ...extra }).filter(([key]) => text.includes(`{{${key}}}`)))
+      const promptArgs = Object.fromEntries(Object.entries({ ...baseArgs, ...extra, ...over }).filter(([key]) => text.includes(`{{${key}}}`)))
       const started = Date.now()
-      const result = await sandbox.run({ name, agent: claudeCode(MODEL, { env: { ...agentEnv, ...browserEnv(repo) } }), promptFile: promptPath(s.prompt), promptArgs, maxIterations: 1 })
+      const result = await sandbox.run({ name, agent: claudeCode(MODEL, { env: { ...agentEnv, ...browserEnv(repo), ...more } }), promptFile: promptPath(s.prompt), promptArgs, maxIterations: 1 })
       // What the dashboard needs to show how the stage went.
       const outcome = s.kind === 'gate' ? verdictOf(result.stdout) : between(result.stdout, 'blocked') ? 'blocked' : 'done'
       const context = /Context window:\s*(\S+)/.exec(existsSync(result.logFilePath ?? '') ? readFileSync(result.logFilePath!, 'utf8').slice(-2000) : '')?.[1]
@@ -548,7 +592,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       }
       return result
     }
-    return desks.get(s.id)?.use(work) ?? work()
+    return desks.get(s.id)?.use(live) ?? live()
   }
   const giveUp = (reason: string, log?: string) => {
     handBack(repo, issue, reason, log)
@@ -641,8 +685,9 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     `Closes #${issue.number}`,
     '',
     ...(on?.stackOn ? [`**Stacked on ${on.stackOn.pr}.** This pull request is based on that one's branch, so it shows only its own changes. Merge that one first; GitHub then points this one at \`${repo.baseBranch}\`.`, ''] : []),
-    ...(on?.notes.filter((n) => n.startsWith('This ticket relies on')).map((n) => `**Relies on unmerged work in another repo.** ${n.split('. That service')[0]}. Built against the agreed contract, not against the running service.`) ?? []),
+    ...(on?.notes.filter((n) => n.startsWith('This ticket relies on')).map((n) => `**Relies on unmerged work in another repo.** ${n.split('. Build against')[0]}. Built against the agreed contract.`) ?? []),
     ...(on?.notes.some((n) => n.startsWith('This ticket relies on')) ? [''] : []),
+    ...(liveLine ? [`**Live backend.** ${liveLine}`, ''] : []),
     'Built unattended by the Kiln team (agents). It has not been checked by a person.',
     '',
     '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
