@@ -47,6 +47,14 @@ interface SharedRepo {
   readOnlyFromCheckout: string[]
   /** Give the agents a headless browser (Playwright, Chromium) to reproduce and test what a user sees. */
   browser?: boolean
+  /** Environment variables set inside the sandbox, for example where a language keeps its caches. */
+  env?: Record<string, string>
+  /** Folders outside the checkout the sandbox may read, or write when `write` is set: a module cache, a build cache. Full paths. */
+  mounts?: { path: string; write?: boolean }[]
+  /** Files the install writes into the working copy that must never be committed, such as a Go workspace file. Kept out of git locally. */
+  exclude?: string[]
+  /** Run in your checkout, with your network and logins, before the sandbox is tried: fetches what the sandbox cannot. */
+  hostInstall?: string
 }
 export interface RepoConfig extends SharedRepo {
   path: string

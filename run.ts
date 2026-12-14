@@ -297,9 +297,11 @@ function ensureIgnored(repo: RepoConfig): void {
   const exclude = sh('git', ['rev-parse', '--git-path', 'info/exclude'], repo.path)
   const file = exclude.startsWith('/') ? exclude : join(repo.path, exclude)
   const current = existsSync(file) ? readFileSync(file, 'utf8') : ''
-  if (!/^\.sandcastle\/?$/m.test(current)) {
+  // Also what the repo's install writes into the working copy and must not be committed.
+  const missing = ['.sandcastle/', ...(repo.exclude ?? [])].filter((entry) => !current.split('\n').some((l) => l.trim().replace(/\/$/, '') === entry.replace(/\/$/, '')))
+  if (missing.length) {
     mkdirSync(dirname(file), { recursive: true })
-    appendFileSync(file, `${current.endsWith('\n') || current === '' ? '' : '\n'}.sandcastle/\n`)
+    appendFileSync(file, `${current.endsWith('\n') || current === '' ? '' : '\n'}${missing.join('\n')}\n`)
   }
 }
 
@@ -317,6 +319,7 @@ function browserNote(repo: RepoConfig): string {
 
 function openSandbox(repo: RepoConfig, branch: string, install: string) {
   if (repo.browser) mkdirSync(BROWSERS, { recursive: true })
+  for (const m of repo.mounts ?? []) if (m.write) mkdirSync(m.path, { recursive: true })
   const setup = repo.browser ? `export PLAYWRIGHT_BROWSERS_PATH='${BROWSERS}'; ${install}` : install
   return createSandbox({
     cwd: repo.path,
@@ -325,8 +328,10 @@ function openSandbox(repo: RepoConfig, branch: string, install: string) {
     sandbox: seatbelt({
       mounts: [
         ...repo.readOnlyFromCheckout.map((p) => ({ hostPath: join(repo.path, p), sandboxPath: join(repo.path, p), readonly: true })),
-        ...(repo.browser ? [{ hostPath: BROWSERS, sandboxPath: BROWSERS }] : [])
+        ...(repo.browser ? [{ hostPath: BROWSERS, sandboxPath: BROWSERS }] : []),
+        ...(repo.mounts ?? []).filter((m) => existsSync(m.path)).map((m) => ({ hostPath: m.path, sandboxPath: m.path, readonly: !m.write }))
       ],
+      ...(repo.env ? { env: repo.env } : {}),
       // Chromium cannot start under the sandbox without these two.
       ...(repo.browser ? { machServices: { register: ['org.chromium.*'], lookup: ['org.chromium.Chromium.MachPortRendezvousServer.*'] } } : {})
     }),
@@ -339,23 +344,44 @@ function openSandbox(repo: RepoConfig, branch: string, install: string) {
 // Starts the sandbox on a throwaway branch and runs the repo's install and
 // check commands inside it, with no agent. Use it when adding a repo: if the
 // checks fail here on untouched code, an agent could never make them pass.
-async function checkSandbox(repo: RepoConfig): Promise<boolean> {
+interface StepResult {
+  /** 'install', 'check' or 'claude'. */
+  kind: string
+  command: string
+  ok: boolean
+  /** The end of what it printed, when it failed. */
+  tail?: string
+}
+
+/** Run install, each check and the claude command inside a sandbox on the base branch, one by one, so a failure names its step. */
+async function checkSandbox(repo: RepoConfig): Promise<StepResult[]> {
   const branch = 'agent/sandbox-check'
   const logName = '.kiln-sandbox-check.log'
   const worktree = worktreeFor(repo, branch)
-  const steps = [repo.install, ...(repo.browser ? [BROWSER_INSTALL] : []), ...repo.checks, 'command -v claude', 'echo KILN-CHECK-OK'].filter(Boolean)
-  let ok = false
+  const steps = [
+    ...(repo.install ? [{ kind: 'install', command: repo.install }] : []),
+    ...(repo.browser ? [{ kind: 'install', command: BROWSER_INSTALL }] : []),
+    ...repo.checks.map((command) => ({ kind: 'check', command })),
+    { kind: 'claude', command: 'command -v claude' }
+  ]
+  // Every step runs even when an earlier one fails, except that nothing can pass after a failed install.
+  const script = steps.map((s, i) => `echo "KILN-STEP ${i} BEGIN"; ( ${s.command} ); echo "KILN-STEP ${i} EXIT $?"`).join('; ')
+  const results: StepResult[] = []
   try {
-    const sandbox = await openSandbox(repo, branch, `( ${steps.join(' && ')} ) > ${logName} 2>&1; true`)
+    const sandbox = await openSandbox(repo, branch, `( ${script} ) > ${logName} 2>&1; true`)
     const log = readFileSync(join(sandbox.worktreePath, logName), 'utf8')
-    ok = log.includes('KILN-CHECK-OK')
-    if (!ok) console.log(log.split('\n').slice(-40).join('\n'))
+    steps.forEach((s, i) => {
+      const body = log.split(`KILN-STEP ${i} BEGIN\n`)[1]?.split(`KILN-STEP ${i} EXIT `)[0] ?? ''
+      const code = new RegExp(`KILN-STEP ${i} EXIT (\\d+)`).exec(log)?.[1]
+      const ok = code === '0'
+      results.push({ ...s, ok, ...(ok ? {} : { tail: body.trim().split('\n').slice(-25).join('\n') || 'It never ran.' }) })
+    })
     await sandbox.close()
   } finally {
     tryRun('git', ['worktree', 'remove', '--force', worktree], repo.path)
     tryRun('git', ['branch', '-D', branch], repo.path)
   }
-  return ok
+  return results
 }
 
 function between(text: string, tag: string): string | undefined {
@@ -570,8 +596,15 @@ sh('git', ['fetch', '--quiet', 'origin', repo.baseBranch], repo.path)
 if (args.checkSandbox) {
   ensureIgnored(repo)
   console.log('Running install and checks inside the sandbox, with no agent ...')
-  const ok = await checkSandbox(repo)
-  console.log(ok ? 'Sandbox check passed: install, checks and the claude command all work inside it.' : 'Sandbox check FAILED (output above).')
+  const results = await checkSandbox(repo)
+  for (const r of results) {
+    console.log(`  ${r.ok ? 'ok    ' : 'FAILED'} ${r.kind === 'claude' ? 'the claude command' : `${r.kind}: ${r.command}`}`)
+    if (r.tail) console.log(r.tail.replace(/^/gm, '           '))
+  }
+  // One line a program can read: the board uses it when it sets a repo up.
+  console.log(`KILN-SANDBOX-RESULT ${JSON.stringify(results)}`)
+  const ok = results.length > 0 && results.every((r) => r.ok)
+  console.log(ok ? 'Sandbox check passed: install, checks and the claude command all work inside it, on the base branch.' : 'Sandbox check FAILED. A check that fails here fails before any agent has changed a line: fix it on the base branch, or take it off the repo\'s checks.')
   process.exit(ok ? 0 : 1)
 }
 

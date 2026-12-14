@@ -129,10 +129,13 @@ for (const [key, repo] of Object.entries(repos)) {
       else bad(`${key}: label ${label}`, `Run: gh label create ${label} --repo ${repo.github}`, () => tryRun('gh', ['label', 'create', label, '--repo', repo.github]) !== undefined)
     }
   }
-  if (existsSync(join(repo.path, 'docs', 'agents', 'issue-tracker.md'))) ok(`${key}: agent skills configured in the repo`)
-  else if (pack.repoSetupSkill) bad(`${key}: agent skills config`, `Open Claude in ${repo.path} and run /${pack.repoSetupSkill}`)
-  if (existsSync(join(repo.path, 'node_modules'))) ok(`${key}: dependencies installed`)
-  else bad(`${key}: dependencies`, `Run: cd ${repo.path} && ${repo.install}`)
+  // Agents work from the base branch, so that is where the docs must be.
+  if (tryRun('git', ['cat-file', '-e', `origin/${repo.baseBranch}:docs/agents/issue-tracker.md`], repo.path) !== undefined || existsSync(join(repo.path, 'docs', 'agents', 'issue-tracker.md'))) ok(`${key}: agent skills configured in the repo`)
+  else if (pack.repoSetupSkill) bad(`${key}: agent skills config`, tryRun('git', ['cat-file', '-e', 'refs/heads/kiln/agent-docs:docs/agents/issue-tracker.md'], repo.path) !== undefined ? `The docs are written on the local branch kiln/agent-docs but not on ${repo.baseBranch} yet. Open the pull request from the board's Repos page and merge it.` : `On the board's Repos page, run the setup for ${key}. Or open Claude in ${repo.path} and run /${pack.repoSetupSkill}`)
+  // Only where the sandbox copies an installed folder from the checkout is there something to look for here.
+  const absent = repo.copyToWorktree.filter((dir) => !existsSync(join(repo.path, dir)))
+  if (absent.length === 0) ok(`${key}: ${repo.copyToWorktree.length ? 'everything the sandbox copies from the checkout is there' : 'nothing to copy from the checkout'}`)
+  else bad(`${key}: ${absent.join(', ')}`, `The sandbox copies ${absent.join(' and ')} from your checkout, and ${absent.length > 1 ? 'they are' : 'it is'} not there. Run: cd ${repo.path} && ${repo.hostInstall ?? repo.install}`)
 }
 
 console.log('')

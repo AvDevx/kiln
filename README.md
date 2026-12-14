@@ -87,7 +87,7 @@ The runner never moves a card to Done. That stays with a person.
 | Team | `#team` | Who is doing what, and how has their work gone? One card per member with their numbers. |
 | Insights | `#insights` | What should I change? Where the time goes per ticket, how many tickets passed without a send-back, send-backs by check, the manager's skip decisions and how they turned out, and tickets the team could not finish. |
 | Runs | `#runs` | What happened on one ticket? Each stage with who did it, how long it took, the verdict, the session size and its log. |
-| Repos | `#repos` | Which repositories does the factory work on? Add, change or remove one: its GitHub name, checkout folder, base branch, install command and checks. Saves go to `kiln.local.json`, and the runner uses them on its next run. A repo is refused unless its folder is a git checkout on this machine. |
+| Repos | `#repos` | Which repositories does the factory work on? Add one from its folder alone and Kiln sets it up (see Adding a repo). Change or remove one: its GitHub name, checkout folder, base branch, install command and checks. Saves go to `kiln.local.json`, and the runner uses them on its next run. A repo is refused unless its folder is a git checkout on this machine. |
 | Settings | `#settings` | How is the team sized and named, and is this machine ready? Change the number of developers, send-backs allowed, tickets per run, the model, the two labels, the manager's title and everyone's first name. Saves go to `kiln.config.json`. "Run the checks" runs the same checks as `bun run setup`, without changing anything, and shows how to fix whatever is missing. |
 
 On the Team page:
@@ -212,7 +212,23 @@ How it works, and its limits:
 
 ## Adding a repo
 
-Add it on the board's Repos page, or by hand under `repos` in `kiln.local.json` following `kiln.local.example.json`. Then run `bun run setup`, `--check-sandbox` and `--dry-run`. The runner adds `.sandcastle/` to the repo's local `.git/info/exclude` on first use.
+On the board's Repos page, choose Add a repo and give the folder of your checkout. Kiln reads the rest from it: the GitHub name from `origin`, the base branch, the language and package manager, the install command and the checks. It shows what it found and what adding the repo will do, and nothing happens until you confirm.
+
+Adding it then runs these steps, shown live on the page:
+
+1. **Labels.** Creates the ready and hand-back labels on GitHub if they are missing.
+2. **Dependencies.** Runs the install command in your checkout if it has never been run.
+3. **Agent docs.** If the base branch lacks them, Claude follows the pack's repo setup skill in a separate working copy and commits the result on a local branch, `kiln/agent-docs`. Your checkout is not touched and nothing is pushed. A button then offers to push the branch and open the pull request.
+4. **Sandbox.** Runs the install and each check inside the sandbox on the base branch. A check that fails there fails before any agent has changed a line, so it is taken off the repo's checks and reported.
+
+Two cases it handles on its own:
+
+- **A repo whose `.gitignore` ignores the agent docs.** They cannot be committed, so Kiln writes them into your checkout, where git ignores them, and copies them into each sandbox. No branch, no pull request.
+- **Go.** The sandbox has a private home and no GitHub login, so modules are fetched in your checkout and the sandbox reads that module cache without being able to change it. Builds get their own cache under `state/cache/`. If `go.mod` replaces a module with a neighbouring folder (`replace shared => ../shared`), the install writes a `go.work` file pointing at the real folder and keeps it out of git. Agents read that neighbour as your checkout has it, and they cannot add a new module: a ticket that needs one is handed back.
+
+Kiln recognises JavaScript and TypeScript (Bun, pnpm, Yarn, npm), Go, Rust and Python with uv. For anything else, or to adjust what it found, use Fill in by hand or edit the repo's card. You can also write the repo under `repos` in `kiln.local.json` following `kiln.local.example.json`, then run `bun run setup` and `bun run kiln <repo> --check-sandbox`.
+
+The runner adds `.sandcastle/` to the repo's local `.git/info/exclude` on first use.
 
 ## Browser testing (optional)
 

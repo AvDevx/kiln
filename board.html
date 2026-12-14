@@ -107,6 +107,15 @@
   .repo button.main, .addrepo { background: var(--paint); border-color: var(--paint); color: var(--paint-ink); }
   .repo button.danger { color: #ff9c93; border-color: #7a3b36; }
   .addrepo { margin: 4px 28px 28px; }
+  .found { grid-column: 1 / -1; display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0; font-size: 13px; }
+  .found dt { color: #8fa3b5; } .found dd { margin: 0; overflow-wrap: anywhere; color: #e3ecf4; } .found code { font: 12px ui-monospace, Menlo, monospace; }
+  .repo .todo { grid-column: 1 / -1; margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.5; color: #e3ecf4; } .repo .todo li { margin: 3px 0; }
+  .repo .warn { grid-column: 1 / -1; margin: 0; font-size: 13px; color: #ffd166; }
+  .setup { list-style: none; margin: 0 20px 16px; padding: 12px 14px; border: 1px solid var(--steel); border-radius: 8px; font-size: 13px; }
+  .setup li { display: grid; grid-template-columns: 84px 1fr; gap: 4px 12px; padding: 5px 0; }
+  .setup .st { font: 700 13px/1.4 var(--sign); color: #8fa3b5; } .setup .st.done { color: #7fe0aa; } .setup .st.failed { color: #ff9c93; } .setup .st.running { color: var(--paint); }
+  .setup small { grid-column: 2; color: #a9bac9; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .setup .more { display: flex; gap: 10px; align-items: center; grid-template-columns: none; padding-top: 10px; }
   .repo h3 { grid-column: 1 / -1; margin: 10px 0 -4px; font: 700 18px/1 var(--sign); color: var(--paint); }
   .repo form.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .repo select { display: block; width: 100%; max-width: 420px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--steel); background: #0a1016; color: #e3ecf4; font: 13px/1.4 var(--body); }
@@ -701,14 +710,88 @@ async function loadRepoPage(list) {
     return el('section', { class: 'repo' },
       el('header', {}, el('h2', {}, isNew ? 'New repo' : r.key), el('small', {}, isNew ? '' : r.github),
         !isNew && el('span', { class: 'pill ' + (r.ready && r.checkout ? 'merged' : 'bad') }, r.ready && r.checkout ? 'Ready' : r.ready ? 'Folder is not a checkout' : 'Incomplete')),
+      r.setup && setupList(r),
+      !isNew && !r.setup && r.docsWaiting && setupList(r),
       form)
+  }
+  const STEP = { waiting: 'Waiting', running: 'Working…', done: 'Done', failed: 'Failed', skipped: 'Not needed' }
+  const post = async (path, body) => { const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return [res.ok, await res.json()] }
+  const setupList = (r) => {
+    const note = el('small', { role: 'status' })
+    return el('ul', { class: 'setup' },
+      (r.setup?.steps ?? []).map((st) => el('li', {}, el('span', { class: 'st ' + st.status }, STEP[st.status]), el('span', {}, st.title), st.detail && el('small', {}, st.detail))),
+      el('li', { class: 'more' },
+        r.docsWaiting && el('button', { type: 'button', class: 'main', onclick: async (event) => {
+          if (!confirm('Push the branch kiln/agent-docs to ' + r.github + ' and open a pull request into ' + r.baseBranch + '? Your team will see it.')) return
+          event.target.disabled = true
+          note.textContent = 'Opening the pull request…'
+          const [ok, out] = await post('/api/repos/docs-pr', { key: r.key })
+          if (!ok) { event.target.disabled = false; return void (note.textContent = out.error) }
+          note.replaceChildren('Opened: ', link(out.url, out.url))
+          event.target.remove()
+        } }, 'Open the agent docs pull request'),
+        r.setup?.pr && el('span', {}, 'Agent docs: ', link(r.setup.pr, 'pull request')),
+        (!r.setup || r.setup.finished) && el('button', { type: 'button', onclick: async () => { const [, out] = await post('/api/repos/setup', { key: r.key }); loadRepoPage(out.repos ? out : undefined) } }, r.setup ? 'Run the setup again' : 'Run the setup'),
+        note))
+  }
+  // Add by folder: the person gives a path, Kiln reads the rest from the checkout.
+  const folderCard = () => {
+    const status = el('p', { role: 'status' })
+    const say = (text, tone) => { status.textContent = text; status.className = tone ?? '' }
+    const found = el('div', { class: 'wide', style: 'display: contents' })
+    const input = el('input', { name: 'path', spellcheck: 'false', autocomplete: 'off', placeholder: '/Users/you/code/web-app' })
+    const look = el('button', { type: 'submit', class: 'main' }, 'Look at this folder')
+    const add = el('button', { type: 'button', class: 'main', hidden: '' }, 'Add and set up')
+    const form = el('form', {},
+      el('label', { class: 'wide' }, 'Folder on this machine', el('small', {}, 'The full path to your checkout. Kiln reads the GitHub name, base branch, language, install command and checks from it.'), input),
+      found,
+      el('div', { class: 'acts' }, status,
+        el('button', { type: 'button', onclick: () => { repoDraft = false; loadRepoPage() } }, 'Cancel'),
+        el('button', { type: 'button', onclick: () => { repoDraft = 'manual'; loadRepoPage(list) } }, 'Fill in by hand'),
+        look, add))
+    input.addEventListener('input', () => { found.replaceChildren(); add.hidden = true; look.hidden = false })
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault()
+      say('Reading the folder…')
+      const [ok, f] = await post('/api/repos/inspect', { path: input.value })
+      if (!ok) return say(f.error, 'bad')
+      say('')
+      const cmd = (c) => (c ? el('code', {}, c) : 'none found')
+      found.replaceChildren(
+        el('dl', { class: 'found' },
+          el('dt', {}, 'Short name'), el('dd', {}, f.key),
+          el('dt', {}, 'GitHub repository'), el('dd', {}, f.github),
+          el('dt', {}, 'Base branch'), el('dd', {}, f.baseBranch),
+          el('dt', {}, 'Written in'), el('dd', {}, f.language),
+          el('dt', {}, 'Install command'), el('dd', {}, cmd(f.install)),
+          el('dt', {}, 'Checks'), el('dd', {}, f.checks.length ? f.checks.flatMap((c, i) => (i ? [', ', cmd(c)] : [cmd(c)])) : 'none found')),
+        f.plan.length ? el('h3', {}, 'What adding it will do') : null,
+        f.plan.length ? el('ol', { class: 'todo' }, f.plan.map((p) => el('li', {}, p))) : null,
+        ...f.notes.map((n) => el('p', { class: 'warn' }, n)))
+      look.hidden = true
+      add.hidden = false
+    })
+    add.addEventListener('click', async () => {
+      add.disabled = true
+      say('Adding…')
+      const [ok, out] = await post('/api/repos/adopt', { path: input.value })
+      if (!ok) { add.disabled = false; return say(out.error, 'bad') }
+      repoDraft = false
+      await loadRepoPage(out)
+      refresh()
+    })
+    return el('section', { class: 'repo' }, el('header', {}, el('h2', {}, 'New repo')), form)
   }
   const blank = { key: '', github: '', path: '', baseBranch: 'main', install: '', checks: [], copyToWorktree: ['node_modules'], readOnlyFromCheckout: ['package.json', 'node_modules'] }
   box.replaceChildren(
     ...(list.repos.length || repoDraft ? [] : [el('p', { class: 'empty' }, 'No repos yet. Add the first one so the factory has somewhere to work.')]),
     ...list.repos.map((r) => card(r, false)),
-    repoDraft ? card(blank, true) : el('button', { class: 'addrepo', type: 'button', onclick: () => { repoDraft = true; loadRepoPage(list) } }, 'Add a repo'))
+    repoDraft === 'manual' ? card(blank, true) : repoDraft ? folderCard() : el('button', { class: 'addrepo', type: 'button', onclick: () => { repoDraft = true; loadRepoPage(list) } }, 'Add a repo'))
+  // While a setup is running, look again every few seconds, unless the person is typing in a form.
+  clearTimeout(repoPoll)
+  if (list.repos.some((r) => r.setup && !r.setup.finished)) repoPoll = setTimeout(() => { if (location.hash === '#repos' && !repoDraft && !box.contains(document.activeElement)) loadRepoPage(); else repoPoll = setTimeout(() => loadRepoPage(), 4000) }, 4000)
 }
+let repoPoll
 addEventListener('hashchange', () => location.hash === '#repos' && loadRepoPage())
 if (location.hash === '#repos') loadRepoPage()
 

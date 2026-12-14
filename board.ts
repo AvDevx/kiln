@@ -15,6 +15,7 @@ import { cardOf, toolsLimited } from './tracker.ts'
 import { allRepos, tracker, flow, loadRepos, LOCAL_FILE, localRepos, HERE, pack, promptPath, repos, config, type RepoConfig } from './config.ts'
 import { faceSvg, tileOf } from './faces.ts'
 import { isAlive, readEvents, type FactoryEvent } from './state.ts'
+import { docsWaiting, inspectFolder, jobFor, openDocsPr, setUp } from './onboard.ts'
 
 const PORT = Number(process.env.KILN_BOARD_PORT ?? 4180)
 const run = promisify(execFile)
@@ -499,7 +500,9 @@ function repoList(): object {
       // A repo written in the tracked config can be adjusted here but not removed here.
       removable: key in localRepos && !(key in (config.repos ?? {})),
       ready: key in repos,
-      checkout: Boolean(r.path) && existsSync(join(r.path!, '.git'))
+      checkout: Boolean(r.path) && existsSync(join(r.path!, '.git')),
+      // The automatic setup, while it runs and after: one entry per step.
+      setup: jobFor(key)
     }))
   }
 }
@@ -527,8 +530,26 @@ function saveRepo(body: Record<string, unknown>): string | undefined {
   if (was && was !== key && was in (config.repos ?? {})) return `"${was}" is named in kiln.config.json, so it cannot be renamed here.`
   const next = { ...localRepos }
   if (was && was !== key) delete next[was]
-  next[key] = { github, path, baseBranch, install: String(body.install ?? '').trim(), checks: lines(body.checks), copyToWorktree: lines(body.copyToWorktree), readOnlyFromCheckout: lines(body.readOnlyFromCheckout), ...(body.browser === true ? { browser: true } : {}) }
+  // The form does not show the sandbox extras (env, mounts, siblings, hostInstall), so they are carried over as they are.
+  const { env, mounts, exclude, hostInstall } = localRepos[was || key] ?? {}
+  next[key] = { ...(env ? { env } : {}), ...(mounts ? { mounts } : {}), ...(exclude ? { exclude } : {}), ...(hostInstall ? { hostInstall } : {}), github, path, baseBranch, install: String(body.install ?? '').trim(), checks: lines(body.checks), copyToWorktree: lines(body.copyToWorktree), readOnlyFromCheckout: lines(body.readOnlyFromCheckout), ...(body.browser === true ? { browser: true } : {}) }
   writeLocal(next)
+  return undefined
+}
+
+/** Change some of a repo's settings, keeping the rest: what the automatic setup learns as it goes. */
+function patchRepo(key: string, patch: Partial<RepoConfig>): void {
+  if (!(key in localRepos)) return
+  writeLocal({ ...localRepos, [key]: { ...localRepos[key], ...patch } })
+}
+
+/** Add a repo from its folder alone, then start setting it up. Returns a refusal message, or undefined once it is saved and under way. */
+async function adoptRepo(body: Record<string, unknown>): Promise<string | undefined> {
+  const found = await inspectFolder(String(body.path ?? ''))
+  if (typeof found === 'string') return found
+  const { key, plan: _plan, notes: _notes, language: _language, ...settings } = found
+  writeLocal({ ...localRepos, [key]: settings })
+  setUp(key, repos[key]!, (patch) => patchRepo(key, patch))
   return undefined
 }
 
@@ -745,7 +766,33 @@ createServer(async (req, res) => {
       res.end(JSON.stringify(await health()))
     } else if (url.pathname === '/api/repos' && req.method === 'GET') {
       res.writeHead(own(req) ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-      res.end(JSON.stringify(own(req) ? repoList() : { error: 'Not found.' }))
+      const list = repoList() as { repos: { key: string; docsWaiting?: boolean }[] }
+      // Agent docs written on a local branch and not yet proposed on GitHub: the page offers to open the pull request.
+      if (own(req)) await Promise.all(list.repos.map(async (r) => { if (repos[r.key]) r.docsWaiting = await docsWaiting(repos[r.key]!) }))
+      res.end(JSON.stringify(own(req) ? list : { error: 'Not found.' }))
+    } else if (['/api/repos/inspect', '/api/repos/adopt', '/api/repos/setup', '/api/repos/docs-pr'].includes(url.pathname) && req.method === 'POST') {
+      // These read a folder, start programs and write to GitHub, so only the board's own page may ask.
+      if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
+      const body = await readBody(req)
+      const key = String(body.key ?? '')
+      let out: object
+      if (url.pathname.endsWith('/inspect')) {
+        const found = await inspectFolder(String(body.path ?? ''))
+        out = typeof found === 'string' ? { error: found } : found
+      } else if (url.pathname.endsWith('/adopt')) {
+        const refusal = await adoptRepo(body)
+        out = refusal ? { error: refusal } : repoList()
+      } else if (!repos[key]) {
+        out = { error: 'No such repo.' }
+      } else if (url.pathname.endsWith('/setup')) {
+        setUp(key, repos[key]!, (patch) => patchRepo(key, patch))
+        out = repoList()
+      } else {
+        const opened = await openDocsPr(key, repos[key]!)
+        out = typeof opened === 'string' ? { error: opened } : opened
+      }
+      res.writeHead('error' in out ? 400 : 200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(out))
     } else if ((url.pathname === '/api/repos' || url.pathname === '/api/repos/remove') && req.method === 'POST') {
       if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
       const body = await readBody(req)
