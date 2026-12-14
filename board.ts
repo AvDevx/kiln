@@ -53,6 +53,8 @@ interface Ticket {
   title: string
   url: string
   stage: TicketStage
+  /** Where its own card sits on the board. */
+  station?: Station
   note?: string
   /** Who has it right now, and which pass. */
   role?: string
@@ -261,6 +263,7 @@ async function repoFeatures(key: string, repo: RepoConfig, me: string, events: F
   const cardsOnBelt = new Set<string>()
   for (const f of features.values()) {
     f.tickets.sort((a, b) => a.number - b.number)
+    for (const t of f.tickets) t.station = stationOf([t])
     f.station = f.tickets.length ? stationOf(f.tickets) : 'tickets'
     if (f.tickets.length === 0) f.note = 'The spec is written; no tickets yet.'
     if (f.card) cardsOnBelt.add(f.card)
