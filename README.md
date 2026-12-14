@@ -36,6 +36,8 @@ bun run kiln web-app
 
 One repo only. Builds up to three ready tickets, two at a time, then stops. `--max 5` changes the limit. `--issue 42` restricts it to one ticket. `--retry` discards the empty branch a stopped run left behind.
 
+A ticket with the `priority` label goes to the front of the queue: it is picked before older tickets, and with no repo named, its repo runs before the others. Add the label on GitHub, or tell the grilling session the work is urgent. It still waits for its blockers and for a free developer; work already under way is not stopped for it.
+
 ```bash
 bun run kiln web-app --dry-run
 ```
@@ -230,7 +232,8 @@ How the tickets are cut:
 
 - **One spec** for the feature, in the repo where most of the work lands.
 - **One repo per ticket**, published in that repo's own GitHub Issues. A ticket in another repo than the spec carries a line `Spec: owner/name#12`, which is how the runner gives its agents the spec.
-- **Provider before consumer.** A ticket that uses what another repo's ticket provides is blocked by it, with a line `Blocked by: owner/name#7`. The runner skips it until that issue is closed, which happens when its pull request is merged. So the feature builds over several runs, in the order its blockers set.
+- **Provider before consumer.** A ticket that uses what another repo's ticket provides is blocked by it, with a line `Blocked by: owner/name#7`. So the feature builds over several runs, in the order its blockers set.
+- **Built is enough, merged is not required.** A ticket waits only until the team has passed its blocker and opened that pull request. In the same repo, the next ticket's branch starts from the blocker's branch and its pull request is stacked on it, so it shows only its own changes: merge the lower one first. Across repos, the ticket is built against the contract it quotes, with the other side's calls stubbed in tests. A blocker handed back as a draft still blocks.
 - **Each ticket safe to merge alone.** The agents building one side cannot reach a running copy of the other, so both tickets quote the agreed contract in full.
 - **Work no agent can do** becomes a `ready-for-human` ticket that blocks what depends on it: a change in a repo Kiln does not have, a deploy, a credential.
 

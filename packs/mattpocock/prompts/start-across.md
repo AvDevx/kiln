@@ -53,6 +53,7 @@ When publishing, on top of what those files say:
 
 - Assign the spec issue and every ticket to the user (`--assignee @me`). The factory only builds tickets assigned to the person running it.
 - Every ticket gets the `ready-for-agent` label, unless it needs a person; those get `ready-for-human`.
+- If the user says the work is urgent, or the tracker card is its top priority level, also give every ticket the `{{PRIORITY_LABEL}}` label: the factory builds those before anything else.
 - The spec issue gets neither label. It is built through its tickets, and an agent that picked it up would try to build the whole feature at once.
 {{TRACKER_LINE}}- A ticket in the home repository is a sub-issue of the spec issue.
 - A ticket in any other repository carries a line of its own near the top, `Spec: owner/name#number`, naming the spec issue. That line is how the factory finds the spec, so write it exactly. Also try to make the ticket a sub-issue of the spec; if GitHub refuses across repositories, the line is enough.

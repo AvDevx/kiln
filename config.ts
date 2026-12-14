@@ -73,7 +73,8 @@ export interface Tracker {
 export interface FactoryConfig {
   pack: string
   model: string
-  labels: { ready: string; handBack: string }
+  /** `priority` puts a ready ticket at the front of the queue. */
+  labels: { ready: string; handBack: string; priority?: string }
   /** A work tracker to keep in step with each feature. Optional. A machine can set its own in kiln.local.json. */
   tracker?: Tracker
   team: { developers: number; sendBacks: number; ticketsPerRun: number }
@@ -166,6 +167,7 @@ loadRepos()
 export const flow = config.flow
 export const READY_LABEL = config.labels.ready
 export const HANDBACK_LABEL = config.labels.handBack
+export const PRIORITY_LABEL = config.labels.priority || 'priority'
 export const MODEL = config.model
 
 export const promptPath = (file: string) => join(packDir, 'prompts', file)

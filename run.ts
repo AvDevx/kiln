@@ -23,7 +23,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { claudeCode, createSandbox } from '@ai-hero/sandcastle'
 import { seatbelt } from '@ai-hero/sandcastle/sandboxes/seatbelt'
-import { allRepos, repos, trackerOn, config, MANAGER_TITLE, flow, flowProblems, HANDBACK_LABEL, HERE, MODEL, pack, packDir, promptPath, READY_LABEL, repoOrFail, type RepoConfig, type Stage } from './config.ts'
+import { allRepos, repos, trackerOn, config, MANAGER_TITLE, flow, flowProblems, HANDBACK_LABEL, HERE, MODEL, pack, packDir, promptPath, READY_LABEL, PRIORITY_LABEL, repoOrFail, type RepoConfig, type Stage } from './config.ts'
 import { Desk, planTicket } from './manager.ts'
 import { cardOf, updateTracker, type TrackerGoal } from './tracker.ts'
 import { record } from './state.ts'
@@ -127,6 +127,8 @@ interface Issue {
   url: string
   /** Tracker card this ticket belongs to, if its body names one. */
   card?: string
+  /** Labelled to go first. */
+  priority?: boolean
 }
 
 interface Skipped {
@@ -143,6 +145,7 @@ interface ApiIssue {
   html_url: string
   pull_request?: unknown
   assignees?: { login: string }[]
+  labels?: { name: string }[]
   issue_dependencies_summary?: { blocked_by?: number }
   sub_issues_summary?: { total?: number }
 }
@@ -155,9 +158,72 @@ const worktreeFor = (repo: RepoConfig, branch: string) => join(repo.path, '.sand
  * A branch left by a run that was stopped before the agent committed anything:
  * it exists only locally and has no commits beyond the base branch.
  */
-function isLeftover(repo: RepoConfig, branch: string): boolean {
+function isLeftover(repo: RepoConfig, branch: string, from = `origin/${repo.baseBranch}`): boolean {
   if (tryRun('git', ['ls-remote', '--exit-code', '--heads', 'origin', branch], repo.path) !== undefined) return false
-  return tryRun('git', ['rev-list', '--count', `origin/${repo.baseBranch}..refs/heads/${branch}`], repo.path) === '0'
+  return tryRun('git', ['rev-list', '--count', `${from}..refs/heads/${branch}`], repo.path) === '0'
+}
+
+// ---------------------------------------------------------------------------
+// Blockers. A ticket does not wait for its blocker to be merged, only to be
+// built: once the team has passed it and opened its pull request, the next
+// ticket starts from that work. Merging stays the person's job, in their time.
+// ---------------------------------------------------------------------------
+
+interface Ahead {
+  /** In this repo: the branch this ticket starts from, and the pull request it stacks on. */
+  stackOn?: { branch: string; pr: string; issue: number }
+  /** Built but unmerged work this ticket relies on, in this repo or another: what the agents are told. */
+  notes: string[]
+}
+
+/** What each picked ticket is built on top of, by issue number. */
+const ahead = new Map<number, Ahead>()
+
+/** The open pull request the team passed for a ticket, if there is one. A draft is one the team could not finish. */
+function builtPr(github: string, issue: number): string | undefined {
+  const found = JSON.parse(tryRun('gh', ['pr', 'list', '--repo', github, '--head', branchFor(issue), '--state', 'open', '--json', 'url,isDraft']) ?? '[]') as { url: string; isDraft: boolean }[]
+  return found.find((pr) => !pr.isDraft)?.url
+}
+
+/** Why a ticket must still wait on its blockers, or what it can be built on top of. */
+function blockers(repo: RepoConfig, issue: ApiIssue, body: string): { reason: string } | Ahead {
+  const open = new Map<string, { github: string; number: number }>()
+  if ((issue.issue_dependencies_summary?.blocked_by ?? 0) > 0) {
+    const listed = JSON.parse(tryRun('gh', ['api', `repos/${repo.github}/issues/${issue.number}/dependencies/blocked_by`]) ?? 'null') as { number: number; state: string; repository_url?: string }[] | null
+    if (!listed) return { reason: 'blocked by an open issue' }
+    for (const b of listed) {
+      const github = b.repository_url?.split('/repos/')[1] ?? repo.github
+      if (b.state === 'open') open.set(`${github}#${b.number}`, { github, number: b.number })
+    }
+  }
+  // The written form, used where GitHub issue dependencies are not available and for tickets in other repos: "Blocked by: owner/name#12, #7".
+  const line = /^\s*Blocked by:\s*(.+)$/im.exec(body)
+  for (const m of line?.[1]?.matchAll(/([\w.-]+\/[\w.-]+)?#(\d+)/g) ?? []) {
+    const github = m[1] ?? repo.github
+    const key = `${github}#${m[2]}`
+    if (open.has(key)) continue
+    if (tryRun('gh', ['api', `repos/${github}/issues/${m[2]}`, '--jq', '.state']) === 'open') open.set(key, { github, number: Number(m[2]) })
+  }
+
+  const out: Ahead = { notes: [] }
+  const here: { branch: string; pr: string; issue: number }[] = []
+  for (const [key, b] of open) {
+    // Merged but its issue not closed yet: the work is on the base branch already, so nothing to wait for or build on.
+    if ((tryRun('gh', ['pr', 'list', '--repo', b.github, '--head', branchFor(b.number), '--state', 'merged', '--json', 'number', '--jq', 'length']) ?? '0') !== '0') continue
+    const pr = builtPr(b.github, b.number)
+    if (!pr) return { reason: `blocked by ${b.github === repo.github ? `#${b.number}` : key}, which is not built yet` }
+    if (b.github === repo.github) here.push({ branch: branchFor(b.number), pr, issue: b.number })
+    else out.notes.push(`This ticket relies on ${key}, which is built but not merged: ${pr}. That service is not running here and you cannot reach it. Build against the contract this ticket quotes, and stub its calls in tests.`)
+  }
+  if (here.length) {
+    for (const h of here) tryRun('git', ['fetch', '--quiet', 'origin', h.branch], repo.path)
+    // Several unmerged blockers in this repo are fine when they sit on top of each other: start from the top one.
+    const top = here.find((h) => here.every((o) => tryRun('git', ['merge-base', '--is-ancestor', `origin/${o.branch}`, `origin/${h.branch}`], repo.path) !== undefined))
+    if (!top) return { reason: `waits on ${here.map((h) => `#${h.issue}`).join(' and ')}: both are built but neither contains the other, so merge one of their pull requests first` }
+    out.stackOn = top
+    out.notes.push(`This branch starts from the unmerged work of #${top.issue} (${top.pr}), not from the base branch. That work is already here: build on it, do not redo or change it.`)
+  }
+  return out
 }
 
 function discardLeftover(repo: RepoConfig, branch: string): void {
@@ -170,14 +236,20 @@ function findWork(repo: RepoConfig, me: string, only: number | undefined, retry:
   const raw = sh('gh', ['api', '--paginate', '--slurp', `repos/${repo.github}/issues?state=open&labels=${READY_LABEL}&sort=created&direction=asc&per_page=100`])
   const issues = (JSON.parse(raw) as ApiIssue[][]).flat().filter((i) => !i.pull_request)
 
+  // Oldest first, except that a ticket labelled as priority goes to the front of the queue.
+  const first = (i: ApiIssue) => (i.labels ?? []).some((l) => l.name === PRIORITY_LABEL)
+  issues.sort((a, b) => Number(first(b)) - Number(first(a)))
+
   const ready: Issue[] = []
   const skipped: Skipped[] = []
   for (const i of issues) {
     if (only !== undefined && i.number !== only) continue
     const body = i.body ?? ''
     const reason = skipReason(repo, me, i, body, retry)
-    if (reason) skipped.push({ number: i.number, title: i.title, reason })
-    else ready.push({ number: i.number, title: i.title, body, url: i.html_url, card: cardOf(body) })
+    if (reason) {
+      ahead.delete(i.number)
+      skipped.push({ number: i.number, title: i.title, reason })
+    } else ready.push({ number: i.number, title: i.title, body, url: i.html_url, card: cardOf(body), priority: first(i) })
   }
   return { ready, skipped }
 }
@@ -189,19 +261,14 @@ function skipReason(repo: RepoConfig, me: string, issue: ApiIssue, body: string,
   // A spec is built through its tickets, never as one piece of work.
   const tickets = issue.sub_issues_summary?.total ?? 0
   if (tickets > 0) return `a spec with ${tickets} ticket${tickets === 1 ? '' : 's'} under it; the team builds the tickets, not the spec`
-  if ((issue.issue_dependencies_summary?.blocked_by ?? 0) > 0) return 'blocked by an open issue'
-
-  // Fallback used where GitHub issue dependencies are not available.
-  // Also how a ticket waits on one in another repo: "Blocked by: owner/name#12, #7".
-  const line = /^\s*Blocked by:\s*(.+)$/im.exec(body)
-  for (const m of line?.[1]?.matchAll(/([\w.-]+\/[\w.-]+)?#(\d+)/g) ?? []) {
-    const state = tryRun('gh', ['api', `repos/${m[1] ?? repo.github}/issues/${m[2]}`, '--jq', '.state'])
-    if (state === 'open') return `blocked by open issue ${m[0]}`
-  }
+  const waits = blockers(repo, issue, body)
+  if ('reason' in waits) return waits.reason
+  if (waits.notes.length) ahead.set(issue.number, waits)
+  const from = waits.stackOn ? `origin/${waits.stackOn.branch}` : undefined
 
   const branch = branchFor(issue.number)
   if (tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path) !== undefined) {
-    if (!isLeftover(repo, branch)) return `local branch ${branch} already exists and has work on it`
+    if (!isLeftover(repo, branch, from)) return `local branch ${branch} already exists and has work on it`
     if (!retry) return `a stopped run left an empty branch ${branch}; add --retry to discard it and start again`
     return undefined
   }
@@ -328,14 +395,14 @@ function browserNote(repo: RepoConfig): string {
   return existsSync(file) ? readFileSync(file, 'utf8').trim() : 'A headless browser is available through Playwright (Chromium). Never sign in or reach a real backend: stub every server call.'
 }
 
-function openSandbox(repo: RepoConfig, branch: string, install: string) {
+function openSandbox(repo: RepoConfig, branch: string, install: string, baseRef = `origin/${repo.baseBranch}`) {
   if (repo.browser) mkdirSync(BROWSERS, { recursive: true })
   for (const m of repo.mounts ?? []) if (m.write) mkdirSync(m.path, { recursive: true })
   const setup = repo.browser ? `export PLAYWRIGHT_BROWSERS_PATH='${BROWSERS}'; ${install}` : install
   return createSandbox({
     cwd: repo.path,
     branch,
-    baseBranch: `origin/${repo.baseBranch}`,
+    baseBranch: baseRef,
     sandbox: seatbelt({
       mounts: [
         ...repo.readOnlyFromCheckout.map((p) => ({ hostPath: join(repo.path, p), sandboxPath: join(repo.path, p), readonly: true })),
@@ -424,14 +491,15 @@ const quote = (text: string) => `> ${text.replace(/\n/g, '\n> ')}`
 
 async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agentEnv: Record<string, string>, worker: number): Promise<string> {
   const branch = branchFor(issue.number)
-  const baseRef = `origin/${repo.baseBranch}`
+  const on = ahead.get(issue.number)
+  const baseRef = on?.stackOn ? `origin/${on.stackOn.branch}` : `origin/${repo.baseBranch}`
   const logBase = join(repo.path, '.sandcastle', 'logs', branch.replaceAll('/', '-'))
   const say = (message: string) => console.log(`  [#${issue.number}] ${message}`)
   const { parentSpec, comments } = ticketContext(repo, issue)
   const baseArgs = {
     ISSUE_NUMBER: String(issue.number),
     ISSUE_TITLE: issue.title,
-    ISSUE_BODY: issue.body || '(The ticket has no description.)',
+    ISSUE_BODY: (issue.body || '(The ticket has no description.)') + (on ? `\n\n## Note from the factory\n\n${on.notes.join('\n\n')}` : ''),
     PARENT_SPEC: parentSpec,
     ISSUE_COMMENTS: comments,
     CHECK_COMMANDS: repo.checks.map((c) => `- \`${c}\``).join('\n'),
@@ -454,7 +522,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       say('discarding the empty branch left by a stopped run')
       discardLeftover(repo, branch)
     }
-    return openSandbox(repo, branch, repo.browser ? [repo.install, BROWSER_INSTALL].filter(Boolean).join(' && ') : repo.install)
+    return openSandbox(repo, branch, repo.browser ? [repo.install, BROWSER_INSTALL].filter(Boolean).join(' && ') : repo.install, baseRef)
   })
 
   /** Pull request sections by heading, filled from each stage's output tags. */
@@ -572,13 +640,16 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     ...flow.slice(0, BUILD_AT).filter(used).flatMap(section),
     `Closes #${issue.number}`,
     '',
+    ...(on?.stackOn ? [`**Stacked on ${on.stackOn.pr}.** This pull request is based on that one's branch, so it shows only its own changes. Merge that one first; GitHub then points this one at \`${repo.baseBranch}\`.`, ''] : []),
+    ...(on?.notes.filter((n) => n.startsWith('This ticket relies on')).map((n) => `**Relies on unmerged work in another repo.** ${n.split('. That service')[0]}. Built against the agreed contract, not against the running service.`) ?? []),
+    ...(on?.notes.some((n) => n.startsWith('This ticket relies on')) ? [''] : []),
     'Built unattended by the Kiln team (agents). It has not been checked by a person.',
     '',
     '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
   ].join('\n')
   const bodyFile = join(tmpdir(), `kiln-pr-${process.pid}-${issue.number}.md`)
   writeFileSync(bodyFile, body)
-  const create = ['pr', 'create', '--repo', repo.github, '--base', repo.baseBranch, '--head', branch, '--title', issue.title, '--body-file', bodyFile]
+  const create = ['pr', 'create', '--repo', repo.github, '--base', on?.stackOn?.branch ?? repo.baseBranch, '--head', branch, '--title', issue.title, '--body-file', bodyFile]
   // Draft pull requests are not available on every GitHub plan.
   const url = (unresolved ? tryRun('gh', [...create, '--draft']) : undefined) ?? sh('gh', create)
   record({ repo: repoKey, kind: 'pr', issue: issue.number, role: 'Manager', detail: url })
@@ -601,6 +672,10 @@ if (!args.repoKey) {
   // so a feature spread over several repos builds in the order its blockers set, over as many runs as that takes.
   const keys = Object.keys(repos)
   if (keys.length === 0) fail('No repos yet. Add one on the board\'s Repos page.')
+  // A repo with a priority ticket ready goes before the others.
+  const urgent = (key: string) => (tryRun('gh', ['api', `repos/${repos[key]!.github}/issues?state=open&labels=${READY_LABEL},${PRIORITY_LABEL}&per_page=1`, '--jq', 'length']) ?? '0') !== '0'
+  const front = new Set(keys.filter(urgent))
+  keys.sort((a, b) => Number(front.has(b)) - Number(front.has(a)))
   let worst = 0
   for (const key of keys) {
     const child = spawnSync(process.execPath, [...process.execArgv, process.argv[1]!, key, ...process.argv.slice(2)], { cwd: HERE, stdio: 'inherit' })
@@ -642,7 +717,7 @@ if (args.sync) {
 const { ready, skipped } = findWork(repo, me, args.issue, args.retry)
 for (const s of skipped) console.log(`  skip #${s.number} ${s.title} (${s.reason})`)
 const batch = ready.slice(0, args.max)
-for (const i of batch) console.log(`  pick #${i.number} ${i.title} -> ${branchFor(i.number)}`)
+for (const i of batch) console.log(`  pick ${i.priority ? 'FIRST ' : ''}#${i.number} ${i.title} -> ${branchFor(i.number)}${ahead.get(i.number)?.stackOn ? `, on top of #${ahead.get(i.number)!.stackOn!.issue}'s unmerged work` : ahead.has(i.number) ? ', against unmerged work in another repo' : ''}`)
 if (ready.length > batch.length) console.log(`  ${ready.length - batch.length} more ready issue(s) left for the next run (--max ${args.max})`)
 if (batch.length === 0) console.log('  Nothing to pick up.')
 

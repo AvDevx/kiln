@@ -14,7 +14,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
-import { allRepos, tracker, config, HERE, pack, promptPath, repoOrFail, repos, skillFile } from './config.ts'
+import { allRepos, tracker, config, HERE, pack, PRIORITY_LABEL, promptPath, repoOrFail, repos, skillFile } from './config.ts'
 import { record } from './state.ts'
 
 function fail(message: string): never {
@@ -34,11 +34,19 @@ const repo = repoKey ? repoOrFail(repoKey) : undefined
 if (!repo && !pack.start.promptAcross) fail(`The "${pack.name}" pack has no prompt for a feature across repos. Name the repo: bun run feature <repo> <card or idea>`)
 if (!repo && Object.keys(repos).length === 0) fail('No repos yet. Add one on the board\'s Repos page.')
 
-const repoList = Object.entries(repos).map(([key, r]) => `- **${key}**: \`${r.github}\`, base branch \`${r.baseBranch}\`, checked out at \`${r.path}\``).join('\n')
+// A checkout can be on some other branch, with work the base branch does not have. The tickets are built from the base branch, so say so.
+const onBranch = (path: string) => spawnSync('git', ['branch', '--show-current'], { cwd: path, encoding: 'utf8' }).stdout.trim()
+const repoList = Object.entries(repos)
+  .map(([key, r]) => {
+    const now = onBranch(r.path)
+    const off = now && now !== r.baseBranch ? ` The checkout is on \`${now}\`, not the base branch: agents build from \`origin/${r.baseBranch}\`, so check what is there with \`git -C ${r.path} show origin/${r.baseBranch}:<file>\` before you rely on a file.` : ''
+    return `- **${key}**: \`${r.github}\`, base branch \`${r.baseBranch}\`, checked out at \`${r.path}\`.${off}`
+  })
+  .join('\n')
 let prompt = repo
   ? readFileSync(promptPath(pack.start.prompt), 'utf8').replaceAll('{{GITHUB}}', repo.github).replaceAll('{{BASE_BRANCH}}', repo.baseBranch)
   : readFileSync(promptPath(pack.start.promptAcross!), 'utf8').replaceAll('{{REPOS}}', repoList)
-prompt = prompt.replaceAll('{{CARD}}', card)
+prompt = prompt.replaceAll('{{CARD}}', card).replaceAll('{{PRIORITY_LABEL}}', PRIORITY_LABEL)
 // The tracker is optional. With none connected, the feature is just the text the user typed.
 const t = tracker()
 const steps: Record<string, string> = t
@@ -65,7 +73,8 @@ if (!repo) mkdirSync(where, { recursive: true })
 const dirs = repo ? [] : Object.values(repos).flatMap((r) => ['--add-dir', r.path])
 // On the record, a feature with no repo of its own is filed under "*".
 const filedUnder = repoKey ?? '*'
-const session = spawn('claude', [...dirs, prompt], { cwd: where, stdio: 'inherit' })
+// The prompt goes first: --add-dir takes every word after it as a folder, and would swallow the prompt.
+const session = spawn('claude', [prompt, ...dirs], { cwd: where, stdio: 'inherit' })
 if (session.pid) record({ repo: filedUnder, kind: 'grilling', card, pid: session.pid })
 const code = await new Promise<number>((resolve) => {
   session.on('exit', (c) => resolve(c ?? 1))
@@ -82,7 +91,7 @@ const target = repoKey ? [repoKey] : []
 const preview = spawnSync(tsx, [runner, ...target, '--dry-run'], { cwd: HERE, encoding: 'utf8' })
 process.stdout.write(preview.stdout)
 process.stderr.write(preview.stderr)
-if (preview.status !== 0 || !/^\s+pick #/m.test(preview.stdout)) process.exit(preview.status ?? 1)
+if (preview.status !== 0 || !/^\s+pick /m.test(preview.stdout)) process.exit(preview.status ?? 1)
 
 const rl = createInterface({ input: process.stdin, output: process.stdout })
 const answer = (await rl.question('\nBuild these now? Each ticket takes several minutes. [y/N] ')).trim().toLowerCase()

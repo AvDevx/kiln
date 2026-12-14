@@ -55,6 +55,12 @@ interface Ticket {
   url: string
   /** The repo it is built in: a feature can have tickets in several. */
   repo?: string
+  /** Labelled to go to the front of the queue. */
+  priority?: boolean
+  /** Open tickets this one is blocked by, as owner/name#number. */
+  waits?: string[]
+  /** Its open pull request is one the team passed, not a draft handed back. */
+  built?: boolean
   stage: TicketStage
   /** Where its own card sits on the board. */
   station?: Station
@@ -89,10 +95,10 @@ const QUERY = `query($o:String!,$n:String!){repository(owner:$o,name:$n){
     number title state url createdAt updatedAt closedAt body
     labels(first:20){nodes{name}} assignees(first:5){nodes{login}}
     parent{number title url body repository{nameWithOwner}} subIssues(first:1){totalCount}
-    blockedBy(first:10){nodes{number state}}
+    blockedBy(first:10){nodes{number state repository{nameWithOwner}}}
   }}
   pullRequests(first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
-    number state url headRefName createdAt mergedAt commits(last:1){nodes{commit{statusCheckRollup{state}}}}
+    number state url headRefName createdAt mergedAt isDraft commits(last:1){nodes{commit{statusCheckRollup{state}}}}
   }}
 }}`
 
@@ -109,7 +115,7 @@ interface GqlIssue {
   assignees: { nodes: { login: string }[] }
   parent: { number: number; title: string; url: string; body: string; repository: { nameWithOwner: string } } | null
   subIssues: { totalCount: number }
-  blockedBy?: { nodes: { number: number; state: string }[] }
+  blockedBy?: { nodes: { number: number; state: string; repository: { nameWithOwner: string } }[] }
 }
 
 interface GqlPr {
@@ -119,6 +125,7 @@ interface GqlPr {
   headRefName: string
   createdAt: string
   mergedAt: string | null
+  isDraft?: boolean
   commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] }
 }
 
@@ -135,7 +142,7 @@ async function fetchRepo(repo: RepoConfig): Promise<{ issues: GqlIssue[]; prs: G
     raw = await call(QUERY)
   } catch {
     // Issue dependencies are not on every GitHub plan; ask again without them.
-    raw = await call(QUERY.replace(/blockedBy\(first:10\)\{nodes\{number state\}\}/, ''))
+    raw = await call(QUERY.replace(/blockedBy\(first:10\)\{nodes\{[^}]*\{[^}]*\}\}\}/, ''))
   }
   const data = (JSON.parse(raw) as { data: { repository: { issues: { nodes: GqlIssue[] }; pullRequests: { nodes: GqlPr[] } } } }).data.repository
   return { issues: data.issues.nodes, prs: data.pullRequests.nodes }
@@ -176,7 +183,9 @@ function ticketOf(repo: RepoConfig, issue: GqlIssue, pr: GqlPr | undefined, even
   const ticket: Ticket = { number: issue.number, title: issue.title, url: issue.url, stage: 'queued' }
   const logs = logsFor(repo, issue.number)
   if (logs.length) ticket.logs = logs
+  if (labels.includes(config.labels.priority || 'priority') && issue.state === 'OPEN') ticket.priority = true
   if (pr) ticket.pr = { number: pr.number, url: pr.url, checks: pr.commits.nodes[0]?.commit.statusCheckRollup?.state }
+  if (pr?.state === 'OPEN' && !pr.isDraft) ticket.built = true
   const running = event && event.kind in WORKING
   if (plan?.detail) ticket.plan = plan.detail
 
@@ -199,8 +208,10 @@ function ticketOf(repo: RepoConfig, issue: GqlIssue, pr: GqlPr | undefined, even
     ticket.stage = 'needs-you'
     ticket.note = event?.kind === 'handback' ? event.detail : 'Labelled for a person.'
   } else if (issue.blockedBy?.nodes.some((b) => b.state === 'OPEN')) {
+    const open = issue.blockedBy.nodes.filter((b) => b.state === 'OPEN')
     ticket.stage = 'blocked'
-    ticket.note = `Waiting on ${issue.blockedBy.nodes.filter((b) => b.state === 'OPEN').map((b) => `#${b.number}`).join(', ')}`
+    ticket.waits = open.map((b) => `${b.repository.nameWithOwner}#${b.number}`)
+    ticket.note = `Waiting on ${open.map((b) => (b.repository.nameWithOwner === repo.github ? `#${b.number}` : `${b.repository.nameWithOwner}#${b.number}`)).join(', ')}`
   } else if (!issue.assignees.nodes.some((a) => a.login === me)) {
     ticket.stage = 'not-yours'
     ticket.note = issue.assignees.nodes.length ? `Assigned to ${issue.assignees.nodes.map((a) => a.login).join(', ')}` : 'Not assigned to anyone'
@@ -638,7 +649,7 @@ async function saveSettings(body: Record<string, unknown>): Promise<string | und
   const pickedConnector = String(body.tracker ?? '').trim()
   if (pickedConnector && pickedConnector !== tracker()?.connector && !(await connectorList()).some((c) => c.connector === pickedConnector && c.connected)) return `"${pickedConnector}" is not a connected connector on your Claude account. Connect it first (claude.ai > Settings > Connectors).`
   const raw = JSON.parse(readFileSync(CONFIG_FILE, 'utf8')) as Record<string, unknown>
-  const next = { team: { developers, sendBacks, ticketsPerRun }, model, labels: { ready, handBack }, names, titles: title ? { manager: title } : {} }
+  const next = { team: { developers, sendBacks, ticketsPerRun }, model, labels: { ready, handBack, priority: config.labels.priority || 'priority' }, names, titles: title ? { manager: title } : {} }
   Object.assign(raw, next)
   writeFileSync(CONFIG_FILE, `${JSON.stringify(raw, null, 2)}\n`)
   Object.assign(config, next)
@@ -718,6 +729,28 @@ async function snapshot(): Promise<string> {
       errors.push(`${key}: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`)
     }
   }
+  // A ticket waits for its blocker to be built, not merged: once the team has passed the blocker and opened its
+  // pull request, the runner builds the next ticket on top of that work. So such a ticket is ready, not blocked.
+  const everyTicket = new Map<string, Ticket>(features.flatMap((f) => f.tickets.map((t) => [`${repos[t.repo ?? f.repo]?.github}#${t.number}`, t] as const)))
+  for (const f of features) {
+    for (const t of f.tickets) {
+      if (t.stage !== 'blocked' || !t.waits?.length) continue
+      const here = `${repos[t.repo ?? f.repo]?.github}#`
+      const short = (w: string) => (w.startsWith(here) ? w.slice(here.length - 1) : w)
+      // A blocker that is merged but whose issue is still open is done: the next run closes it.
+      const pending = t.waits.filter((w) => everyTicket.get(w)?.stage !== 'merged')
+      const notBuilt = pending.filter((w) => !everyTicket.get(w)?.built)
+      if (notBuilt.length) {
+        t.note = `Waiting on ${notBuilt.map(short).join(', ')} to be built`
+        continue
+      }
+      t.stage = 'queued'
+      t.note = pending.length ? `Ready: builds on the unmerged work of ${pending.map(short).join(', ')}` : undefined
+      t.station = stationOf([t])
+    }
+    if (f.tickets.length) f.station = stationOf(f.tickets)
+  }
+
   // One feature can have tickets in several repos: each repo reported its share, under the same spec.
   const whole = new Map<string, Feature>()
   for (const f of features) {
@@ -742,7 +775,7 @@ async function snapshot(): Promise<string> {
   for (const e of latestBy(events.filter((x) => x.repo === '*' && (x.kind === 'grilling' || x.kind === 'grilled')), (x) => x.card).values()) {
     if (features.some((f) => f.card === e.card) || Date.parse(e.ts) < cutoff) continue
     const open = e.kind === 'grilling' && isAlive(e.pid)
-    features.push({ id: `*:${e.card}`, repo: 'several repos', title: e.card!, card: /^[A-Z][A-Z0-9]*-\d+$/.test(e.card!) ? e.card : undefined, station: 'grilling', note: open ? 'A grilling session is open, across every repo.' : 'The grilling session ended without publishing tickets.', tickets: [], updated: e.ts })
+    features.push({ id: `*:${e.card}`, repo: 'several repos', title: e.card!, card: /^[A-Z][A-Z0-9]*-\d+$/.test(e.card!) ? e.card : undefined, station: 'grilling', note: open ? 'A grilling session is open, across every repo.' : 'The grilling session ended and none of your repos here has a ticket for it. If it published one in a repo Kiln does not have, add that repo on the Repos page.', tickets: [], updated: e.ts })
   }
   features.sort((a, b) => b.updated.localeCompare(a.updated))
   const body = JSON.stringify({ generatedAt: new Date().toISOString(), me, repos: Object.keys(repos), features, team: roster(events, features), managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })

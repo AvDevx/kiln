@@ -248,7 +248,7 @@ export function setUp(key: string, repo: RepoConfig, save: (patch: Partial<RepoC
         if ((await tryRun('gh', ['label', 'create', label, '--repo', repo.github])) === undefined) return ['failed', `Could not create "${label}". Check that your GitHub login can write to ${repo.github}.`]
         made.push(label)
       }
-      return ['done', made.length ? `Created ${made.join(' and ')}.` : 'Both labels were already there.']
+      return ['done', made.length ? `Created ${made.join(' and ')}.` : 'The labels were already there.']
     })
 
     await step('install', async () => {

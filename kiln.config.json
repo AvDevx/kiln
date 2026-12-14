@@ -3,7 +3,8 @@
   "model": "sonnet",
   "labels": {
     "ready": "ready-for-agent",
-    "handBack": "ready-for-human"
+    "handBack": "ready-for-human",
+    "priority": "priority"
   },
   "team": {
     "developers": 2,

@@ -245,6 +245,7 @@
   .job[data-tone="go"] { --edge: var(--go); } .job[data-tone="you"] { --edge: var(--you); }
   .job[data-tone="halt"] { --edge: var(--halt); } .job[data-tone="done"] { --edge: var(--ink); }
   .job .tags { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
+  .first { font: 700 13px/1 var(--sign); padding: 4px 7px 2px; border-radius: 3px; background: #b3261e; color: #fff; letter-spacing: 0.02em; white-space: nowrap; }
   .card-ref { font: 700 15px/1 var(--sign); padding: 4px 7px 2px; border-radius: 3px; background: var(--ink); color: var(--paper); letter-spacing: 0.02em; }
   /* Not ".repo": that is the Repos page's own card. */
   .in-repo { font: 700 13px/1 var(--sign); padding: 4px 7px 2px; border-radius: 3px; border: 1.5px solid var(--rule); color: var(--faded); letter-spacing: 0.02em; white-space: nowrap; }
@@ -977,6 +978,7 @@ function jobTicket(c, manyRepos, moved) {
   const head = el('div', { class: 'tags' },
     f.card && el('span', { class: 'card-ref' }, f.card),
     manyRepos && el('span', { class: 'in-repo' }, t?.repo ?? f.repo),
+    t?.priority && el('span', { class: 'first' }, 'Priority'),
     t && el('span', { class: 'count' }, '#' + t.number))
   if (!t) return el('article', { class: 'job' + (moved ? ' arrive' : ''), 'data-tone': toneOf(c) },
     head, el('h3', {}, f.url ? link(f.url, f.title) : f.title), f.note && el('p', { class: 'note' }, f.note))
@@ -1021,7 +1023,7 @@ function render(state) {
       el('div', { class: 'bay' },
         el('p', { class: 'who' }, who),
         here.length
-          ? here.map((c) => jobTicket(c, manyRepos, lastPlace !== null && lastPlace.get(c.id) !== c.station))
+          ? [...here].sort((a, b) => Number(Boolean(b.t?.priority)) - Number(Boolean(a.t?.priority))).map((c) => jobTicket(c, manyRepos, lastPlace !== null && lastPlace.get(c.id) !== c.station))
           : el('p', { class: 'clear' }, clear)))
   }))
   lastPlace = place
