@@ -301,6 +301,7 @@
   .small-form .row small { margin-right: auto; color: #ff9c93; }
   dialog.small { width: min(520px, 92vw); }
   .job .act { all: unset; cursor: pointer; font: 600 12px var(--body); color: var(--ink); border: 1.5px solid var(--ink); border-radius: 4px; padding: 3px 8px; margin-top: 8px; display: inline-block; }
+  .job .acts { display: flex; flex-wrap: wrap; gap: 0 8px; }
   .job .act:hover { background: var(--ink); color: var(--paper); } .job .act:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
   /* The hot seat: one feature's grilling, as a conversation with a form at the end. */
@@ -451,7 +452,7 @@
 <dialog id="rolebox">
   <header><span class="face" id="roleface" aria-hidden="true"></span><div><h2 id="rolename"></h2><p id="rolemeta"></p></div><button class="link" id="roleclose">Close</button></header>
   <div id="rolebody"></div>
-  <footer><p id="rolestatus" role="status"></p><button id="rolerestore">Go back to committed version</button><button class="main" id="rolesave">Save</button></footer>
+  <footer><p id="rolestatus" role="status"></p><button id="rolechat" type="button">Chat</button><button id="rolerestore">Go back to committed version</button><button class="main" id="rolesave">Save</button></footer>
 </dialog>
 <script>
 const STAGES = {
@@ -1013,8 +1014,16 @@ function showRole(info) {
   role.loaded = roleValue()
 }
 
+let roleMember = null
+$('rolechat').addEventListener('click', () => {
+  if (roleDirty() && !confirm('Leave without saving your changes?')) return
+  $('rolebox').close()
+  openChat({ role: roleMember.id })
+})
 async function openRole(member, index) {
   role = null
+  roleMember = member
+  $('rolechat').textContent = 'Chat with ' + (member.name ?? 'the ' + member.role.toLowerCase())
   $('roleface').replaceChildren(...face(member, index, true).childNodes)
   $('rolename').textContent = member.name ? member.name + ', ' + member.role.toLowerCase() : member.role
   roleTitle = $('rolename').textContent
@@ -1101,7 +1110,9 @@ function jobTicket(c, manyRepos, moved) {
       (t.logs ?? []).map((l) => el('button', { class: 'link', onclick: () => showLog(l.path, '#' + t.number + ' ' + l.label.toLowerCase()) }, l.label))),
     t.role && el('p', { class: 'note holder' }, 'With ' + t.role + (t.round > 1 ? ', round ' + t.round + ' after a send-back' : '')),
     t.note && el('p', { class: 'note' }, t.note),
-    t.stage === 'queued' && el('button', { class: 'act', type: 'button', onclick: () => buildFirst(t) }, 'Build this now'),
+    el('div', { class: 'acts' },
+      el('button', { class: 'act', type: 'button', onclick: () => openChat({ repo: t.repo ?? f.repo, number: t.number }) }, 'Chat'),
+      t.stage === 'queued' && el('button', { class: 'act', type: 'button', onclick: () => buildFirst(t) }, 'Build this now')),
     t.plan && el('p', { class: 'note plan' }, managerName + ': ' + t.plan))
 }
 
@@ -1192,6 +1203,11 @@ $('runform').addEventListener('submit', async (event) => {
   $('runbox').close()
   refresh()
 })
+async function openChat(what) {
+  const [ok, out] = await send('/api/grill/open', what)
+  if (!ok) return alert(out.error)
+  location.hash = '#grill/' + out.id
+}
 async function buildFirst(t) {
   if (!confirm('Start the team on #' + t.number + ' in ' + t.repo + ' now? It runs on its own, ahead of anything queued.')) return
   const [ok, out] = await send('/api/run', { repo: t.repo, issue: t.number })
@@ -1251,19 +1267,23 @@ function askForm(questions) {
 }
 
 function renderSeat(g) {
+  const about = g.about
   const working = g.status === 'working'
   const last = g.turns.at(-1)
   const questions = !working && last?.who === 'team' ? last.questions : undefined
   const head = el('div', { class: 'seat-head' },
-    el('a', { class: 'back', href: '#floor' }, 'Back to the floor'),
-    el('h1', {}, g.card),
+    el('a', { class: 'back', href: about?.kind === 'mate' ? '#team' : '#floor' }, about?.kind === 'mate' ? 'Back to the team' : 'Back to the floor'),
+    el('h1', {}, about?.kind === 'mate' ? 'Chat with ' + g.card : g.card),
     el('span', { class: 'pill ' + (working ? 'running' : g.status === 'done' ? 'merged' : g.status === 'failed' ? 'bad' : 'review') }, working ? 'Working' : g.status === 'done' ? 'Finished' : g.status === 'failed' ? 'Stopped' : 'Your move'),
     working && el('button', { type: 'button', class: 'btn', onclick: async () => { await send('/api/grill/stop', { id: g.id }); loadSeat(true) } }, 'Stop'),
     el('button', { type: 'button', class: 'btn danger', onclick: async () => {
-      if (!confirm('Take this session off the board? The conversation is deleted. Anything it already published on GitHub or the tracker stays.')) return
+      if (!confirm(about ? 'Clear this conversation? Anything it already changed stays.' : 'Take this session off the board? The conversation is deleted. Anything it already published on GitHub or the tracker stays.')) return
       await send('/api/grill/close', { id: g.id })
       location.hash = '#floor'; refresh()
-    } }, 'Close session'))
+    } }, about ? 'Clear chat' : 'Close session'))
+  const intro = about && !g.turns.length && el('p', { class: 'lede', style: 'margin:0 0 16px' }, about.kind === 'ticket'
+    ? 'Ask anything about this ticket: what the team did and why, what the pull request changes, why it is waiting. You can also have the ticket changed, or a follow-up written. It reads the ticket, the pull request and the logs before it answers.'
+    : 'Ask ' + (about.name ?? 'the ' + about.title.toLowerCase()) + ' how they work, why they built or judged something the way they did, or what they think of an idea. Tell them to work differently from now on and they will change their own instructions, after asking you.')
   const turns = g.turns.map((t, n) => {
     if (t.who === 'you') return el('div', { class: 'turn you' }, t.text)
     const live = working && n === g.turns.length - 1
@@ -1296,10 +1316,10 @@ function renderSeat(g) {
   }
   if (!working) {
     const box = el('textarea', { id: 'sayfree', placeholder: questions?.length ? 'Reply to all of it in one go' : 'Write your reply' })
-    tail.push(el('div', { class: 'say' }, el('label', { for: 'sayfree' }, questions?.length ? 'Or answer in your own words instead' : g.status === 'done' ? 'Ask for a change' : 'Your reply'), box,
+    tail.push(el('div', { class: 'say' }, el('label', { for: 'sayfree' }, questions?.length ? 'Or answer in your own words instead' : g.status === 'done' ? 'Ask for a change' : about ? 'Your message' : 'Your reply'), box,
       el('div', { class: 'row' }, el('button', { type: 'button', class: 'btn' + (questions?.length ? '' : ' main'), onclick: () => box.value.trim() && say(box.value.trim()) }, 'Send'))))
   }
-  $('seat').replaceChildren(head, ...turns, ...tail)
+  $('seat').replaceChildren(...[head, intro, ...turns, ...tail].filter(Boolean))
 }
 
 async function loadSeat(force) {

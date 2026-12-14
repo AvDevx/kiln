@@ -9,6 +9,8 @@ It is built on [Sandcastle](https://github.com/mattpocock/sandcastle) and follow
 Everything below can be done from the board instead of a terminal.
 
 - **New feature** starts the grilling there. Type a tracker card or a sentence, leave the repo to Kiln or pick one, and the feature appears in the first column. Open it to see what the session found and to answer its questions: each is a card with the choices spelled out and the recommended one already picked. You can type your own answer or add a note to any of them. Close the tab and come back; the conversation is kept.
+- **Chat** on a ticket's card opens a conversation about that ticket. Ask what the team did and why, what the pull request changes, or why it is waiting. It reads the ticket, the pull request and the logs before it answers. It can also change the ticket or write a follow-up for the team, after asking you.
+- **Chat with** a team member, from their card on the Team page, talks to that role with the instructions it works to. Tell it to work differently from now on and it changes its own instructions, after asking you; the Team page shows the change and can undo it.
 - **Start a run** builds the ready tickets, in one repo or all of them. While one is going, the board shows it with its output and a Stop button. **Build this now** on a waiting ticket starts the team on that one alone.
 
 A session started from the board cannot stop to ask your permission, so it works from a fixed list: it can read code, use `gh` for issues, use the tracker, and write glossary and decision files. Anything else is refused and it tells you. These buttons act on GitHub, so the board only accepts them from its own page.

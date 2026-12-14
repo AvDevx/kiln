@@ -16,7 +16,7 @@ import { allRepos, tracker, flow, loadRepos, LOCAL_FILE, localRepos, HERE, pack,
 import { faceSvg, tileOf } from './faces.ts'
 import { isAlive, readEvents, type FactoryEvent } from './state.ts'
 import { docsWaiting, inspectFolder, jobFor, openDocsPr, setUp } from './onboard.ts'
-import { closeGrill, getGrill, listGrills, loadGrills, replyGrill, startGrill, stopGrill } from './grill.ts'
+import { closeGrill, getGrill, listGrills, loadGrills, openChat, replyGrill, startGrill, stopGrill } from './grill.ts'
 
 const PORT = Number(process.env.KILN_BOARD_PORT ?? 4180)
 const run = promisify(execFile)
@@ -717,6 +717,8 @@ async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> 
 }
 
 let cache: { at: number; body: string } | undefined
+/** The last picture drawn, kept when the cache is dropped. */
+let lastBody: string | undefined
 let me: string | undefined
 
 async function snapshot(): Promise<string> {
@@ -782,7 +784,7 @@ async function snapshot(): Promise<string> {
   }
   // Sessions started from the board. One that has published its tickets leaves this column: its tickets speak for it.
   for (const g of listGrills()) {
-    if (g.status === 'done') continue
+    if (g.status === 'done' || g.about) continue
     const asks = g.turns.at(-1)?.questions?.length ?? 0
     const note = g.status === 'working' ? `Working: ${g.activity ?? 'thinking'}` : g.status === 'failed' ? `Stopped: ${g.error ?? 'the last turn failed'}` : asks ? `Your move: ${asks} question${asks === 1 ? '' : 's'} to answer` : 'Your move'
     features.push({ id: `grill:${g.id}`, grill: g.id, repo: g.repo ?? 'several repos', title: g.card, card: /^[A-Z][A-Z0-9]*-\d+$/.test(g.card) ? g.card : undefined, station: 'grilling', note, tickets: [], updated: g.updated })
@@ -790,6 +792,7 @@ async function snapshot(): Promise<string> {
   features.sort((a, b) => b.updated.localeCompare(a.updated))
   const body = JSON.stringify({ runsNow: runsNow(), ticketsPerRun: config.team.ticketsPerRun, generatedAt: new Date().toISOString(), me, repos: Object.keys(repos), features, team: roster(events, features), managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
   cache = { at: Date.now(), body }
+  lastBody = body
   return body
 }
 
@@ -961,6 +964,24 @@ createServer(async (req, res) => {
         const repo = String(body.repo ?? '')
         refusal = !card ? 'Say what the feature is: a card reference or a sentence.' : repo && !repos[repo] ? `Unknown repo "${repo}".` : undefined
         if (!refusal) out = startGrill(card, repo || undefined)
+      } else if (url.pathname.endsWith('/open')) {
+        // A chat about a ticket or with a team member. What the board shows of it is what the session is told.
+        // The last picture of the board will do, however old: waiting to redraw it would make opening a chat slow.
+        const state = JSON.parse(lastBody ?? (await snapshot())) as { features: Feature[]; team: Member[] }
+        if (body.role !== undefined) {
+          const member = state.team.find((m) => m.id === String(body.role))
+          refusal = member ? undefined : 'No such team member.'
+          if (member) out = openChat({ kind: 'mate', role: member.id, name: member.name, title: member.role })
+        } else {
+          const repo = String(body.repo ?? '')
+          const hit = state.features.flatMap((f) => f.tickets.map((t) => ({ f, t }))).find(({ f, t }) => (t.repo ?? f.repo) === repo && t.number === Number(body.number))
+          refusal = hit ? undefined : 'That ticket is not on the board.'
+          if (hit) {
+            const { t } = hit
+            const stage = [t.label ?? t.stage, t.role && `with the ${t.role}`, t.note].filter(Boolean).join('; ')
+            out = openChat({ kind: 'ticket', repo, number: t.number, title: t.title, stage, pr: t.pr?.url, logs: t.logs?.map((l) => l.path) })
+          }
+        }
       } else if (url.pathname.endsWith('/reply')) {
         refusal = text ? replyGrill(id, text.slice(0, 20_000)) : 'Write an answer first.'
         if (!refusal) out = getGrill(id)!
