@@ -29,6 +29,7 @@ When publishing, on top of what those files say:
 
 - Assign the spec issue and every ticket to the user (`--assignee @me`). The factory only builds tickets assigned to the person running it.
 - Every ticket gets the `ready-for-agent` label, unless it needs a person (a decision, a credential, a manual step); those get `ready-for-human`.
+- The spec issue gets neither label. It is built through its tickets, and an agent that picked it up would try to build the whole feature at once.
 {{TRACKER_LINE}}- Each ticket is a sub-issue of the spec issue, with blockers recorded as GitHub issue dependencies, as the repository's `docs/agents/issue-tracker.md` describes.
 - A change small enough for one ticket needs no separate spec: publish a single ticket that carries the problem, what to build, where, acceptance criteria and what is out of scope.
 

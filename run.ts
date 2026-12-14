@@ -185,6 +185,9 @@ function skipReason(repo: RepoConfig, me: string, issue: ApiIssue, body: string,
   // The factory only builds tickets assigned to the person running it.
   const assignees = (issue.assignees ?? []).map((a) => a.login)
   if (!assignees.includes(me)) return assignees.length ? `assigned to ${assignees.join(', ')}, not to you` : `not assigned to you (${me})`
+  // A spec is built through its tickets, never as one piece of work.
+  const tickets = issue.sub_issues_summary?.total ?? 0
+  if (tickets > 0) return `a spec with ${tickets} ticket${tickets === 1 ? '' : 's'} under it; the team builds the tickets, not the spec`
   if ((issue.issue_dependencies_summary?.blocked_by ?? 0) > 0) return 'blocked by an open issue'
 
   // Fallback used where GitHub issue dependencies are not available.
