@@ -5,8 +5,8 @@
 // Read-only. It combines GitHub (issues, their parents, pull requests),
 // through your gh login, with the factory's own record of what is running.
 
-import { execFile, execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { execFile, execFileSync, spawn } from 'node:child_process'
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage } from 'node:http'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,6 +16,7 @@ import { allRepos, tracker, flow, loadRepos, LOCAL_FILE, localRepos, HERE, pack,
 import { faceSvg, tileOf } from './faces.ts'
 import { isAlive, readEvents, type FactoryEvent } from './state.ts'
 import { docsWaiting, inspectFolder, jobFor, openDocsPr, setUp } from './onboard.ts'
+import { closeGrill, getGrill, listGrills, loadGrills, replyGrill, startGrill, stopGrill } from './grill.ts'
 
 const PORT = Number(process.env.KILN_BOARD_PORT ?? 4180)
 const run = promisify(execFile)
@@ -84,6 +85,8 @@ interface Feature {
   title: string
   url?: string
   card?: string
+  /** A grilling session on the board, to open from the card. */
+  grill?: string
   station: Station
   note?: string
   tickets: Ticket[]
@@ -777,10 +780,86 @@ async function snapshot(): Promise<string> {
     const open = e.kind === 'grilling' && isAlive(e.pid)
     features.push({ id: `*:${e.card}`, repo: 'several repos', title: e.card!, card: /^[A-Z][A-Z0-9]*-\d+$/.test(e.card!) ? e.card : undefined, station: 'grilling', note: open ? 'A grilling session is open, across every repo.' : 'The grilling session ended and none of your repos here has a ticket for it. If it published one in a repo Kiln does not have, add that repo on the Repos page.', tickets: [], updated: e.ts })
   }
+  // Sessions started from the board. One that has published its tickets leaves this column: its tickets speak for it.
+  for (const g of listGrills()) {
+    if (g.status === 'done') continue
+    const asks = g.turns.at(-1)?.questions?.length ?? 0
+    const note = g.status === 'working' ? `Working: ${g.activity ?? 'thinking'}` : g.status === 'failed' ? `Stopped: ${g.error ?? 'the last turn failed'}` : asks ? `Your move: ${asks} question${asks === 1 ? '' : 's'} to answer` : 'Your move'
+    features.push({ id: `grill:${g.id}`, grill: g.id, repo: g.repo ?? 'several repos', title: g.card, card: /^[A-Z][A-Z0-9]*-\d+$/.test(g.card) ? g.card : undefined, station: 'grilling', note, tickets: [], updated: g.updated })
+  }
   features.sort((a, b) => b.updated.localeCompare(a.updated))
-  const body = JSON.stringify({ generatedAt: new Date().toISOString(), me, repos: Object.keys(repos), features, team: roster(events, features), managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
+  const body = JSON.stringify({ runsNow: runsNow(), ticketsPerRun: config.team.ticketsPerRun, generatedAt: new Date().toISOString(), me, repos: Object.keys(repos), features, team: roster(events, features), managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
   cache = { at: Date.now(), body }
   return body
+}
+
+// ---------------------------------------------------------------------------
+// Runs started from the board. They are separate programs that outlive it, so
+// each leaves a small record: which process, what it was asked, where it prints.
+// ---------------------------------------------------------------------------
+
+const RUNS_DIR = join(HERE, 'state', 'runs')
+
+interface StartedRun {
+  pid: number
+  at: string
+  /** What was asked for, in words: "every repo, up to 3 tickets each". */
+  what: string
+  log: string
+}
+
+function runsNow(): (StartedRun & { tail: string })[] {
+  if (!existsSync(RUNS_DIR)) return []
+  return readdirSync(RUNS_DIR)
+    .filter((n) => n.endsWith('.json'))
+    .flatMap((n) => {
+      try {
+        const run = JSON.parse(readFileSync(join(RUNS_DIR, n), 'utf8')) as StartedRun
+        if (!isAlive(run.pid)) return []
+        const text = existsSync(run.log) ? readFileSync(run.log, 'utf8') : ''
+        return [{ ...run, tail: text.slice(-6000) }]
+      } catch {
+        return []
+      }
+    })
+}
+
+function startRun(body: Record<string, unknown>): { error: string } | StartedRun {
+  const repo = String(body.repo ?? '')
+  if (repo && !repos[repo]) return { error: `Unknown repo "${repo}".` }
+  const whole = (v: unknown, most: number) => (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= most ? Number(v) : undefined)
+  const max = body.max === undefined || body.max === '' ? undefined : whole(body.max, 50)
+  const issue = body.issue === undefined || body.issue === '' ? undefined : whole(body.issue, 10_000_000)
+  if (body.max !== undefined && body.max !== '' && !max) return { error: 'The number of tickets must be a whole number from 1 to 50.' }
+  if (issue && !repo) return { error: 'Name the repo to build one ticket.' }
+  // Two runs in one repo would fight over its branches and working copies.
+  const busy = runsNow().find((r) => !repo || r.what.startsWith('every repo') || r.what.startsWith(`${repo}:`))
+  if (busy) return { error: `A run is already going (${busy.what}). Wait for it, or stop it first.` }
+  const args = [...(repo ? [repo] : []), ...(max ? ['--max', String(max)] : []), ...(issue ? ['--issue', String(issue)] : []), ...(body.retry === true ? ['--retry'] : [])]
+  mkdirSync(RUNS_DIR, { recursive: true })
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const log = join(RUNS_DIR, `${stamp}.log`)
+  const out = openSync(log, 'a')
+  // Its own process group, so it carries on when the board is restarted.
+  const child = spawn(join(HERE, 'node_modules', '.bin', 'tsx'), [join(HERE, 'run.ts'), ...args], { cwd: HERE, detached: true, stdio: ['ignore', out, out] })
+  closeSync(out)
+  child.unref()
+  if (!child.pid) return { error: 'The run could not be started.' }
+  const run: StartedRun = { pid: child.pid, at: new Date().toISOString(), what: `${repo ? `${repo}: ` : 'every repo, '}${issue ? `ticket #${issue}` : `up to ${max ?? config.team.ticketsPerRun} tickets${repo ? '' : ' each'}`}`, log }
+  writeFileSync(join(RUNS_DIR, `${stamp}.json`), JSON.stringify(run))
+  cache = undefined
+  return run
+}
+
+/** Stop a run this board started. The runner puts borrowed services back and leaves branches as they are. */
+function stopRun(pid: number): string | undefined {
+  if (!runsNow().some((r) => r.pid === pid)) return 'No such run.'
+  try {
+    process.kill(pid, 'SIGINT')
+  } catch {
+    return 'It had already ended.'
+  }
+  return undefined
 }
 
 /** Last part of a run log. Only files in a listed repo's own log folder are served. */
@@ -791,6 +870,8 @@ function logTail(path: string): string | undefined {
   const text = readFileSync(path, 'utf8')
   return (size > 20_000 ? '…\n' : '') + text.slice(-20_000)
 }
+
+loadGrills()
 
 createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost')
@@ -862,6 +943,41 @@ createServer(async (req, res) => {
       const refusal = url.pathname.endsWith('/remove') ? removeRepo(String(body.key ?? '')) : saveRepo(body)
       res.writeHead(refusal ? 400 : 200, { 'content-type': 'application/json' })
       res.end(JSON.stringify(refusal ? { error: refusal } : repoList()))
+    } else if (url.pathname === '/api/grill' && req.method === 'GET') {
+      const g = own(req) ? getGrill(url.searchParams.get('id') ?? '') : undefined
+      res.writeHead(g ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      res.end(JSON.stringify(g ?? { error: 'No such session.' }))
+    } else if (url.pathname.startsWith('/api/grill/') && req.method === 'POST') {
+      // These start a Claude session that can publish issues, so only the board's own page may ask.
+      if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
+      const body = await readBody(req)
+      const id = String(body.id ?? '')
+      const text = String(body.text ?? '').trim()
+      // A session can carry an error of its own, so a refusal is kept apart from what is sent back.
+      let refusal: string | undefined
+      let out: object = {}
+      if (url.pathname.endsWith('/start')) {
+        const card = String(body.card ?? '').trim().slice(0, 2000)
+        const repo = String(body.repo ?? '')
+        refusal = !card ? 'Say what the feature is: a card reference or a sentence.' : repo && !repos[repo] ? `Unknown repo "${repo}".` : undefined
+        if (!refusal) out = startGrill(card, repo || undefined)
+      } else if (url.pathname.endsWith('/reply')) {
+        refusal = text ? replyGrill(id, text.slice(0, 20_000)) : 'Write an answer first.'
+        if (!refusal) out = getGrill(id)!
+      } else {
+        refusal = url.pathname.endsWith('/stop') ? stopGrill(id) : url.pathname.endsWith('/close') ? closeGrill(id) : 'Not found.'
+        if (!refusal) out = getGrill(id) ?? { closed: true }
+      }
+      cache = undefined
+      res.writeHead(refusal ? 400 : 200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(refusal ? { error: refusal } : out))
+    } else if ((url.pathname === '/api/run' || url.pathname === '/api/run/stop') && req.method === 'POST') {
+      if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
+      const body = await readBody(req)
+      const refusal = url.pathname.endsWith('/stop') ? stopRun(Number(body.pid)) : undefined
+      const out = url.pathname.endsWith('/stop') ? (refusal ? { error: refusal } : { stopped: true }) : startRun(body)
+      res.writeHead('error' in out ? 400 : 200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(out))
     } else if (url.pathname === '/api/role' && req.method === 'GET') {
       const info = own(req) ? roleInfo(url.searchParams.get('id') ?? '') : undefined
       res.writeHead(info ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' })

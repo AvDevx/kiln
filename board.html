@@ -284,6 +284,66 @@
     .job { transition: none; }
   }
 
+  /* Floor controls, and the buttons the newer pages share. */
+  .btn { font: 600 13px var(--body); padding: 8px 14px; border-radius: 6px; cursor: pointer; border: 1px solid var(--steel-hi); background: transparent; color: #d5e0ea; }
+  .btn:hover { border-color: #8fa3b5; } .btn:disabled { opacity: 0.45; cursor: default; }
+  .btn.main { background: var(--paint); border-color: var(--paint); color: var(--paint-ink); }
+  .btn.danger { color: #ff9c93; border-color: #7a3b36; }
+  .btn:focus-visible, .choice:focus-within, .ask textarea:focus-visible, .say textarea:focus-visible { outline: 2px solid var(--paint); outline-offset: 2px; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 28px 12px; }
+  .controls .going { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: 6px; color: #a9bac9; font-size: 13px; }
+  .small-form { padding: 16px; display: grid; gap: 14px; }
+  .small-form label { display: block; font-size: 13px; font-weight: 600; }
+  .small-form label small { display: block; font-weight: 400; font-size: 12px; color: #8fa3b5; margin: 2px 0 5px; }
+  .small-form textarea, .small-form select, .small-form input[type=number] { display: block; width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--steel); background: #0a1016; color: #e3ecf4; font: 14px/1.4 var(--body); }
+  .small-form textarea { height: 84px; resize: vertical; }
+  .small-form .row { display: flex; gap: 10px; justify-content: flex-end; align-items: center; }
+  .small-form .row small { margin-right: auto; color: #ff9c93; }
+  dialog.small { width: min(520px, 92vw); }
+  .job .act { all: unset; cursor: pointer; font: 600 12px var(--body); color: var(--ink); border: 1.5px solid var(--ink); border-radius: 4px; padding: 3px 8px; margin-top: 8px; display: inline-block; }
+  .job .act:hover { background: var(--ink); color: var(--paper); } .job .act:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  /* The hot seat: one feature's grilling, as a conversation with a form at the end. */
+  .seat { max-width: 860px; margin: 0 28px 60px; }
+  .seat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-bottom: 18px; }
+  .seat-head h1 { margin: 0; font: 700 30px/1.05 var(--sign); color: #fff; flex: 1 1 320px; overflow-wrap: anywhere; padding-top: 4px; }
+  .seat-head .back { color: #9cc7ff; font-size: 13px; flex-basis: 100%; }
+  .turn { margin: 0 0 18px; }
+  .turn.you { margin-left: 15%; background: var(--steel); border-radius: 10px 10px 2px 10px; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .turn.you::before { content: "You"; display: block; font: 700 13px/1 var(--sign); color: #c9d6e2; margin-bottom: 5px; }
+  .turn.team .md { padding: 0; max-height: none; font-size: 14.5px; line-height: 1.6; }
+  .turn.team .md p { max-width: 72ch; }
+  .did { margin: 0 0 10px; font-size: 12.5px; color: #8fa3b5; }
+  .did summary { cursor: pointer; } .did ol { margin: 6px 0 0; padding-left: 20px; }
+  .busy-line { display: flex; align-items: center; gap: 10px; color: var(--paint); font-size: 14px; margin: 4px 0 18px; }
+  .busy-line::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--paint); animation: beat 1s ease-in-out infinite; }
+  @keyframes beat { 50% { opacity: 0.25; } }
+  @media (prefers-reduced-motion: reduce) { .busy-line::before { animation: none; } }
+  .ask { background: var(--paper); color: var(--ink); border-radius: 4px; padding: 16px 18px 14px; margin: 0 0 14px; box-shadow: 0 2px 0 var(--rule), 0 10px 22px rgb(0 0 0 / 0.28); }
+  .ask { color-scheme: light; } .ask textarea[hidden] { display: none; }
+  .ask .n { font: 700 13px/1 var(--sign); color: var(--faded); }
+  .ask h2 { margin: 4px 0 6px; font: 700 23px/1.15 var(--sign); }
+  .ask .why { margin: 0 0 12px; color: #3a4552; font-size: 14px; line-height: 1.5; max-width: 70ch; }
+  .choice { display: grid; grid-template-columns: 20px 1fr; gap: 2px 10px; align-items: start; padding: 10px 12px; margin: 0 0 6px; border: 1.5px solid var(--rule); border-radius: 6px; cursor: pointer; background: #fbf8ef; }
+  .choice:hover { border-color: #9a927e; }
+  .choice:has(input:checked) { border-color: var(--ink); background: #fff; box-shadow: inset 4px 0 0 var(--paint); }
+  .choice input { margin: 3px 0 0; accent-color: var(--ink); width: 16px; height: 16px; }
+  .choice b { font-size: 14.5px; font-weight: 700; }
+  .choice .rec { font: 700 12px/1 var(--sign); background: var(--paint); color: var(--paint-ink); border-radius: 3px; padding: 3px 6px 1px; margin-left: 8px; vertical-align: 1px; }
+  .choice span.d { grid-column: 2; color: var(--faded); font-size: 13px; line-height: 1.45; }
+  .ask textarea, .say textarea { display: block; width: 100%; border-radius: 6px; font: 14px/1.45 var(--body); padding: 8px 10px; resize: vertical; }
+  .ask textarea { border: 1.5px solid var(--rule); background: #fff; color: var(--ink); height: 40px; margin-top: 2px; }
+  .ask .own { grid-column: 2; }
+  .ask .note-toggle { all: unset; cursor: pointer; font-size: 12.5px; color: var(--faded); text-decoration: underline; text-underline-offset: 2px; margin-top: 4px; }
+  .send-bar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 12px; padding: 12px 0 14px; background: linear-gradient(transparent, var(--floor) 30%); }
+  .send-bar p { margin: 0; color: #a9bac9; font-size: 13px; flex: 1; }
+  .say { margin-top: 8px; } .say label { display: block; font-size: 13px; color: #a9bac9; margin-bottom: 5px; }
+  .say textarea { border: 1px solid var(--steel); background: #0a1016; color: #e3ecf4; height: 70px; }
+  .say .row { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; }
+  .seat .stop-note { border-left: 3px solid var(--halt); padding: 6px 12px; color: #ffcbc5; margin: 0 0 16px; }
+  .seat .done-note { border-left: 3px solid var(--go); padding: 8px 12px; margin: 0 0 16px; }
+  .seat .done-note .row { display: flex; gap: 10px; margin-top: 10px; }
+
   dialog { width: min(920px, 92vw); border: 1px solid var(--steel); border-radius: 8px; background: #0f161d; color: #d5e0ea; padding: 0; }
   dialog::backdrop { background: rgb(8 12 16 / 0.6); }
   dialog header { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--steel); }
@@ -315,6 +375,11 @@
 
 <section class="page" id="page-floor">
   <ul class="strip" id="strip" aria-label="The team"></ul>
+  <div class="controls">
+    <button type="button" class="btn main" id="newfeature">New feature</button>
+    <button type="button" class="btn" id="newrun">Start a run</button>
+    <div class="going" id="going" role="status"></div>
+  </div>
   <div class="scroller">
     <div class="line">
       <div class="belt" aria-hidden="true"></div>
@@ -322,6 +387,10 @@
       <main class="stations" id="board"></main>
     </div>
   </div>
+</section>
+
+<section class="page" id="page-grill" hidden>
+  <div class="seat" id="seat"></div>
 </section>
 
 <section class="page" id="page-team" hidden>
@@ -357,6 +426,27 @@
   <header><h2 id="logtitle"></h2><button class="link" id="logmode" aria-pressed="false">Show plain text</button><button class="link" id="logclose">Close</button></header>
   <div id="logmd" class="md"></div>
   <pre id="logtext" hidden></pre>
+</dialog>
+<dialog id="featurebox" class="small">
+  <header><h2>New feature</h2><button class="link" type="button" data-close>Close</button></header>
+  <form class="small-form" id="featureform">
+    <label>What is it?<small>A tracker card like PROJ-123, or a sentence or two in your own words.</small><textarea id="featurecard" required></textarea></label>
+    <label>Where does it go?<small>Leave it to Kiln and it works out which repos the feature touches before it asks you anything.</small><select id="featurerepo"></select></label>
+    <div class="row"><small id="featureerr" role="alert"></small><button type="submit" class="btn main">Start grilling</button></div>
+  </form>
+</dialog>
+<dialog id="runbox" class="small">
+  <header><h2>Start a run</h2><button class="link" type="button" data-close>Close</button></header>
+  <form class="small-form" id="runform">
+    <label>Which repo?<select id="runrepo"></select></label>
+    <label>How many tickets at most?<small>Per repo. Tickets with the priority label go first.</small><input type="number" id="runmax" min="1" max="50" step="1"></label>
+    <label style="font-weight:400"><input type="checkbox" id="runretry"> Also start again on tickets a stopped run left empty</label>
+    <div class="row"><small id="runerr" role="alert"></small><button type="submit" class="btn main">Start the run</button></div>
+  </form>
+</dialog>
+<dialog id="outbox">
+  <header><h2 id="outtitle">Run output</h2><button class="link" type="button" data-close>Close</button></header>
+  <pre id="outtext"></pre>
 </dialog>
 <dialog id="rolebox">
   <header><span class="face" id="roleface" aria-hidden="true"></span><div><h2 id="rolename"></h2><p id="rolemeta"></p></div><button class="link" id="roleclose">Close</button></header>
@@ -486,8 +576,11 @@ function face(member, index, awake, bare) {
 // ---- Pages ----
 const PAGES = ['floor', 'team', 'insights', 'runs', 'repos', 'settings']
 function showPage() {
-  const page = PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'floor'
-  for (const p of PAGES) document.getElementById('page-' + p).hidden = p !== page
+  // "#grill/<id>" is one feature's grilling; it has no tab of its own.
+  const grill = location.hash.startsWith('#grill/')
+  const page = grill ? 'grill' : PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'floor'
+  for (const p of [...PAGES, 'grill']) document.getElementById('page-' + p).hidden = p !== page
+  if (grill) { document.title = 'Kiln: Grilling'; for (const a of document.querySelectorAll('.pages a')) a.removeAttribute('aria-current'); return }
   for (const a of document.querySelectorAll('.pages a')) a.getAttribute('href') === '#' + page ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')
   document.title = 'Kiln: ' + page[0].toUpperCase() + page.slice(1)
 }
@@ -587,7 +680,7 @@ function renderInsights(runs, flow, nameOf, colour) {
   document.getElementById('insightlede').textContent = runs.length
     ? 'Numbers to help you decide what to change. Based on ' + runs.length + (runs.length === 1 ? ' ticket' : ' tickets') + ', so read them as hints until there is more history.'
     : 'Numbers to help you decide what to change.'
-  if (!runs.length) return box.replaceChildren(el('p', { class: 'empty' }, 'No ticket has been through the factory yet. Run bun run kiln and this page fills in.'))
+  if (!runs.length) return box.replaceChildren(el('p', { class: 'empty' }, 'No ticket has been through the factory yet. Start a run from the Floor and this page fills in.'))
 
   const week = Date.now() - 7 * 86400000
   const firstPass = finished.filter((r) => r.sendBacks === 0).length
@@ -991,7 +1084,8 @@ function jobTicket(c, manyRepos, moved) {
     t?.priority && el('span', { class: 'first' }, 'Priority'),
     t && el('span', { class: 'count' }, '#' + t.number))
   if (!t) return el('article', { class: 'job' + (moved ? ' arrive' : ''), 'data-tone': toneOf(c) },
-    head, el('h3', {}, f.url ? link(f.url, f.title) : f.title), f.note && el('p', { class: 'note' }, f.note))
+    head, el('h3', {}, f.grill ? el('a', { href: '#grill/' + f.grill }, f.title) : f.url ? link(f.url, f.title) : f.title), f.note && el('p', { class: 'note' }, f.note),
+    f.grill && el('a', { class: 'act', href: '#grill/' + f.grill }, f.note?.startsWith('Your move') ? 'Answer' : 'Open'))
   const [name, tone] = STAGES[t.stage] ?? [t.stage, 'idle']
   const label = t.stage === 'working' && t.label ? t.label : name
   const done = f.tickets.filter((x) => DONE.includes(x.stage)).length
@@ -1007,6 +1101,7 @@ function jobTicket(c, manyRepos, moved) {
       (t.logs ?? []).map((l) => el('button', { class: 'link', onclick: () => showLog(l.path, '#' + t.number + ' ' + l.label.toLowerCase()) }, l.label))),
     t.role && el('p', { class: 'note holder' }, 'With ' + t.role + (t.round > 1 ? ', round ' + t.round + ' after a send-back' : '')),
     t.note && el('p', { class: 'note' }, t.note),
+    t.stage === 'queued' && el('button', { class: 'act', type: 'button', onclick: () => buildFirst(t) }, 'Build this now'),
     t.plan && el('p', { class: 'note plan' }, managerName + ': ' + t.plan))
 }
 
@@ -1050,18 +1145,191 @@ function render(state) {
   document.body.classList.toggle('running', running > 0)
   document.getElementById('beltstate').textContent = running
     ? 'Belt running: ' + running + (running === 1 ? ' agent' : ' agents') + ' at work.'
-    : queued ? 'Belt stopped. ' + queued + (queued === 1 ? ' ticket is' : ' tickets are') + ' ready: start a run with bun run kiln.' : 'Belt stopped. Start a feature with bun run feature.'
+    : queued ? 'Belt stopped. ' + queued + (queued === 1 ? ' ticket is' : ' tickets are') + ' ready: press Start a run.' : 'Belt stopped. Press New feature to start one.'
   renderPages(state)
   const errors = document.getElementById('errors')
   errors.style.display = state.errors.length ? 'block' : 'none'
   errors.textContent = state.errors.join('\n')
 }
 
+// ---- Starting things from the board ----
+let lastState = null
+const send = async (path, body) => {
+  const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const out = await res.json().catch(() => ({ error: 'The board gave an answer that could not be read.' }))
+  return [res.ok, out]
+}
+for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => b.closest('dialog').close())
+const repoChoices = (first) => [el('option', { value: '' }, first), ...(lastState?.repos ?? []).map((k) => el('option', { value: k }, k))]
+
+$('newfeature').addEventListener('click', () => {
+  $('featurerepo').replaceChildren(...repoChoices('Let Kiln find the repos'))
+  $('featureerr').textContent = ''
+  $('featurebox').showModal()
+  $('featurecard').focus()
+})
+$('featureform').addEventListener('submit', async (event) => {
+  event.preventDefault()
+  const [ok, out] = await send('/api/grill/start', { card: $('featurecard').value, repo: $('featurerepo').value })
+  if (!ok) return void ($('featureerr').textContent = out.error)
+  $('featurecard').value = ''
+  $('featurebox').close()
+  location.hash = '#grill/' + out.id
+})
+
+function openRunBox(repo) {
+  $('runrepo').replaceChildren(...repoChoices('Every repo, one after another'))
+  $('runrepo').value = repo ?? ''
+  $('runmax').value = lastState?.ticketsPerRun ?? 3
+  $('runerr').textContent = ''
+  $('runbox').showModal()
+}
+$('newrun').addEventListener('click', () => openRunBox())
+$('runform').addEventListener('submit', async (event) => {
+  event.preventDefault()
+  const [ok, out] = await send('/api/run', { repo: $('runrepo').value, max: $('runmax').value, retry: $('runretry').checked })
+  if (!ok) return void ($('runerr').textContent = out.error)
+  $('runbox').close()
+  refresh()
+})
+async function buildFirst(t) {
+  if (!confirm('Start the team on #' + t.number + ' in ' + t.repo + ' now? It runs on its own, ahead of anything queued.')) return
+  const [ok, out] = await send('/api/run', { repo: t.repo, issue: t.number })
+  if (!ok) alert(out.error)
+  refresh()
+}
+function renderRunsNow(state) {
+  const runs = state.runsNow ?? []
+  $('going').replaceChildren(...runs.flatMap((run) => [
+    el('span', {}, 'Running: ' + run.what),
+    el('button', { type: 'button', class: 'btn', onclick: () => { $('outtitle').textContent = 'Run output: ' + run.what; $('outtext').textContent = run.tail || 'Nothing printed yet.'; $('outbox').showModal(); $('outtext').scrollTop = $('outtext').scrollHeight } }, 'Show output'),
+    el('button', { type: 'button', class: 'btn danger', onclick: async () => {
+      if (!confirm('Stop this run? Agents at work are cut off. Branches they made stay as they are.')) return
+      const [ok, out] = await send('/api/run/stop', { pid: run.pid })
+      if (!ok) alert(out.error)
+      refresh()
+    } }, 'Stop')]))
+  $('newrun').disabled = runs.some((run) => run.what.startsWith('every repo'))
+}
+
+// ---- The hot seat: one feature's grilling ----
+let seatTimer = null
+let seatShown = ''
+const seatId = () => (location.hash.startsWith('#grill/') ? location.hash.slice(7) : '')
+
+/** The form for one round of questions. Returns the node and a function that reads the answers. */
+function askForm(questions) {
+  const readers = []
+  const cards = questions.map((q, n) => {
+    const name = 'q' + n
+    const own = el('textarea', { 'aria-label': 'Your own answer to: ' + q.title, placeholder: 'Type your own answer' })
+    const note = el('textarea', { 'aria-label': 'A note on: ' + q.title, placeholder: 'Anything to add or change', hidden: true })
+    const picks = q.options.map((o, i) => {
+      const input = el('input', { type: q.multi ? 'checkbox' : 'radio', name, value: String(i) })
+      if (i === q.recommended) input.checked = true
+      return [input, el('label', { class: 'choice' }, input, el('b', {}, o.label, i === q.recommended && el('span', { class: 'rec' }, 'Recommended')), o.detail && el('span', { class: 'd' }, o.detail))]
+    })
+    const ownPick = el('input', { type: q.multi ? 'checkbox' : 'radio', name, value: 'own' })
+    if (!q.options.length) ownPick.checked = true
+    own.addEventListener('input', () => { if (own.value.trim()) ownPick.checked = true })
+    const toggle = el('button', { type: 'button', class: 'note-toggle', onclick: () => { note.hidden = !note.hidden; if (!note.hidden) note.focus() } }, 'Add a note to this answer')
+    readers.push(() => {
+      const chosen = picks.filter(([input]) => input.checked).map(([input]) => q.options[Number(input.value)].label)
+      if (ownPick.checked && own.value.trim()) chosen.push(own.value.trim())
+      if (!chosen.length) return null
+      return q.id + ': ' + chosen.join('; ') + (note.value.trim() ? '\n  Note: ' + note.value.trim() : '')
+    })
+    return el('fieldset', { class: 'ask', style: 'border:0;min-width:0' },
+      el('legend', { class: 'n', style: 'padding:0;float:left;width:100%' }, questions.length > 1 ? 'Question ' + (n + 1) + ' of ' + questions.length : 'Question'),
+      el('h2', { style: 'clear:both' }, q.title),
+      q.why && el('p', { class: 'why' }, inline(q.why)),
+      picks.map(([, label]) => label),
+      el('label', { class: 'choice' }, ownPick, el('b', {}, q.options.length ? 'Something else' : 'Your answer'), el('div', { class: 'own' }, own)),
+      toggle, note)
+  })
+  return [cards, () => readers.map((read) => read())]
+}
+
+function renderSeat(g) {
+  const working = g.status === 'working'
+  const last = g.turns.at(-1)
+  const questions = !working && last?.who === 'team' ? last.questions : undefined
+  const head = el('div', { class: 'seat-head' },
+    el('a', { class: 'back', href: '#floor' }, 'Back to the floor'),
+    el('h1', {}, g.card),
+    el('span', { class: 'pill ' + (working ? 'running' : g.status === 'done' ? 'merged' : g.status === 'failed' ? 'bad' : 'review') }, working ? 'Working' : g.status === 'done' ? 'Finished' : g.status === 'failed' ? 'Stopped' : 'Your move'),
+    working && el('button', { type: 'button', class: 'btn', onclick: async () => { await send('/api/grill/stop', { id: g.id }); loadSeat(true) } }, 'Stop'),
+    el('button', { type: 'button', class: 'btn danger', onclick: async () => {
+      if (!confirm('Take this session off the board? The conversation is deleted. Anything it already published on GitHub or the tracker stays.')) return
+      await send('/api/grill/close', { id: g.id })
+      location.hash = '#floor'; refresh()
+    } }, 'Close session'))
+  const turns = g.turns.map((t, n) => {
+    if (t.who === 'you') return el('div', { class: 'turn you' }, t.text)
+    const live = working && n === g.turns.length - 1
+    return el('div', { class: 'turn team' },
+      t.steps?.length > 0 && el('details', { class: 'did' }, el('summary', {}, (live ? 'Has done ' : 'Did ') + t.steps.length + ' thing' + (t.steps.length === 1 ? '' : 's') + ' to get here'), el('ol', {}, t.steps.map((st) => el('li', {}, st)))),
+      t.text && el('div', { class: 'md' }, markdown(t.text)))
+  })
+  const say = async (text) => {
+    const [ok, out] = await send('/api/grill/reply', { id: g.id, text })
+    if (!ok) return alert(out.error)
+    loadSeat(true)
+  }
+  const tail = []
+  if (working) tail.push(el('p', { class: 'busy-line', role: 'status' }, (g.activity ?? 'Thinking') + '…'))
+  if (g.status === 'failed') tail.push(el('p', { class: 'stop-note', role: 'alert' }, g.error ?? 'The last turn failed.'))
+  if (g.status === 'done') tail.push(el('div', { class: 'done-note' }, 'This session is finished. Any tickets it published are on the floor now, ready for a run.',
+    el('div', { class: 'row' }, el('button', { type: 'button', class: 'btn main', onclick: () => { location.hash = '#floor'; openRunBox(g.repo) } }, 'Start a run'), el('a', { class: 'btn', href: '#floor' }, 'Back to the floor'))))
+  if (questions?.length) {
+    const [cards, read] = askForm(questions)
+    const status = el('p', {})
+    const button = el('button', { type: 'button', class: 'btn main', onclick: () => {
+      const answers = read()
+      const missing = answers.filter((a) => a === null).length
+      if (missing) return void (status.textContent = missing + ' question' + (missing === 1 ? ' still needs' : 's still need') + ' an answer.')
+      button.disabled = true
+      say(answers.join('\n'))
+    } }, questions.length === 1 ? 'Send answer' : 'Send ' + questions.length + ' answers')
+    status.textContent = 'The recommended answers are picked for you. Change any you disagree with.'
+    tail.push(...cards, el('div', { class: 'send-bar' }, status, button))
+  }
+  if (!working) {
+    const box = el('textarea', { id: 'sayfree', placeholder: questions?.length ? 'Reply to all of it in one go' : 'Write your reply' })
+    tail.push(el('div', { class: 'say' }, el('label', { for: 'sayfree' }, questions?.length ? 'Or answer in your own words instead' : g.status === 'done' ? 'Ask for a change' : 'Your reply'), box,
+      el('div', { class: 'row' }, el('button', { type: 'button', class: 'btn' + (questions?.length ? '' : ' main'), onclick: () => box.value.trim() && say(box.value.trim()) }, 'Send'))))
+  }
+  $('seat').replaceChildren(head, ...turns, ...tail)
+}
+
+async function loadSeat(force) {
+  clearTimeout(seatTimer)
+  const id = seatId()
+  if (!id) return
+  const res = await fetch('/api/grill?id=' + encodeURIComponent(id)).catch(() => null)
+  if (!res?.ok) return void $('seat').replaceChildren(el('p', { class: 'lede', style: 'margin:0' }, 'This session is not on the board any more. ', el('a', { href: '#floor' }, 'Back to the floor')))
+  const g = await res.json()
+  // Redraw only when something changed, so a half-filled form is never wiped.
+  const mark = [g.id, g.status, g.turns.length, g.turns.at(-1)?.text.length, g.turns.at(-1)?.steps?.length, g.activity].join('|')
+  if (force || mark !== seatShown) {
+    const atEnd = innerHeight + scrollY >= document.body.scrollHeight - 160
+    renderSeat(g)
+    if (atEnd && g.status === 'working') scrollTo(0, document.body.scrollHeight)
+    if (seatShown.split('|')[1] === 'working' && g.status !== 'working') document.querySelector('.ask, .done-note, .stop-note')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    seatShown = mark
+  }
+  if (g.status === 'working') seatTimer = setTimeout(loadSeat, 1500)
+}
+addEventListener('hashchange', () => { seatShown = ''; loadSeat(true) })
+loadSeat(true)
+
 async function refresh() {
   try {
     const res = await fetch('/api/state')
     if (!res.ok) throw new Error(await res.text())
-    render(await res.json())
+    lastState = await res.json()
+    render(lastState)
+    renderRunsNow(lastState)
   } catch (error) {
     const errors = document.getElementById('errors')
     errors.style.display = 'block'
