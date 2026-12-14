@@ -46,17 +46,18 @@ Runs the repo's install and check commands inside the sandbox, with no agent. Ru
 
 | Role | Count | Job | Writes |
 |---|---|---|---|
-| Manager (shown as "Assistant to the manager", set under `titles` in `kiln.config.json`) | 1 | Decides whether a ticket needs the designer and tester, sends work back, opens the pull request, hands over to you | Nothing |
-| Designer | 1 | Works out how to build it and leaves a design note | Nothing |
-| Developer | 2 | Builds test-first, following the design; answers feedback | Code and tests |
+| Manager (shown as "Assistant to the manager", set under `titles` in `kiln.config.json`) | 1 | Decides whether a ticket needs the architect, UI designer and tester, sends work back, opens the pull request, hands over to you | Nothing |
+| Architect | 1 | Works out how to build it and leaves an architecture note | Nothing |
+| UI designer | 1 | Works out what a person sees: layout, components, states and wording, written as a note | Nothing |
+| Developer | 2 | Builds test-first, following both notes; answers feedback | Code and tests |
 | Reviewer | 1 | Checks the code against the ticket and the repo's standards; gives a verdict | Small fixes |
 | Tester | 1 | Verifies each acceptance criterion and tries to break it; gives a verdict | Tests only |
 
-- **Two tickets at once,** one per developer. The designer, reviewer and tester each take one ticket at a time, so the second ticket waits its turn at those desks.
+- **Two tickets at once,** one per developer. The architect, UI designer, reviewer and tester each take one ticket at a time, so the second ticket waits its turn at those desks.
 - **Send-backs.** A `changes` verdict from the reviewer or tester returns the ticket to its developer with the findings, at most twice. After that the manager opens a draft pull request marked not ready, and moves the ticket to `ready-for-human`.
-- **Scaled to the ticket.** The manager's judgement (does this need design? testing?) is one short Claude call with no tools. Every ticket always gets a developer and the reviewer. The gates themselves are plain rules in `run.ts`, so a ticket cannot talk its way past them.
-- **Handoff notes.** Each role's note goes to the next role and into the pull request: summary, how the team handled it, review, test evidence, design.
-- **Cost.** Up to five agent sessions per ticket, plus two or three per send-back.
+- **Scaled to the ticket.** The manager's judgement (does this need architecture? UI design? testing?) is one short Claude call with no tools. Every ticket always gets a developer and the reviewer. The gates themselves are plain rules in `run.ts`, so a ticket cannot talk its way past them.
+- **Handoff notes.** Each role's note goes to the next role and into the pull request: summary, how the team handled it, review, test evidence, architecture, UI design.
+- **Cost.** Up to six agent sessions per ticket, plus two or three per send-back.
 
 The roles, their order, which ones the manager may skip, and the team sizes all come from `kiln.config.json`. The role prompts come from the pack it names. The manager is `manager.ts`.
 
@@ -66,12 +67,13 @@ The roles, their order, which ones the manager may skip, and the team sizes all 
 |---|---|---|
 | 1. Grilling | You and Claude | Description written, moved to In Progress |
 | 2. Tickets cut | Claude | GitHub link added |
-| 3. Design | Designer | Comment: the team started, with the manager's plan |
-| 4. Building | Developer | |
-| 5. Code review | Reviewer | |
-| 6. Testing | Tester | |
-| 7. Your review | You | Comment: pull request link |
-| 8. Shipped | | Moved to In Review once every ticket is merged |
+| 3. Architecture | Architect | Comment: the team started, with the manager's plan |
+| 4. UI design | UI designer | |
+| 5. Building | Developer | |
+| 6. Code review | Reviewer | |
+| 7. Testing | Tester | |
+| 8. Your review | You | Comment: pull request link |
+| 9. Shipped | | Moved to In Review once every ticket is merged |
 
 The runner never moves a card to Done. That stays with a person.
 
@@ -148,7 +150,8 @@ A pack is a way of working: a plugin of skills plus role prompts written from th
 | Stage | Prompt | Skills it follows |
 |---|---|---|
 | Grilling, spec, tickets | `start.md` | grilling, domain-modeling, to-spec, to-tickets (run live, from the plugin) |
-| Design | `design.md` | codebase-design, domain-modeling, tdd (seams) |
+| Architecture | `design.md` | codebase-design, domain-modeling, tdd (seams) |
+| UI design | `ui-design.md` | domain-modeling (words on screen). The skills have no UI design role; this one is written for Kiln. |
 | Building | `implement.md` | implement, tdd |
 | Code review | `review.md` | code-review, pr (Merge Danger) |
 | Testing | `test.md` | tdd, pr (Evidence). The skills have no tester role; this one is built from their rules. |
@@ -225,7 +228,7 @@ Turn on Browser testing for a repo on the Repos page, or set `"browser": true` o
 
 ## Things to know
 
-- A real run spends Claude usage: up to five agent sessions per ticket, more with send-backs.
+- A real run spends Claude usage: up to six agent sessions per ticket, more with send-backs.
 - A run is quiet for several minutes per agent. It prints a `tail -f` command you can run in another terminal to watch.
 - If you stop a run (Ctrl-C) before the agent commits, an empty `agent/issue-<n>` branch stays and the issue is skipped. Add `--retry` to discard that branch and start again.
 - If a run fails after the agent committed, the branch is kept with its work. Inspect it, then delete it yourself to let the runner retry.

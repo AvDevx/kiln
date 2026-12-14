@@ -345,7 +345,7 @@ interface Run {
   title?: string
   url?: string
   card?: string
-  /** The manager's plan, and which optional stages it skipped. */
+  /** The manager's plan, and the ids of the optional stages it skipped. */
   plan?: string
   skipped: string[]
   steps: Step[]
@@ -361,6 +361,8 @@ interface Run {
 }
 
 /** Event kinds from before the flow was configurable. They had no end record and no role. */
+/** Names a stage's role went by in earlier records. */
+const OLD_ROLES: Record<string, string[]> = { design: ['designer'] }
 const OLD_STAGES: Record<string, { stage: string; role: string }> = { implementing: { stage: 'build', role: `${BUILD.role} 1` }, reviewing: { stage: 'review', role: 'Reviewer' } }
 
 function runs(events: FactoryEvent[]): Run[] {
@@ -381,7 +383,9 @@ function runs(events: FactoryEvent[]): Run[] {
       const old = OLD_STAGES[e.kind]
       if (e.kind === 'planned') {
         run.plan = e.detail
-        run.skipped = [...(e.detail ?? '').matchAll(/(\w+) skipped/g)].map((m) => m[1]!)
+        // The plan opens with "role assigned, role skipped, ...". Keep the stage ids, so a renamed role keeps its history.
+        const said = (e.detail ?? '').split('. ')[0]!.split(', ')
+        run.skipped = flow.filter((f) => f.optional && [f.role.toLowerCase(), ...(OLD_ROLES[f.id] ?? [])].some((name) => said.includes(`${name} skipped`))).map((f) => f.id)
       } else if (e.kind === 'stage' || old) {
         const stage = e.stage ?? old!.stage
         const round = e.round ?? 1

@@ -30,6 +30,8 @@ const LOOKS: Record<string, Look[]> = {
   manager: [{ tile: 'ffd166', hair: v(23), clothes: v(16), gesture: 'pointLongArm' }],
   // Pens in the shirt pocket, hair in buns.
   design: [{ tile: 'ffb3c7', hair: v(40), clothes: v(25), gesture: 'ok' }],
+  // Long hair, big round glasses and a polka-dot top.
+  ui: [{ tile: 'e59cf0', hair: v(28), clothes: v(15), glasses: v(11), gesture: 'hand' }],
   // Hoodies, a cap, a lightning tee.
   build: [
     { tile: 'a8d8ff', hair: 'hat', clothes: v(23), gesture: 'hand' },

@@ -511,11 +511,11 @@ function renderPages(state) {
   const sheet = (m) => {
     if (m.id === 'manager') {
       const planned = runs.filter((r) => r.plan)
-      const nums = flow.filter((f) => f.optional).map((f) => [planned.length ? planned.filter((r) => r.skipped.includes(f.role.toLowerCase())).length + ' of ' + planned.length : '0', 'skipped the ' + f.role.toLowerCase()])
+      const nums = flow.filter((f) => f.optional).map((f) => [planned.length ? planned.filter((r) => r.skipped.includes(f.id)).length + ' of ' + planned.length : '0', 'skipped the ' + f.role.toLowerCase()])
       nums.push([String(runs.filter((r) => r.outcome === 'handed-back').length), 'handed to you'], [String(planned.length), 'tickets planned'])
       return { xp: planned.length, nums, rate: null }
     }
-    const mine = runs.flatMap((r) => r.steps.filter((st) => st.role === m.role).map((st) => ({ ...st, run: r })))
+    const mine = runs.flatMap((r) => r.steps.filter((st) => st.role === m.role || (m.kind !== 'build' && st.stage === m.id)).map((st) => ({ ...st, run: r })))
     const tickets = [...new Set(mine.map((x) => x.run.issue))]
     const nums = [[String(tickets.length), 'tickets'], [mine.length ? span(median(mine.map((x) => x.ms))) : 'none yet', 'typical time']]
     let rate = null
@@ -620,7 +620,7 @@ function renderInsights(runs, flow, nameOf, colour) {
     el('p', {}, 'How often the manager skipped an optional role, and whether those tickets then ran into trouble. Skips that go wrong mean the skip rule is too loose: edit it on the Team page.'),
     planned.length
       ? el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'Role'), el('th', { class: 'num' }, 'Brought in'), el('th', { class: 'num' }, 'Skipped'), el('th', { class: 'num' }, 'Skipped, then sent back or failing checks'))),
-          el('tbody', {}, flow.filter((f) => f.optional).map((f) => { const sk = planned.filter((r) => r.skipped.includes(f.role.toLowerCase())); return el('tr', {}, el('td', {}, f.role), el('td', { class: 'num' }, String(planned.length - sk.length)), el('td', { class: 'num' }, String(sk.length)), el('td', { class: 'num' }, String(sk.filter((r) => r.sendBacks > 0 || r.pr?.checks === 'FAILURE' || r.outcome === 'handed-back').length))) })))
+          el('tbody', {}, flow.filter((f) => f.optional).map((f) => { const sk = planned.filter((r) => r.skipped.includes(f.id)); return el('tr', {}, el('td', {}, f.role), el('td', { class: 'num' }, String(planned.length - sk.length)), el('td', { class: 'num' }, String(sk.length)), el('td', { class: 'num' }, String(sk.filter((r) => r.sendBacks > 0 || r.pr?.checks === 'FAILURE' || r.outcome === 'handed-back').length))) })))
       : el('p', {}, 'The manager has not planned a ticket yet.'))
 
   const bad = el('section', { class: 'panel' }, el('h2', {}, 'Hand-backs, failures and stopped runs'),

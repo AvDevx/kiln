@@ -7,8 +7,8 @@
 // For the chosen repo it finds open issues labelled ready-for-agent that are
 // assigned to you and unblocked, and puts a team on each, two tickets at a
 // time, each on its own branch inside a macOS sandbox:
-//   - the manager decides whether the ticket needs the designer and tester;
-//   - the designer writes a design note (no code);
+//   - the manager decides whether the ticket needs the architect, UI designer and tester;
+//   - the architect and the UI designer each write a note (no code);
 //   - a developer builds it test-first and commits;
 //   - the reviewer checks the code against the ticket and the standards;
 //   - the tester verifies each acceptance criterion independently.
@@ -463,7 +463,8 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     const notes: string[] = []
     for (const s of flow.slice(0, BUILD_AT)) {
       if (!used(s)) continue
-      const r = await runStage(s, 1, {})
+      // A later note-writer reads the notes before it, so the UI design fits the architecture.
+      const r = await runStage(s, 1, { NOTES: notes.join('\n\n') || 'None. Nobody worked on this ticket before you. Work from the ticket.' })
       const blocked = between(r.stdout, 'blocked')
       if (blocked) return giveUp(`The ${s.role.toLowerCase()} could not go on:\n\n${quote(blocked)}`, r.logFilePath)
       const note = between(r.stdout, 'note')

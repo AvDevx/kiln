@@ -17,6 +17,9 @@
     "design": [
       "Iris"
     ],
+    "ui": [
+      "Mia"
+    ],
     "build": [
       "Leo",
       "Sam",
@@ -37,17 +40,33 @@
     {
       "id": "design",
       "kind": "note",
-      "role": "Designer",
+      "role": "Architect",
       "prompt": "design.md",
-      "station": "Design",
-      "about": "The designer works out how",
+      "station": "Architecture",
+      "about": "The architect works out how to build it",
       "empty": "Drawing board is clear",
       "desk": 1,
       "optional": true,
-      "useWhen": "the ticket touches several files or features, adds a new concept, screen or data shape, or leaves real choices about how to build it",
+      "useWhen": "the ticket touches several files or features, adds a new concept or data shape, or leaves real choices about how to build it",
       "skipWhen": "it is a contained change where the ticket already says what to change and where",
       "prSections": {
-        "note": "Design note"
+        "note": "Architecture note"
+      }
+    },
+    {
+      "id": "ui",
+      "kind": "note",
+      "role": "UI designer",
+      "prompt": "ui-design.md",
+      "station": "UI design",
+      "about": "The UI designer works out how it looks",
+      "empty": "Sketchpad is clear",
+      "desk": 1,
+      "optional": true,
+      "useWhen": "the ticket adds or changes something a person sees or touches: a screen, a sheet, a form, a list, a state or the wording on it",
+      "skipWhen": "nothing visible changes, or the ticket already gives the exact layout and wording",
+      "prSections": {
+        "note": "UI design"
       }
     },
     {
