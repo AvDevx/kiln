@@ -195,7 +195,12 @@ function ticketOf(repo: RepoConfig, issue: GqlIssue, pr: GqlPr | undefined, even
 
   if (pr?.state === 'MERGED') ticket.stage = 'merged'
   else if (issue.state === 'CLOSED') ticket.stage = 'closed'
-  else if (pr?.state === 'OPEN') ticket.stage = 'pr-open'
+  // A second try is running on a ticket that already has its pull request: show the work, not the old result.
+  else if (pr?.state === 'OPEN' && !(running && isAlive(event.pid)) && (pr.isDraft || labels.includes(config.labels.handBack))) {
+    // The team ran out of send-backs and opened a draft: it is not a pull request to review like the others.
+    ticket.stage = 'needs-you'
+    ticket.note = 'The team could not finish this. The pull request says what is unresolved. Fix what stopped them, then press Try again.'
+  } else if (pr?.state === 'OPEN' && !(running && isAlive(event.pid))) ticket.stage = 'pr-open'
   else if (running && isAlive(event.pid)) {
     ticket.stage = WORKING[event.kind]!
     ticket.role = event.role
@@ -233,7 +238,8 @@ function stationOf(tickets: Ticket[]): Station {
   if (stages.includes('shipping')) at.add(flow.at(-1)!.id)
   const first = flow.find((f) => at.has(f.id))
   if (first) return first.id
-  if (live.every((s) => s === 'pr-open')) return 'your-review'
+  // A draft the team handed back waits for you too, in the same column as the pull requests it passed.
+  if (tickets.every((t) => t.stage === 'merged' || t.stage === 'closed' || t.stage === 'pr-open' || (t.stage === 'needs-you' && t.pr))) return 'your-review'
   const started = stages.some((s) => ['pr-open', 'merged', 'stopped', 'needs-you'].includes(s))
   return started ? BUILD.id : 'tickets'
 }
