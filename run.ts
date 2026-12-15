@@ -522,7 +522,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
 
   // The manager decides which optional stages this ticket needs.
   const optional = flow.filter((s) => s.optional)
-  const plan = await planTicket(issue.title, issue.body, parentSpec, optional, flow.filter((s) => !s.optional).map((s) => s.role.toLowerCase()))
+  const plan = await planTicket(issue.title, issue.body, parentSpec, optional, flow.filter((s) => !s.optional).map((s) => s.role.toLowerCase()), Boolean(repo.browser) && liveFor(repoKey) && Boolean(liveLogin()))
   const used = (s: Stage) => !s.optional || plan.use[s.id] !== false
   const teamLine = optional.map((s) => `${s.role.toLowerCase()} ${used(s) ? 'assigned' : 'skipped'}`).join(', ') || 'whole team assigned'
   record({ repo: repoKey, kind: 'planned', issue: issue.number, role: 'Manager', detail: `${teamLine}. ${plan.why}` })

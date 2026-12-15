@@ -1,5 +1,7 @@
 A headless browser is available in this sandbox through Playwright (Chromium), and for this stage so is a real backend: the user's own services, running on this machine behind a gateway at `{{GATEWAY}}`. Use it to see the ticket work end to end, which stubs cannot show. Other agents may be using the same backend at the same moment.
 
+Each service runs from one checkout: its main one, or a working copy of a branch. Only one feature's unmerged backend work runs at a time, and it has been set up for this ticket before you started.
+
 What is running:
 
 {{SWITCHED}}

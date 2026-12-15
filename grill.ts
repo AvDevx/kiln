@@ -9,8 +9,10 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { flow, HANDBACK_LABEL, HERE, packDir, PRIORITY_LABEL, promptPath, READY_LABEL, repos, toolPrefix, tracker } from './config.ts'
+import { flow, HANDBACK_LABEL, HERE, live, packDir, PRIORITY_LABEL, promptPath, READY_LABEL, repos, toolPrefix, tracker } from './config.ts'
 import { startOf, type Start } from './start.ts'
+import { LOCAL_BACKEND } from './manager.ts'
+import { liveLogin } from './live.ts'
 
 const DIR = join(HERE, 'state', 'grills')
 
@@ -139,7 +141,7 @@ ${readFileSync(file, 'utf8')}
 If the user wants you to work differently from now on, propose the exact change to those instructions in plain words, ask, and after a yes edit that file. Keep every placeholder in {{double braces}} and every output marker the instructions name exactly as they are: the runner depends on them. The change applies from your next ticket, and the user can see it and undo it on the board's Team page.`
   } else if (about.role === 'manager') {
     const rules = flow.filter((f) => f.optional).map((f) => `- ${f.role}: bring in when ${f.useWhen ?? '(not set)'} Skip when ${f.skipWhen ?? '(not set)'}`).join('\n')
-    brief = `You have no instruction file. You decide which optional team members each ticket needs, pass work on, send it back when a reviewer or tester asks for changes, and hand a ticket to a person when the send-backs run out. Your rules for the optional members:\n${rules || '- No member is optional.'}\n\nYou cannot change these rules from here: tell the user to open you on the board's Team page and edit them there.`
+    brief = `You have no instruction file. You decide which optional team members each ticket needs, pass work on, send it back when a reviewer or tester asks for changes, and hand a ticket to a person when the send-backs run out. Your rules for the optional members:\n${rules || '- No member is optional.'}\n\nYou cannot change these rules from here: tell the user to open you on the board's Team page and edit them there.${live?.gateway && liveLogin() ? `\n\n${LOCAL_BACKEND}` : ''}`
   } else throw new Error('That team member is not in the flow any more.')
   const prompt = `The user wants to talk with you as ${who}, one of the agents in Kiln, a factory that builds GitHub tickets. Speak as that team member, in the first person, plainly. You are not on a ticket now: this is a conversation about how you work, something you built or judged, or a question in your field.
 

@@ -82,7 +82,14 @@ Run type or lint checks and single test files often while you work. Run the full
 
 {{CHECK_COMMANDS}}
 
-## Browser
+## Running the app
+
+What you may run on this machine is set out below. Read it before you plan your tests.
+
+- When it says a real backend is available, you can run servers locally to try the feature: start the app, sign in, and see your work against the real services before you commit. Do this for any ticket that changes what the app sends to or reads from a server.
+- The backend can run from a working copy of a branch as well as from the main checkout. When this ticket relies on backend work that is built but not merged, that work is already running for you; the list below says so. You never switch, start or stop a backend service yourself.
+- Only one feature's backend work runs at a time. You have been given your turn and other tickets may be waiting for theirs, so do what you need against the backend, stop the app, and move on.
+- When it says no backend is available, stub every server call, as it describes.
 
 {{BROWSER}}
 
