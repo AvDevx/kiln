@@ -250,6 +250,20 @@ How the tickets are cut:
 
 With a tracker connected, every ticket carries the same card. The card moves to review only when no repo has an open ticket for it. The board shows each ticket as its own card with its repo's name, all under the one feature.
 
+## Sending a ticket back to the team
+
+When the team runs out of send-backs it opens a draft pull request and hands the ticket to you. If the reason was something that has since changed, for example they could not run the app and now a local backend is available, send it round again:
+
+```bash
+bun run kiln web-app --issue 123 --again
+```
+
+or press **Try again** on the card. The team carries on from the commits already on the branch, told what was left open and any comments you added to the pull request. They update the same pull request, and take it out of draft if it now passes.
+
+A run also follows a chain: when a ticket it built unblocks the next one, that one is picked up in the same run, up to the run's limit.
+
+A check that already fails on the base branch, in code the ticket does not touch, does not fail the ticket. The developer and tester must show that it is not theirs, and it is listed in the pull request under "Already failing on the base" for you to deal with separately.
+
 ## Working against a backend on your machine
 
 By default an agent that runs the app in a browser stubs every server call. If you run your services locally behind a gateway, the developers and the tester can use them instead. A frontend ticket is then built and checked end to end, including against a backend ticket that is built but not merged, so you do not have to merge one feature to move on to the next.

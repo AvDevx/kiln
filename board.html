@@ -1150,7 +1150,8 @@ function jobTicket(c, manyRepos, moved) {
     t.note && el('p', { class: 'note' }, t.note),
     el('div', { class: 'acts' },
       el('button', { class: 'act', type: 'button', onclick: () => openChat({ repo: t.repo ?? f.repo, number: t.number }) }, 'Chat'),
-      t.stage === 'queued' && el('button', { class: 'act', type: 'button', onclick: () => buildFirst(t) }, 'Build this now')),
+      t.stage === 'queued' && el('button', { class: 'act', type: 'button', onclick: () => buildFirst(t) }, 'Build this now'),
+      t.stage === 'needs-you' && t.pr && el('button', { class: 'act', type: 'button', onclick: () => tryAgain(t) }, 'Try again')),
     t.plan && el('p', { class: 'note plan' }, managerName + ': ' + t.plan))
 }
 
@@ -1245,6 +1246,12 @@ async function openChat(what) {
   const [ok, out] = await send('/api/grill/open', what)
   if (!ok) return alert(out.error)
   location.hash = '#grill/' + out.id
+}
+async function tryAgain(t) {
+  if (!confirm('Send #' + t.number + ' in ' + t.repo + ' back to the team? They carry on from the work in its pull request, with whatever they can run now, and update that pull request.')) return
+  const [ok, out] = await send('/api/run', { repo: t.repo, issue: t.number, again: true })
+  if (!ok) alert(out.error)
+  refresh()
 }
 async function buildFirst(t) {
   if (!confirm('Start the team on #' + t.number + ' in ' + t.repo + ' now? It runs on its own, ahead of anything queued.')) return

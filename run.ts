@@ -47,15 +47,18 @@ interface Args {
   sync: boolean
   max: number
   issue?: number
+  /** With --issue: send a ticket the team handed back to the team again, on the work it already has. */
+  again: boolean
 }
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { repoKey: '', dryRun: false, checkSandbox: false, retry: false, sync: false, max: config.team.ticketsPerRun }
+  const args: Args = { repoKey: '', dryRun: false, checkSandbox: false, retry: false, sync: false, again: false, max: config.team.ticketsPerRun }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
     if (a === '--dry-run') args.dryRun = true
     else if (a === '--retry') args.retry = true
     else if (a === '--sync') args.sync = true
+    else if (a === '--again') args.again = true
     else if (a === '--check-sandbox') args.checkSandbox = true
     else if (a === '--max') args.max = positiveInt(argv[++i], '--max')
     else if (a === '--issue') args.issue = positiveInt(argv[++i], '--issue')
@@ -67,6 +70,7 @@ function parseArgs(argv: string[]): Args {
   if (!args.repoKey && (args.checkSandbox || args.issue !== undefined)) {
     fail(`Name the repo for ${args.checkSandbox ? '--check-sandbox' : '--issue'}.\nUsage: bun run kiln [<repo>] [--dry-run] [--max <n>] [--retry] [--sync]\n       bun run kiln <repo> --issue <number>\n       bun run kiln <repo> --check-sandbox\nRepos: ${Object.keys(allRepos).join(', ')}`)
   }
+  if (args.again && args.issue === undefined) fail('--again needs --issue <number>: the ticket to send back to the team.')
   return args
 }
 
@@ -501,7 +505,12 @@ function verdictOf(stdout: string): Verdict {
 
 const quote = (text: string) => `> ${text.replace(/\n/g, '\n> ')}`
 
-async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agentEnv: Record<string, string>, worker: number): Promise<string> {
+/** A ticket the team handed back, going round again: its draft pull request and what was left open. */
+interface Again {
+  pr: { number: number; url: string; body: string; comments: string }
+}
+
+async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agentEnv: Record<string, string>, worker: number, again?: Again): Promise<string> {
   const branch = branchFor(issue.number)
   const on = ahead.get(issue.number)
   const baseRef = on?.stackOn ? `origin/${on.stackOn.branch}` : `origin/${repo.baseBranch}`
@@ -530,7 +539,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   track(issue.card, 'in-progress', [`The Kiln team started on GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, `${MANAGER_TITLE}'s plan: ${teamLine}. ${plan.why}`])
 
   const sandbox = await gitDesk.use(async () => {
-    if (tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path) !== undefined) {
+    if (!again && tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path) !== undefined) {
       say('discarding the empty branch left by a stopped run')
       discardLeftover(repo, branch)
     }
@@ -604,7 +613,9 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   try {
     // Notes written before any code: design, and anything else the flow puts there.
     const notes: string[] = []
-    for (const s of flow.slice(0, BUILD_AT)) {
+    // On a second try the notes were written the first time; they are in the pull request.
+    if (again) notes.push(`### From the first try\n\nThis ticket was worked before and handed to a person. Its pull request, with the earlier notes and results:\n\n${again.pr.body.slice(0, 14_000)}`)
+    for (const s of again ? [] : flow.slice(0, BUILD_AT)) {
       if (!used(s)) continue
       // A later note-writer reads the notes before it, so the UI design fits the architecture.
       const r = await runStage(s, 1, { NOTES: notes.join('\n\n') || 'None. Nobody worked on this ticket before you. Work from the ticket.' })
@@ -616,8 +627,17 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     const NOTES = notes.join('\n\n') || 'None. Nobody worked on this ticket before you. Work from the ticket.'
 
     const gates = flow.slice(BUILD_AT + 1).filter(used)
-    let feedback = 'None. This is the first pass.'
-    let commits = 0
+    const open = again ? /## Unresolved\n([\s\S]*?)(?=\n## |$)/.exec(again.pr.body)?.[1]?.trim() : undefined
+    let feedback = again
+      ? [
+          'A person sent this ticket back to the team for another try. The work from the first try is committed on this branch: keep it and finish it.',
+          `What was left open the first time:\n\n${open ?? 'See the pull request in the notes above.'}`,
+          `Comments on the pull request since:\n\n${again.pr.comments || '(None.)'}`,
+          'What you may run may have changed since the first try: read the section on running the app. Anything the first try could not see for itself, see now if you can.'
+        ].join('\n\n')
+      : 'None. This is the first pass.'
+    // A second try may only need to check what is there, so no new commit is not a failure.
+    let commits = again ? 1 : 0
     rounds: for (let round = 1; round <= MAX_SEND_BACKS + 1; round++) {
       const dev = await runStage(build, round, { NOTES, FEEDBACK: feedback })
       const blocked = between(dev.stdout, 'blocked')
@@ -672,6 +692,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     `- **${MANAGER_TITLE}:** ${teamLine}. ${plan.why}`,
     `- **Built by:** ${builder}`,
     ...(sendBacks.length ? sendBacks.map((s) => `- **Sent back:** ${s}`) : ['- **Sent back:** never']),
+    ...(again ? ['- **Second try:** a person sent this ticket back to the team after it was handed over.'] : []),
     ...flags.map((f) => `- **Note:** ${f}`),
     `- **Method:** ${pack.title}`,
     '',
@@ -688,6 +709,20 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   ].join('\n')
   const bodyFile = join(tmpdir(), `kiln-pr-${process.pid}-${issue.number}.md`)
   writeFileSync(bodyFile, body)
+  if (again) {
+    // The pull request is already there: bring it up to date, and take it out of draft if the team now passes it.
+    const pr = String(again.pr.number)
+    sh('gh', ['pr', 'edit', pr, '--repo', repo.github, '--body-file', bodyFile])
+    record({ repo: repoKey, kind: 'pr', issue: issue.number, role: 'Manager', detail: again.pr.url })
+    if (unresolved) {
+      track(issue.card, 'comment', [`The Kiln team tried GitHub ticket #${issue.number} "${issue.title}" again and it is still NOT ready to merge: ${again.pr.url}`, unresolved.split('\n')[0]!])
+      return `${again.pr.url} (second try: still needs a person)`
+    }
+    tryRun('gh', ['pr', 'ready', pr, '--repo', repo.github])
+    sh('gh', ['issue', 'edit', String(issue.number), '--repo', repo.github, '--remove-label', HANDBACK_LABEL, '--add-label', READY_LABEL])
+    track(issue.card, 'comment', [`The Kiln team tried GitHub ticket #${issue.number} "${issue.title}" again and passed it: ${again.pr.url}`, 'It was built and checked by agents and has not been checked by a person.'])
+    return `${again.pr.url} (second try: passed)`
+  }
   const create = ['pr', 'create', '--repo', repo.github, '--base', on?.stackOn?.branch ?? repo.baseBranch, '--head', branch, '--title', issue.title, '--body-file', bodyFile]
   // Draft pull requests are not available on every GitHub plan.
   const url = (unresolved ? tryRun('gh', [...create, '--draft']) : undefined) ?? sh('gh', create)
@@ -753,10 +788,35 @@ if (args.sync) {
   process.exit(0)
 }
 
-const { ready, skipped } = findWork(repo, me, args.issue, args.retry)
+/** A handed-back ticket to send round again: it must be yours, open, and have its pull request and branch. */
+function findAgain(number: number): { issue: Issue; again: Again } {
+  const i = JSON.parse(sh('gh', ['api', `repos/${repo.github}/issues/${number}`])) as ApiIssue
+  if (i.state !== 'open') fail(`#${number} is closed.`)
+  if (!(i.assignees ?? []).some((a) => a.login === me)) fail(`#${number} is not assigned to you (${me}).`)
+  const branch = branchFor(number)
+  const prs = JSON.parse(sh('gh', ['pr', 'list', '--repo', repo.github, '--head', branch, '--state', 'open', '--json', 'number,url,body,comments'])) as { number: number; url: string; body: string; comments: { author: { login: string }; body: string }[] }[]
+  if (!prs[0]) fail(`#${number} has no open pull request from ${branch}, so there is no earlier try to go on from. Build it with --issue ${number} alone.`)
+  const waits = blockers(repo, i, i.body ?? '')
+  if ('reason' in waits) fail(`#${number} cannot go again yet: ${waits.reason}`)
+  if (waits.notes.length) ahead.set(number, waits)
+  // Work from what is on GitHub, unless this machine has commits that were never pushed.
+  sh('git', ['fetch', '--quiet', 'origin', branch], repo.path)
+  const local = tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path)
+  if (args.dryRun) {
+    // Look, but leave the local branch where it is.
+  } else if (local === undefined || tryRun('git', ['merge-base', '--is-ancestor', branch, `origin/${branch}`], repo.path) !== undefined) tryRun('git', ['branch', '--force', branch, `origin/${branch}`], repo.path)
+  const body = i.body ?? ''
+  return {
+    issue: { number, title: i.title, body, url: i.html_url, card: cardOf(body), priority: false },
+    again: { pr: { number: prs[0].number, url: prs[0].url, body: prs[0].body, comments: prs[0].comments.map((c) => `${c.author.login}: ${c.body}`).join('\n\n') } }
+  }
+}
+const second = args.again ? findAgain(args.issue!) : undefined
+const { ready, skipped } = second ? { ready: [second.issue], skipped: [] } : findWork(repo, me, args.issue, args.retry)
 for (const s of skipped) console.log(`  skip #${s.number} ${s.title} (${s.reason})`)
 const batch = ready.slice(0, args.max)
-for (const i of batch) console.log(`  pick ${i.priority ? 'FIRST ' : ''}#${i.number} ${i.title} -> ${branchFor(i.number)}${ahead.get(i.number)?.stackOn ? `, on top of #${ahead.get(i.number)!.stackOn!.issue}'s unmerged work` : ahead.has(i.number) ? ', against unmerged work in another repo' : ''}`)
+if (second) console.log(`  again #${second.issue.number} ${second.issue.title} -> ${branchFor(second.issue.number)}, on the work it already has (${second.again.pr.url})`)
+for (const i of second ? [] : batch) console.log(`  pick ${i.priority ? 'FIRST ' : ''}#${i.number} ${i.title} -> ${branchFor(i.number)}${ahead.get(i.number)?.stackOn ? `, on top of #${ahead.get(i.number)!.stackOn!.issue}'s unmerged work` : ahead.has(i.number) ? ', against unmerged work in another repo' : ''}`)
 if (ready.length > batch.length) console.log(`  ${ready.length - batch.length} more ready issue(s) left for the next run (--max ${args.max})`)
 if (batch.length === 0) console.log('  Nothing to pick up.')
 
@@ -782,20 +842,47 @@ console.log(`Watch on the board (bun run board), or: tail -f ${join(repo.path, '
 
 let failures = 0
 const queue = [...batch]
+const taken = new Set<number>()
+let active = 0
+/** Set when a ticket finishes: one waiting on it may now be ready, so look again. */
+let finished = false
+function take(): Issue | undefined {
+  // A ticket built in this run unblocks the next one in its chain, so the run carries on down the chain up to its limit.
+  if (queue.length === 0 && finished && !second && args.issue === undefined && taken.size < args.max) {
+    finished = false
+    const more = findWork(repo, me, undefined, args.retry).ready.filter((i) => !taken.has(i.number)).slice(0, args.max - taken.size)
+    for (const i of more) console.log(`  pick #${i.number} ${i.title} -> ${branchFor(i.number)}, now that what it waited on is built`)
+    queue.push(...more)
+  }
+  const issue = queue.shift()
+  if (issue) taken.add(issue.number)
+  return issue
+}
 async function developer(worker: number): Promise<void> {
-  for (let issue = queue.shift(); issue; issue = queue.shift()) {
+  for (;;) {
+    const issue = take()
+    if (!issue) {
+      // Nothing now, but a ticket still being built may free another.
+      if (active === 0) return
+      await new Promise((resolve) => setTimeout(resolve, 5000))
+      continue
+    }
+    active++
     console.log(`  [#${issue.number}] ${issue.title} -> ${flow[BUILD_AT]!.role} ${worker}`)
     try {
-      console.log(`  [#${issue.number}] result: ${await workTicket(args.repoKey, repo, issue, agentEnv, worker)}`)
+      console.log(`  [#${issue.number}] result: ${await workTicket(args.repoKey, repo, issue, agentEnv, worker, second?.again)}`)
     } catch (error) {
       failures++
       const message = error instanceof Error ? error.message : String(error)
       record({ repo: args.repoKey, kind: 'failed', issue: issue.number, detail: message })
       console.error(`  [#${issue.number}] failed: ${message}`)
       console.error(`  [#${issue.number}] The branch ${branchFor(issue.number)} may exist locally; inspect it, then delete it to let the factory retry.`)
+    } finally {
+      active--
+      finished = true
     }
   }
 }
-await Promise.all(Array.from({ length: Math.min(PARALLEL, batch.length) }, (_, i) => developer(i + 1)))
+await Promise.all(Array.from({ length: Math.min(PARALLEL, args.max) }, (_, i) => developer(i + 1)))
 await Promise.all(trackerUpdates)
 process.exit(failures > 0 ? 1 : 0)

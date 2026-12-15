@@ -82,6 +82,8 @@ Run type or lint checks and single test files often while you work. Run the full
 
 {{CHECK_COMMANDS}}
 
+A check can already be failing on the base branch, in code this ticket does not touch. That is not this ticket's failure. Show it: the failing files or lines are outside `git diff {{BASE_REF}}...HEAD`, and where you can, the same command on the base version of the file (`git show {{BASE_REF}}:<file>`) fails the same way. Do not fix it and do not stop for it: list it in your note under "Already failing on the base", with the evidence. Everything your change touches must pass.
+
 ## Running the app
 
 What you may run on this machine is set out below. Read it before you plan your tests.

@@ -858,7 +858,8 @@ function startRun(body: Record<string, unknown>): { error: string } | StartedRun
   // Two runs in one repo would fight over its branches and working copies.
   const busy = runsNow().find((r) => !repo || r.what.startsWith('every repo') || r.what.startsWith(`${repo}:`))
   if (busy) return { error: `A run is already going (${busy.what}). Wait for it, or stop it first.` }
-  const args = [...(repo ? [repo] : []), ...(max ? ['--max', String(max)] : []), ...(issue ? ['--issue', String(issue)] : []), ...(body.retry === true ? ['--retry'] : [])]
+  const again = body.again === true && Boolean(issue)
+  const args = [...(repo ? [repo] : []), ...(max ? ['--max', String(max)] : []), ...(issue ? ['--issue', String(issue)] : []), ...(again ? ['--again'] : []), ...(body.retry === true ? ['--retry'] : [])]
   mkdirSync(RUNS_DIR, { recursive: true })
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const log = join(RUNS_DIR, `${stamp}.log`)
@@ -868,7 +869,7 @@ function startRun(body: Record<string, unknown>): { error: string } | StartedRun
   closeSync(out)
   child.unref()
   if (!child.pid) return { error: 'The run could not be started.' }
-  const run: StartedRun = { pid: child.pid, at: new Date().toISOString(), what: `${repo ? `${repo}: ` : 'every repo, '}${issue ? `ticket #${issue}` : `up to ${max ?? config.team.ticketsPerRun} tickets${repo ? '' : ' each'}`}`, log }
+  const run: StartedRun = { pid: child.pid, at: new Date().toISOString(), what: `${repo ? `${repo}: ` : 'every repo, '}${issue ? `ticket #${issue}${again ? ', second try' : ''}` : `up to ${max ?? config.team.ticketsPerRun} tickets${repo ? '' : ' each'}`}`, log }
   writeFileSync(join(RUNS_DIR, `${stamp}.json`), JSON.stringify(run))
   cache = undefined
   return run
