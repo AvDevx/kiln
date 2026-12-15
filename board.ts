@@ -210,6 +210,9 @@ function ticketOf(repo: RepoConfig, issue: GqlIssue, pr: GqlPr | undefined, even
   if (pr) ticket.pr = { number: pr.number, url: pr.url, checks: pr.commits.nodes[0]?.commit.statusCheckRollup?.state }
   if (pr?.state === 'OPEN' && !pr.isDraft) ticket.built = true
   const running = event && event.kind in WORKING
+  // Kept on every ticket, built or not: it says which pull requests other work is stacked on.
+  const openBlockers = (issue.blockedBy?.nodes ?? []).filter((b) => b.state === 'OPEN')
+  if (openBlockers.length && issue.state === 'OPEN') ticket.waits = openBlockers.map((b) => `${b.repository.nameWithOwner}#${b.number}`)
   if (plan?.detail) ticket.plan = plan.detail
 
   if (pr?.state === 'MERGED') ticket.stage = 'merged'
@@ -777,6 +780,58 @@ let cache: { at: number; body: string } | undefined
 let lastBody: string | undefined
 let me: string | undefined
 
+/** One thing for the person to do, with where to do it. */
+interface NextStep {
+  text: string
+  /** A link to open, or a board action: 'runall' or 'newfeature'. */
+  href?: string
+  act?: string
+  label?: string
+}
+
+/**
+ * What the person running the team should do next, most pressing first. Worked out from the board alone, so it is
+ * always there and always current: what only they can do comes before what can wait.
+ */
+function nextSteps(features: Feature[], running: number): NextStep[] {
+  const steps: NextStep[] = []
+  const all = features.flatMap((f) => f.tickets.map((t) => ({ t, key: `${repos[t.repo ?? f.repo]?.github}#${t.number}` })))
+  const short = (text: string, most = 160) => (text.length > most ? `${text.slice(0, most - 1).trimEnd()}…` : text)
+  const first = (note?: string) => short((note ?? '').replace(/\s+/g, ' ').split(/(?<=[.!?])\s/)[0] ?? '')
+
+  // 1. The team is waiting on an answer: nothing moves on that feature until it comes.
+  for (const f of features) if (f.grill && f.note?.startsWith('Your move')) steps.push({ text: `Answer the questions on "${short(f.title, 70)}". The feature cannot be written up until you do.`, href: `#grill/${f.grill}`, label: 'Answer' })
+  // 2. Work that died partway.
+  for (const { t } of all) if (t.stage === 'stopped') steps.push({ text: `The run on #${t.number} stopped partway. ${first(t.note)} Start a run on it with "discard and restart" ticked.`, href: t.url, label: `Open #${t.number}` })
+  // 3. Tickets the team handed back.
+  for (const { t } of all) {
+    if (t.stage !== 'needs-you') continue
+    if (t.pr) steps.push({ text: `The team could not finish #${t.number} "${short(t.title, 60)}". Read what is unresolved on its pull request, settle it, then press Try again on the card.`, href: t.pr.url, label: `Open PR #${t.pr.number}` })
+    else steps.push({ text: `#${t.number} "${short(t.title, 60)}" needs a decision from you before the team can go on. ${first(t.note)}`, href: t.url, label: `Open #${t.number}` })
+  }
+  // 4. Pull requests to review: the one other work is stacked on first, then the oldest.
+  const open = all.filter(({ t }) => t.stage === 'pr-open' && t.pr)
+  const behind = (key: string) => all.filter(({ t }) => t.stage !== 'merged' && t.stage !== 'closed' && t.waits?.includes(key)).length
+  open.sort((a, b) => behind(b.key) - behind(a.key) || a.t.pr!.number - b.t.pr!.number)
+  if (open[0]) {
+    const { t, key } = open[0]
+    const n = behind(key)
+    const rest = open.length - 1
+    steps.push({
+      text: `Review and merge PR #${t.pr!.number}, "${short(t.title, 60)}".${n ? ` ${n} other ticket${n === 1 ? ' builds' : 's build'} on it, so it goes first.` : ''}${rest ? ` ${rest} more pull request${rest === 1 ? ' waits' : 's wait'} after it.` : ''}`,
+      href: t.pr!.url,
+      label: `Open PR #${t.pr!.number}`
+    })
+  }
+  // 5. Work the team could take that nobody has started.
+  const ready = all.filter(({ t }) => t.stage === 'queued').length
+  if (ready && !running) steps.push({ text: `${ready} ticket${ready === 1 ? ' is' : 's are'} ready and nothing is running. Press Run everything and the team takes ${ready === 1 ? 'it' : 'them'}.`, act: 'runall', label: 'Run everything' })
+
+  if (steps.length) return steps
+  if (running) return [{ text: `Nothing needs you right now. The team is working on ${running} ticket${running === 1 ? '' : 's'}; the next thing for you will be a pull request to review.` }]
+  return [{ text: 'Nothing is in progress and nothing is waiting for you. Start a new feature when you have one.', act: 'newfeature', label: 'New feature' }]
+}
+
 async function snapshot(): Promise<string> {
   if (cache && Date.now() - cache.at < 8_000) return cache.body
   me ??= await gh(['api', 'user', '--jq', '.login'])
@@ -846,7 +901,8 @@ async function snapshot(): Promise<string> {
     features.push({ id: `grill:${g.id}`, grill: g.id, repo: g.repo ?? 'several repos', title: g.card, card: /^[A-Z][A-Z0-9]*-\d+$/.test(g.card) ? g.card : undefined, station: 'grilling', note, tickets: [], updated: g.updated })
   }
   features.sort((a, b) => b.updated.localeCompare(a.updated))
-  const body = JSON.stringify({ runsNow: runsNow(), ticketsPerRun: config.team.ticketsPerRun, generatedAt: new Date().toISOString(), me, repos: Object.keys(repos), features, team: roster(events, features), managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
+  const busyNow = features.flatMap((f) => f.tickets).filter((t) => ['starting', 'working', 'waiting', 'shipping'].includes(t.stage)).length
+  const body = JSON.stringify({ next: nextSteps(features, busyNow), runsNow: runsNow(), ticketsPerRun: config.team.ticketsPerRun, generatedAt: new Date().toISOString(), me, repos: Object.keys(repos), features, team: roster(events, features), managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
   cache = { at: Date.now(), body }
   lastBody = body
   return body
