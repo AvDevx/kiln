@@ -47,6 +47,8 @@ interface SharedRepo {
   readOnlyFromCheckout: string[]
   /** Give the agents a headless browser (Playwright, Chromium) to reproduce and test what a user sees. */
   browser?: boolean
+  /** This repo is a service the dev runner runs: its agents call it over the local backend, with the ticket's work running in it. */
+  service?: boolean
   /** The one address the app must be served at for the local backend to accept it, like http://localhost:3000. Agents take turns on it. */
   liveUrl?: string
   /** Environment variables set inside the sandbox, for example where a language keeps its caches. */

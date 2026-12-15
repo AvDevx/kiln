@@ -85,6 +85,8 @@ Refactoring was deliberately left out of the developer's loop; it belongs here. 
 
 Anything larger, and any Spec finding, goes back to the developer through your verdict. Do not fix missing or wrong behaviour yourself.
 
+**Tests that did not run.** A test that skipped here has never executed: it is not evidence, and it may itself be wrong. Find them (a skip, or the developer's note saying so). For each, read the test and every helper, fake and fixture it uses against the real code it stands in for or observes: the shape of a message, the names of fields, the order of calls, what is wrapped inside what. A mismatch is a finding and goes back to the developer. Never mark a criterion as met on the strength of a test nobody has seen run: write "met by reading the code only" or "not verified", and say in your note which tests have never executed and what they need.
+
 ### 5. Verdict
 
 - `pass`: no hard Standards violation is left and the Spec axis found nothing missing, wrong or unasked for. Judgement-call smells you chose to leave do not block; list them.

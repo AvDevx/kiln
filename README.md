@@ -290,7 +290,8 @@ Set it up on the board's Settings page, under Local backend: the gateway address
 
 - `gateway` is where the services answer. If nothing answers there, agents fall back to stubs and the pull request says so.
 - `use` is the command that makes your dev runner run a service from a working copy; Kiln adds the path. `worktrees` is the folder inside a repo that it accepts working copies from.
-- `rules` is told to the agents as you wrote it.
+- `rules` is told to the agents as you wrote it. Say here how to sign in without a browser (which call, which fields), because a repo with no browser calls the services directly.
+- A repo that is itself one of those services gets the backend too: set `"service": true` on it in `kiln.local.json`. Once its ticket has commits, Kiln runs that repo's own service from them, so the reviewer and tester can call the real service with the change in it. The wording is in the pack's `prompts/backend-live.md`.
 - If your backend only accepts the app from one address, set `"liveUrl": "http://localhost:3000"` on that repo in `kiln.local.json`. Agents are told to serve the app there and take turns on it, across runs.
 - `needs` lists the services a run needs up: `[{ "name": "gateway", "url": "http://localhost:8090", "path": "/path/to/its/checkout" }]`. Before the first agent uses the backend, Kiln starts each one that does not answer, with the `use` command and its path, and waits for it. It leaves them running in your dev runner. The Settings page edits the same list.
 - Every repo with a browser may use it. To limit it, list them: `"repos": ["web-app"]`.

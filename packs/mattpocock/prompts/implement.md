@@ -84,6 +84,8 @@ Run type or lint checks and single test files often while you work. Run the full
 
 A check can already be failing on the base branch, in code this ticket does not touch. That is not this ticket's failure. Show it: the failing files or lines are outside `git diff {{BASE_REF}}...HEAD`, and where you can, the same command on the base version of the file (`git show {{BASE_REF}}:<file>`) fails the same way. Do not fix it and do not stop for it: list it in your note under "Already failing on the base", with the evidence. Everything your change touches must pass.
 
+**A test that did not run is not a test yet.** Some tests skip here: they need a database, a container or a service this sandbox does not have. After the checks, look for skips among the tests you wrote or changed. For each one, say in your note that it has never executed and may itself be wrong, and name what it needs. Then re-read every helper, fake and fixture it uses against the real code it stands in for or observes: the shape of a message, the name of a field, the order of calls. Where you can, cover the same behaviour with a test that does run here.
+
 ## Running the app
 
 What you may run on this machine is set out below. Read it before you plan your tests.

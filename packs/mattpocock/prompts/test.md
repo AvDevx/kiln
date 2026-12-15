@@ -69,6 +69,8 @@ Run the full set and record the result:
 
 {{CHECK_COMMANDS}}
 
+**Tests that did not run.** A test that skipped here has never executed: it is not evidence, and it may itself be wrong. Find them (a skip, or the developer's note saying so). For each, read the test and every helper, fake and fixture it uses against the real code it stands in for or observes: the shape of a message, the names of fields, the order of calls, what is wrapped inside what. A mismatch is a finding and goes back to the developer. Never mark a criterion as met on the strength of a test nobody has seen run: write "met by reading the code only" or "not verified", and say in your note which tests have never executed and what they need.
+
 ## Browser
 
 {{BROWSER}}

@@ -595,14 +595,15 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   /** What the team had of the live backend, for the pull request. */
   let liveLine = ''
   const runStage = (s: Stage, round: number, extra: Record<string, string>) => {
-    // The live backend is for any stage that runs the app in a browser, and only with a sign-in to use.
-    const wanted = Boolean(repo.browser) && liveFor(repoKey) && readFileSync(promptPath(s.prompt), 'utf8').includes('{{BROWSER}}')
+    // The live backend is for any stage that runs the work, and only with a sign-in to use. A repo with a browser
+    // sees it on screen; one without calls its own service, which Kiln runs from this ticket's commits.
+    const wanted = liveFor(repoKey) && Boolean(repo.browser || repo.service) && existsSync(promptPath(repo.browser ? 'browser-live.md' : 'backend-live.md')) && readFileSync(promptPath(s.prompt), 'utf8').includes('{{BROWSER}}')
     const login = wanted ? liveLogin() : undefined
     if (wanted && !login && !saidNoLogin) {
       saidNoLogin = true
       say("no sign-in is saved for the local backend (the board's Settings page), so agents use stubbed replies")
     }
-    const template = promptPath('browser-live.md')
+    const template = promptPath(repo.browser ? 'browser-live.md' : 'backend-live.md')
     const live = async () => {
       if (!login || !existsSync(template)) return work()
       // The first agent to need the backend has Kiln start whatever part of it is down.
@@ -614,7 +615,12 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
         say('the local backend is not answering; using stubbed replies')
         return work()
       }
-      const lent = await borrow((on?.relies ?? []).map((r) => ({ key: r.key, repo: repos[r.key]!, issue: r.issue, branch: r.branch })))
+      // A backend repo's own service runs this ticket's work once there are commits to run.
+      const ownWork = Boolean(repo.service) && !repo.browser && Number(tryRun('git', ['rev-list', '--count', `origin/${repo.baseBranch}..${branch}`], repo.path) ?? 0) > 0
+      const lent = await borrow([
+        ...(on?.relies ?? []).map((r) => ({ key: r.key, repo: repos[r.key]!, issue: r.issue, branch: r.branch })),
+        ...(ownWork ? [{ key: repoKey, repo, issue: issue.number, branch, local: true }] : [])
+      ])
       for (const line of lent.lines) say(`live backend: ${line}`)
       liveLine = ['The team had the local backend, which uses shared data, not a private copy.', ...lent.lines].join(' ')
       const freeAddress = repo.liveUrl ? await holdAddress(repo.liveUrl) : () => {}

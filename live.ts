@@ -156,13 +156,15 @@ function linkSiblings(repoPath: string, copy: string): void {
  * Run a backend from the unmerged branch a ticket relies on. The dev runner only accepts working copies in its
  * own folder inside the repo, so one is made there from the pushed branch, used, and removed afterwards.
  */
-export function switchTo(backend: RepoConfig, backendKey: string, issue: number, branch: string): Switched {
+export function switchTo(backend: RepoConfig, backendKey: string, issue: number, branch: string, local = false): Switched {
   const use = live?.use ?? []
   const nothing = () => {}
   if (use.length === 0) return { ok: false, line: `${backendKey} was not switched: no "use" command is set under "live" in kiln.local.json.`, restore: nothing }
   const copy = join(backend.path, live?.worktrees ?? '.worktrees', `kiln-issue-${issue}`)
-  git(['fetch', '--quiet', 'origin', branch], backend.path)
-  const made = existsSync(copy) ? git(['checkout', '--quiet', '--detach', `origin/${branch}`], copy) : git(['worktree', 'add', '--quiet', '--detach', copy, `origin/${branch}`], backend.path)
+  // A ticket's own work is on this machine and not pushed yet; work it relies on comes from what was pushed.
+  const ref = local ? branch : `origin/${branch}`
+  if (!local) git(['fetch', '--quiet', 'origin', branch], backend.path)
+  const made = existsSync(copy) ? git(['checkout', '--quiet', '--detach', ref], copy) : git(['worktree', 'add', '--quiet', '--detach', copy, ref], backend.path)
   // Keep the working copy out of the backend's git status.
   const exclude = git(['rev-parse', '--git-path', 'info/exclude'], backend.path)
   const folder = `${(live?.worktrees ?? '.worktrees').replace(/\/$/, '')}/`
@@ -199,6 +201,8 @@ export interface Want {
   repo: RepoConfig
   issue: number
   branch: string
+  /** The branch is this ticket's own, on this machine, not yet pushed. */
+  local?: boolean
 }
 
 const held = new Map<string, { branch: string; sw: Switched }>()
@@ -225,7 +229,7 @@ function admit(): void {
     }
     for (const w of wants) {
       const have = held.get(w.key)
-      const sw = have?.sw ?? switchTo(w.repo, w.key, w.issue, w.branch)
+      const sw = have?.sw ?? switchTo(w.repo, w.key, w.issue, w.branch, w.local)
       if (!have && sw.ok) held.set(w.key, { branch: w.branch, sw })
       lines.push(sw.line)
     }
