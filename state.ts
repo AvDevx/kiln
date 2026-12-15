@@ -44,6 +44,8 @@ export interface FactoryEvent {
   context?: string
   /** For 'staged': commits the stage made. */
   commits?: number
+  /** In a few words, why this happened: why a gate sent the work back, or why a ticket is being worked a second time. */
+  why?: string
 }
 
 export function record(event: Omit<FactoryEvent, 'ts' | 'pid'> & { pid?: number }): void {

@@ -75,6 +75,8 @@ interface Ticket {
   label?: string
   /** The manager's plan for this ticket. */
   plan?: string
+  /** While it is being worked: what brought it here, oldest first. */
+  why?: string[]
   pr?: { number: number; url: string; checks?: string }
   /** Run logs that exist on this machine for the ticket. */
   logs?: { label: string; path: string }[]
@@ -182,7 +184,24 @@ const WORKING: Record<string, TicketStage> = { planned: 'starting', stage: 'work
 /** What GitHub knows about each ticket, kept for the run history. */
 const known = new Map<string, { title: string; url: string; card?: string; created: string; pr?: { url: string; number: number; opened: string; merged: string | null; state: string; checks?: string } }>()
 
-function ticketOf(repo: RepoConfig, issue: GqlIssue, pr: GqlPr | undefined, event: FactoryEvent | undefined, plan: FactoryEvent | undefined, me: string): Ticket {
+/** Why a ticket is being worked right now, from what its current run recorded. */
+function whyHere(all: FactoryEvent[]): string[] {
+  const start = all.findLastIndex((e) => e.kind === 'planned')
+  if (start < 0) return []
+  const out: string[] = []
+  const first = all[start]!
+  const triedBefore = all.slice(0, start).some((e) => e.kind === 'pr' || e.kind === 'handback')
+  if (first.why) out.push(first.why)
+  else if (triedBefore) out.push('Second try: the team handed this ticket to you once, and it was sent back to them (Try again, or Run everything). They are working on the pull request it already has.')
+  for (const e of all.slice(start + 1)) {
+    if (e.kind !== 'staged' || e.verdict !== 'changes') continue
+    const stage = flow.find((f) => f.id === e.stage)
+    out.push(`Round ${e.round ?? 1}: the ${(e.role ?? 'gate').toLowerCase()} asked for changes, so it went back to the developer. ${e.why ?? `The ${stage?.station ?? e.stage} log says what.`}`)
+  }
+  return out
+}
+
+function ticketOf(repo: RepoConfig, issue: GqlIssue, pr: GqlPr | undefined, event: FactoryEvent | undefined, plan: FactoryEvent | undefined, me: string, all: FactoryEvent[] = []): Ticket {
   const labels = issue.labels.nodes.map((l) => l.name)
   const ticket: Ticket = { number: issue.number, title: issue.title, url: issue.url, stage: 'queued' }
   const logs = logsFor(repo, issue.number)
@@ -203,6 +222,8 @@ function ticketOf(repo: RepoConfig, issue: GqlIssue, pr: GqlPr | undefined, even
   } else if (pr?.state === 'OPEN' && !(running && isAlive(event.pid))) ticket.stage = 'pr-open'
   else if (running && isAlive(event.pid)) {
     ticket.stage = WORKING[event.kind]!
+    const why = whyHere(all)
+    if (why.length) ticket.why = why
     ticket.role = event.role
     ticket.round = event.round
     const at = flow.find((f) => f.id === event.stage)
@@ -281,7 +302,7 @@ async function repoFeatures(key: string, repo: RepoConfig, me: string, events: F
       feature = { id, repo: key, title: parent?.title ?? (far ? `Spec ${far[1]}#${far[2]}` : issue.title), url: parent?.url ?? (far ? `https://github.com/${far[1]}/issues/${far[2]}` : issue.url), card: cardOf(parent?.body) ?? cardOf(issue.body), station: 'tickets', tickets: [], updated: issue.updatedAt }
       features.set(id, feature)
     }
-    feature.tickets.push(ticketOf(repo, issue, prByIssue.get(issue.number), byIssue.get(issue.number), planByIssue.get(issue.number), me))
+    feature.tickets.push(ticketOf(repo, issue, prByIssue.get(issue.number), byIssue.get(issue.number), planByIssue.get(issue.number), me, mine.filter((e) => e.issue === issue.number)))
     if (issue.updatedAt > feature.updated) feature.updated = issue.updatedAt
   }
 
@@ -865,17 +886,18 @@ function startRun(body: Record<string, unknown>): { error: string } | StartedRun
   const busy = runsNow().find((r) => !repo || r.what.startsWith('every repo') || r.what.startsWith(`${repo}:`))
   if (busy) return { error: `A run is already going (${busy.what}). Wait for it, or stop it first.` }
   const again = body.again === true && Boolean(issue)
-  const args = [...(repo ? [repo] : []), ...(max ? ['--max', String(max)] : []), ...(issue ? ['--issue', String(issue)] : []), ...(again ? ['--again'] : []), ...(body.retry === true ? ['--retry'] : [])]
+  const everything = body.everything === true && !repo && !issue
+  const args = everything ? ['--everything'] : [...(repo ? [repo] : []), ...(max ? ['--max', String(max)] : []), ...(issue ? ['--issue', String(issue)] : []), ...(again ? ['--again'] : []), ...(body.retry === true ? ['--retry'] : [])]
   mkdirSync(RUNS_DIR, { recursive: true })
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const log = join(RUNS_DIR, `${stamp}.log`)
   const out = openSync(log, 'a')
   // Its own process group, so it carries on when the board is restarted.
-  const child = spawn(join(HERE, 'node_modules', '.bin', 'tsx'), [join(HERE, 'run.ts'), ...args], { cwd: HERE, detached: true, stdio: ['ignore', out, out] })
+  const child = spawn(join(HERE, 'node_modules', '.bin', 'tsx'), [join(HERE, 'run.ts'), ...args], { cwd: HERE, detached: true, stdio: ['ignore', out, out], env: { ...process.env, KILN_STARTED_BY: everything ? 'Run everything' : again ? 'Try again on the board' : 'a run from the board' } })
   closeSync(out)
   child.unref()
   if (!child.pid) return { error: 'The run could not be started.' }
-  const run: StartedRun = { pid: child.pid, at: new Date().toISOString(), what: `${repo ? `${repo}: ` : 'every repo, '}${issue ? `ticket #${issue}${again ? ', second try' : ''}` : `up to ${max ?? config.team.ticketsPerRun} tickets${repo ? '' : ' each'}`}`, log }
+  const run: StartedRun = { pid: child.pid, at: new Date().toISOString(), what: everything ? 'every repo, until nothing is left' : `${repo ? `${repo}: ` : 'every repo, '}${issue ? `ticket #${issue}${again ? ', second try' : ''}` : `up to ${max ?? config.team.ticketsPerRun} tickets${repo ? '' : ' each'}`}`, log }
   writeFileSync(join(RUNS_DIR, `${stamp}.json`), JSON.stringify(run))
   cache = undefined
   return run

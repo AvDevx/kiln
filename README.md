@@ -79,6 +79,7 @@ Runs the repo's install and check commands inside the sandbox, with no agent. Ru
 | Tester | 1 | Verifies each acceptance criterion and tries to break it; gives a verdict | Tests only |
 
 - **Two tickets at once,** one per developer. The architect, UI designer, reviewer and tester each take one ticket at a time, so the second ticket waits its turn at those desks.
+- **Not checked.** A gate that found nothing wrong but could not run part of the work (it needs a real device, say) gives `unchecked`. The work is not sent back, because the developer has nothing to fix. The pull request opens ready, with a "For you to check" section listing what to check by hand.
 - **Send-backs.** A `changes` verdict from the reviewer or tester returns the ticket to its developer with the findings, at most twice. After that the manager opens a draft pull request marked not ready, and moves the ticket to `ready-for-human`.
 - **Scaled to the ticket.** The manager's judgement (does this need architecture? UI design? testing?) is one short Claude call with no tools. Every ticket always gets a developer and the reviewer. The gates themselves are plain rules in `run.ts`, so a ticket cannot talk its way past them.
 - **Handoff notes.** Each role's note goes to the next role and into the pull request: summary, how the team handled it, review, test evidence, architecture, UI design.
@@ -158,7 +159,7 @@ Then run `bun run kiln <repo> --check-sandbox` once per repo.
 
 `flow` in `kiln.config.json` is the list of stages a ticket goes through, in order. The runner, the manager and the board all read it.
 
-- `kind`: `note` (writes a handoff note before any code, in a `<note>` tag), `build` (writes the code; exactly one), or `gate` (gives a `pass` or `changes` verdict after the build).
+- `kind`: `note` (writes a handoff note before any code, in a `<note>` tag), `build` (writes the code; exactly one), or `gate` (gives a `pass`, `changes` or `unchecked` verdict after the build).
 - `optional`: the manager may skip it, guided by `useWhen` and `skipWhen`.
 - `desk`: how many tickets that role handles at once.
 - `prSections`: which of the role's output tags become which pull request headings.
@@ -259,6 +260,14 @@ bun run kiln web-app --issue 123 --again
 ```
 
 or press **Try again** on the card. The team carries on from the commits already on the branch, told what was left open and any comments you added to the pull request. They update the same pull request, and take it out of draft if it now passes.
+
+To have the team work through all of it without you, run everything:
+
+```bash
+bun run kiln --everything
+```
+
+or press **Run everything** on the board. It goes over every repo, pass after pass, until a pass finds nothing to do: ready tickets, the tickets they free in other repos, and one more try for each ticket that was handed back. What is left at the end is waiting for you: pull requests to review, and tickets the team could not finish twice.
 
 A run also follows a chain: when a ticket it built unblocks the next one, that one is picked up in the same run, up to the run's limit.
 

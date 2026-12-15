@@ -85,7 +85,8 @@ Do not push, open a pull request, or comment on the issue.
 ## Verdict
 
 - `pass`: every acceptance criterion has executed evidence and the checks show no failure that this change caused.
-- `changes`: any criterion fails or cannot be verified, an edge the ticket implies is broken, or a check fails because of this change.
+- `changes`: any criterion fails, an edge the ticket implies is broken, or a check fails because of this change. Use it only when there is something the developer can fix.
+- `unchecked`: nothing you ran failed, but one or more criteria could not be run here at all, for example they need a real device or a service you cannot reach. The work goes on to a person with your list. Do not use it for something you could have run and did not.
 
 A check can already be failing on the base branch, in code this ticket does not touch. That is not this ticket's failure. Show it: the failing files or lines are outside `git diff {{BASE_REF}}...HEAD`, and where you can, the same command on the base version of the file (`git show {{BASE_REF}}:<file>`) fails the same way. Check the developer's evidence for it yourself. If it holds, it does not count against the ticket, even where the ticket says the checks must pass: list it in your note under "Already failing on the base" so a person can deal with it apart from this ticket. If you cannot show it, treat the failure as this change's.
 
@@ -95,7 +96,9 @@ A criterion about what a user sees or does needs to be seen. When the section on
 
 It becomes the Evidence section of the pull request. Show before and after where you can: the test that was red and is now green.
 
-<verdict>pass</verdict> or <verdict>changes</verdict>
+<verdict>pass</verdict>, <verdict>changes</verdict> or <verdict>unchecked</verdict>
+
+With `unchecked`, open your findings with the list of what a person must check, in priority order, each with the exact steps and what they should see.
 
 <findings>
 **Criteria:** each acceptance criterion, with verified, failed or not verifiable, and the test and command that show it.

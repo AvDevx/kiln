@@ -15,8 +15,8 @@
 // (KILN_LIVE_USER, KILN_LIVE_PASSWORD), set there or on the board's Settings.
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { appendFileSync, chmodSync, existsSync, lstatSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
 import { HERE, live, type RepoConfig } from './config.ts'
 
 const LOGIN_KEYS = ['KILN_LIVE_USER', 'KILN_LIVE_PASSWORD']
@@ -89,6 +89,33 @@ export interface Switched {
 }
 
 /**
+ * A Go module can name a folder beside the repo (`replace x => ../x`). From a working copy that sits deeper, the same
+ * relative path leads nowhere and the build fails. Put a link where the path lands, pointing at the real folder.
+ */
+function linkSiblings(repoPath: string, copy: string): void {
+  const mod = join(copy, 'go.mod')
+  if (!existsSync(mod)) return
+  for (const m of readFileSync(mod, 'utf8').matchAll(/=>\s*(\.\.\/[^\s]+)/g)) {
+    const real = resolve(repoPath, m[1]!)
+    const lands = resolve(copy, m[1]!)
+    const there = (() => {
+      try {
+        lstatSync(lands)
+        return true
+      } catch {
+        return false
+      }
+    })()
+    if (there || !existsSync(real) || lands === real) continue
+    try {
+      symlinkSync(relative(dirname(lands), real), lands)
+    } catch {
+      // Without the link the build says what is missing, which is the right place to learn of it.
+    }
+  }
+}
+
+/**
  * Run a backend from the unmerged branch a ticket relies on. The dev runner only accepts working copies in its
  * own folder inside the repo, so one is made there from the pushed branch, used, and removed afterwards.
  */
@@ -108,6 +135,7 @@ export function switchTo(backend: RepoConfig, backendKey: string, issue: number,
     if (git(['check-ignore', '-q', copy], backend.path) === undefined && !now.split('\n').includes(folder)) appendFileSync(file, `${now.endsWith('\n') || now === '' ? '' : '\n'}${folder}\n`)
   }
   if (made === undefined) return { ok: false, line: `${backendKey} was not switched: could not make a working copy of ${branch}.`, restore: nothing }
+  linkSiblings(backend.path, copy)
 
   const run = (path: string) => spawnSync(use[0]!, [...use.slice(1), path], { encoding: 'utf8', timeout: 150_000 })
   const restore = () => {

@@ -49,18 +49,25 @@ interface Args {
   issue?: number
   /** With --issue: send a ticket the team handed back to the team again, on the work it already has. */
   again: boolean
+  /** Every repo, over and over, with a second try for what was handed back, until nothing is left to do. */
+  everything: boolean
+  maxGiven: boolean
 }
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { repoKey: '', dryRun: false, checkSandbox: false, retry: false, sync: false, again: false, max: config.team.ticketsPerRun }
+  const args: Args = { repoKey: '', dryRun: false, checkSandbox: false, retry: false, sync: false, again: false, everything: false, maxGiven: false, max: config.team.ticketsPerRun }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
     if (a === '--dry-run') args.dryRun = true
     else if (a === '--retry') args.retry = true
     else if (a === '--sync') args.sync = true
     else if (a === '--again') args.again = true
+    else if (a === '--everything') args.everything = true
     else if (a === '--check-sandbox') args.checkSandbox = true
-    else if (a === '--max') args.max = positiveInt(argv[++i], '--max')
+    else if (a === '--max') {
+      args.max = positiveInt(argv[++i], '--max')
+      args.maxGiven = true
+    }
     else if (a === '--issue') args.issue = positiveInt(argv[++i], '--issue')
     else if (a.startsWith('-')) fail(`Unknown option ${a}`)
     else if (!args.repoKey) args.repoKey = a
@@ -70,6 +77,7 @@ function parseArgs(argv: string[]): Args {
   if (!args.repoKey && (args.checkSandbox || args.issue !== undefined)) {
     fail(`Name the repo for ${args.checkSandbox ? '--check-sandbox' : '--issue'}.\nUsage: bun run kiln [<repo>] [--dry-run] [--max <n>] [--retry] [--sync]\n       bun run kiln <repo> --issue <number>\n       bun run kiln <repo> --check-sandbox\nRepos: ${Object.keys(allRepos).join(', ')}`)
   }
+  if (args.everything && (args.repoKey || args.issue !== undefined || args.dryRun)) fail('--everything runs every repo for real: give it no repo, no --issue and no --dry-run.')
   if (args.again && args.issue === undefined) fail('--again needs --issue <number>: the ticket to send back to the team.')
   return args
 }
@@ -473,6 +481,13 @@ async function checkSandbox(repo: RepoConfig): Promise<StepResult[]> {
   return results
 }
 
+/** The reason inside a long note, short enough for a card: the sentence that gives the verdict, else how it opens. */
+function inShort(note: string): string {
+  const flat = note.replace(/^#+ .*$/gm, '').replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim()
+  const said = /[^.]*\bverdict is\b[^.]*\./i.exec(flat)?.[0]?.trim() ?? flat
+  return said.length > 300 ? `${said.slice(0, 297)}...` : said
+}
+
 function between(text: string, tag: string): string | undefined {
   const all = [...text.matchAll(new RegExp(`<${tag}>\\s*([\\s\\S]*?)\\s*</${tag}>`, 'g'))]
   return all.at(-1)?.[1]?.trim() || undefined
@@ -496,11 +511,11 @@ process.on('exit', giveBack)
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => (giveBack(), process.exit(130)))
 const BUILD_AT = flow.findIndex((s) => s.kind === 'build')
 
-type Verdict = 'pass' | 'changes' | 'none'
+type Verdict = 'pass' | 'changes' | 'unchecked' | 'none'
 
 function verdictOf(stdout: string): Verdict {
   const v = between(stdout, 'verdict')?.toLowerCase()
-  return v === 'pass' || v === 'changes' ? v : 'none'
+  return v === 'pass' || v === 'changes' || v === 'unchecked' ? v : 'none'
 }
 
 const quote = (text: string) => `> ${text.replace(/\n/g, '\n> ')}`
@@ -534,7 +549,10 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   const plan = await planTicket(issue.title, issue.body, parentSpec, optional, flow.filter((s) => !s.optional).map((s) => s.role.toLowerCase()), Boolean(repo.browser) && liveFor(repoKey) && Boolean(liveLogin()))
   const used = (s: Stage) => !s.optional || plan.use[s.id] !== false
   const teamLine = optional.map((s) => `${s.role.toLowerCase()} ${used(s) ? 'assigned' : 'skipped'}`).join(', ') || 'whole team assigned'
-  record({ repo: repoKey, kind: 'planned', issue: issue.number, role: 'Manager', detail: `${teamLine}. ${plan.why}` })
+  const before = again ? /## Unresolved\n([\s\S]*?)(?=\n## |$)/.exec(again.pr.body)?.[1]?.trim() : undefined
+  const by = process.env.KILN_STARTED_BY
+  const why = again ? `Second try${by ? `, started by ${by}` : ''}. The first try was handed to you with this open: ${before ? inShort(before) : 'see the pull request.'}` : undefined
+  record({ repo: repoKey, kind: 'planned', issue: issue.number, role: 'Manager', detail: `${teamLine}. ${plan.why}`, why })
   say(`manager: ${teamLine}. ${plan.why}`)
   track(issue.card, 'in-progress', [`The Kiln team started on GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, `${MANAGER_TITLE}'s plan: ${teamLine}. ${plan.why}`])
 
@@ -588,7 +606,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       // What the dashboard needs to show how the stage went.
       const outcome = s.kind === 'gate' ? verdictOf(result.stdout) : between(result.stdout, 'blocked') ? 'blocked' : 'done'
       const context = /Context window:\s*(\S+)/.exec(existsSync(result.logFilePath ?? '') ? readFileSync(result.logFilePath!, 'utf8').slice(-2000) : '')?.[1]
-      record({ repo: repoKey, kind: 'staged', stage: s.id, issue: issue.number, role, round, ms: Date.now() - started, verdict: outcome, context, commits: result.commits.length })
+      record({ repo: repoKey, kind: 'staged', stage: s.id, issue: issue.number, role, round, ms: Date.now() - started, verdict: outcome, context, commits: result.commits.length, why: outcome === 'changes' ? inShort(between(result.stdout, 'findings') ?? '') || undefined : undefined })
       for (const [tag, heading] of Object.entries(s.prSections ?? {})) {
         const value = between(result.stdout, tag)
         if (value) sections.set(heading, value)
@@ -609,6 +627,8 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   let unresolved: string | undefined
   const sendBacks: string[] = []
   const flags: string[] = []
+  /** What a gate could not check and found nothing wrong with: the work goes on, and a person checks these. */
+  const unchecked = new Map<string, string>()
 
   try {
     // Notes written before any code: design, and anything else the flow puts there.
@@ -651,6 +671,10 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
         const verdict = verdictOf(r.stdout)
         const findings = between(r.stdout, 'findings') ?? `_The ${gate.role.toLowerCase()} left no note._`
         if (verdict === 'none') flags.push(`The ${gate.role.toLowerCase()} gave no clear verdict; the manager let the work through. Read the "${gate.station}" notes with care.`)
+        // Nothing failed, the gate just could not run part of it. The developer has nothing to fix, so sending it
+        // back would only spend the send-backs: let it through and put the list in front of a person.
+        if (verdict === 'unchecked') unchecked.set(gate.role, findings)
+        else unchecked.delete(gate.role)
         if (verdict !== 'changes') continue
         if (round > MAX_SEND_BACKS) {
           unresolved = `The ${gate.role.toLowerCase()} still wants changes after ${MAX_SEND_BACKS} send-backs:\n\n${findings}`
@@ -686,6 +710,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     unresolved ? `> **Not ready to merge.** ${unresolved.split('\n')[0]} The details are under "Unresolved" below.\n` : '',
     ...section(build),
     ...(unresolved ? ['## Unresolved', '', unresolved, ''] : []),
+    ...(unchecked.size ? ['## For you to check', '', 'Nothing failed, but the team could not run these. Check them before you merge.', '', ...[...unchecked].flatMap(([role, note]) => [`### From the ${role.toLowerCase()}`, '', note, '']), ''] : []),
     ...flow.slice(BUILD_AT + 1).flatMap(section),
     '## How the team handled it',
     '',
@@ -694,6 +719,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     ...(sendBacks.length ? sendBacks.map((s) => `- **Sent back:** ${s}`) : ['- **Sent back:** never']),
     ...(again ? ['- **Second try:** a person sent this ticket back to the team after it was handed over.'] : []),
     ...flags.map((f) => `- **Note:** ${f}`),
+    ...(unchecked.size ? [`- **Not checked:** the ${[...unchecked.keys()].join(' and ').toLowerCase()} could not run part of this. See "For you to check".`] : []),
     `- **Method:** ${pack.title}`,
     '',
     ...flow.slice(0, BUILD_AT).filter(used).flatMap(section),
@@ -751,10 +777,52 @@ if (!args.repoKey) {
   const front = new Set(keys.filter(urgent))
   keys.sort((a, b) => Number(front.has(b)) - Number(front.has(a)))
   let worst = 0
-  for (const key of keys) {
-    const child = spawnSync(process.execPath, [...process.execArgv, process.argv[1]!, key, ...process.argv.slice(2)], { cwd: HERE, stdio: 'inherit' })
-    worst = Math.max(worst, child.status ?? 1)
+  const child = (key: string, more: string[]) => {
+    const done = spawnSync(process.execPath, [...process.execArgv, process.argv[1]!, key, ...more], { cwd: HERE, stdio: 'inherit', env: args.everything ? { ...process.env, KILN_STARTED_BY: 'Run everything' } : process.env })
+    worst = Math.max(worst, done.status ?? 1)
     console.log('')
+  }
+  if (!args.everything) {
+    for (const key of keys) child(key, process.argv.slice(2))
+    process.exit(worst)
+  }
+
+  // Everything: pass after pass over the repos until one finds nothing to do. A ticket built in one repo frees a
+  // ticket in another on the next pass, and a ticket the team handed back gets one more try.
+  const me = sh('gh', ['api', 'user', '--jq', '.login'])
+  const flags = ['--max', String(args.maxGiven ? args.max : 50), ...(args.retry ? ['--retry'] : [])]
+  const triedAgain = new Set<string>()
+  const backendUp = await gatewayUp()
+  for (let pass = 1; pass <= 12; pass++) {
+    console.log(`Everything, pass ${pass}`)
+    let did = false
+    for (const key of keys) {
+      const r = repos[key]!
+      tryRun('git', ['fetch', '--quiet', 'origin', r.baseBranch], r.path)
+      // Second tries first: what they finish frees the tickets waiting behind them.
+      const back = JSON.parse(tryRun('gh', ['api', `repos/${r.github}/issues?state=open&labels=${HANDBACK_LABEL}&assignee=${me}&per_page=100`]) ?? '[]') as ApiIssue[]
+      for (const i of back.filter((x) => !x.pull_request)) {
+        const id = `${key}#${i.number}`
+        if (triedAgain.has(id)) continue
+        triedAgain.add(id)
+        if ((tryRun('gh', ['pr', 'list', '--repo', r.github, '--head', branchFor(i.number), '--state', 'open', '--json', 'number', '--jq', 'length']) ?? '0') === '0') continue
+        // With a local backend set up but not answering, a second try would stop where the first did.
+        if (r.browser && liveFor(key) && liveLogin() && !backendUp) {
+          console.log(`  ${key} #${i.number}: no second try, because the local backend is not answering`)
+          continue
+        }
+        did = true
+        child(key, ['--issue', String(i.number), '--again'])
+      }
+      if (findWork(r, me, undefined, args.retry).ready.length > 0) {
+        did = true
+        child(key, flags)
+      }
+    }
+    if (!did) {
+      console.log('Everything: nothing left that the team can do. What remains is waiting for you.')
+      break
+    }
   }
   process.exit(worst)
 }

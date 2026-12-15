@@ -211,6 +211,10 @@
   #rolebox footer button:disabled { opacity: 0.45; cursor: default; }
   .note.holder { color: #14784a; font-weight: 600; }
   .note.plan { font-style: italic; }
+  .why { margin: 6px 0 0; padding: 6px 8px; border-left: 3px solid #c98a1b; background: rgba(201, 138, 27, .1); font-size: 12px; overflow-wrap: anywhere; }
+  .why-h { margin: 0 0 2px; font-weight: 700; }
+  .why ul { margin: 0; padding-left: 16px; }
+  .why li + li { margin-top: 3px; }
   .belt-state { margin: 8px 2px 0; font-size: 12px; color: #8fa3b5; }
   body.running .belt-state { color: var(--paint); }
 
@@ -379,6 +383,7 @@
   <div class="controls">
     <button type="button" class="btn main" id="newfeature">New feature</button>
     <button type="button" class="btn" id="newrun">Start a run</button>
+    <button type="button" class="btn" id="runall">Run everything</button>
     <div class="going" id="going" role="status"></div>
   </div>
   <div class="scroller">
@@ -638,8 +643,8 @@ function renderPages(state) {
       const clean = tickets.filter((n) => !mine.some((x) => x.run.issue === n && x.round > 1)).length
       rate = ['Built without a send-back', clean, tickets.length]
     } else if (m.kind === 'gate') {
-      const judged = mine.filter((x) => x.verdict === 'pass' || x.verdict === 'changes')
-      if (judged.length) rate = ['Work passed', judged.filter((x) => x.verdict === 'pass').length, judged.length]
+      const judged = mine.filter((x) => x.verdict === 'pass' || x.verdict === 'unchecked' || x.verdict === 'changes')
+      if (judged.length) rate = ['Work passed', judged.filter((x) => x.verdict !== 'changes').length, judged.length]
     }
     return { xp: tickets.length, nums, rate }
   }
@@ -721,12 +726,12 @@ function renderInsights(runs, flow, nameOf, colour) {
 
   // Send-backs by gate.
   const gates = flow.filter((f) => f.kind === 'gate')
-  const judged = runs.flatMap((r) => r.steps.filter((st) => st.verdict === 'pass' || st.verdict === 'changes' || st.verdict === 'none'))
+  const judged = runs.flatMap((r) => r.steps.filter((st) => st.verdict === 'pass' || st.verdict === 'unchecked' || st.verdict === 'changes' || st.verdict === 'none'))
   const sendBacks = el('section', { class: 'panel' }, el('h2', {}, 'Send-backs'),
     el('p', {}, 'How often each check sent work back to the developer. A check that rejects a lot points at the developer prompt or at vague tickets; one that never rejects may be too soft.'),
     judged.length
-      ? el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'Check'), el('th', { class: 'num' }, 'Looked at'), el('th', { class: 'num' }, 'Passed'), el('th', { class: 'num' }, 'Sent back'), el('th', { class: 'num' }, 'No clear verdict'))),
-          el('tbody', {}, gates.map((g) => { const mine = judged.filter((st) => st.stage === g.id); const n = (v) => String(mine.filter((st) => st.verdict === v).length); return el('tr', {}, el('td', {}, g.station), el('td', { class: 'num' }, String(mine.length)), el('td', { class: 'num' }, n('pass')), el('td', { class: 'num' }, n('changes')), el('td', { class: 'num' }, n('none'))) })))
+      ? el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'Check'), el('th', { class: 'num' }, 'Looked at'), el('th', { class: 'num' }, 'Passed'), el('th', { class: 'num' }, 'Passed, part not checked'), el('th', { class: 'num' }, 'Sent back'), el('th', { class: 'num' }, 'No clear verdict'))),
+          el('tbody', {}, gates.map((g) => { const mine = judged.filter((st) => st.stage === g.id); const n = (v) => String(mine.filter((st) => st.verdict === v).length); return el('tr', {}, el('td', {}, g.station), el('td', { class: 'num' }, String(mine.length)), el('td', { class: 'num' }, n('pass')), el('td', { class: 'num' }, n('unchecked')), el('td', { class: 'num' }, n('changes')), el('td', { class: 'num' }, n('none'))) })))
       : el('p', {}, 'No verdicts recorded yet. Tickets built before the team existed had no verdicts; the next run records them.'))
 
   // The manager's calls.
@@ -759,7 +764,7 @@ function renderRuns(runs, nameOf) {
         r.created && row(null, 'Ticket written', at(r.created), ''),
         row(r.started, 'Picked up', r.plan ? managerName + ': ' + r.plan : 'No plan recorded (run from before the team).', r.created ? 'waited ' + span(pickupWait(r)) : ''),
         r.steps.map((st) => row(st.start, st.label + (st.round > 1 ? ', round ' + st.round : ''),
-          [nameOf(st.role), st.verdict && st.verdict !== 'done' ? 'verdict: ' + (st.verdict === 'changes' ? 'sent back' : st.verdict === 'none' ? 'no clear verdict' : st.verdict) : null, st.context ? 'session size ' + st.context : null, st.running ? 'working now' : null].filter(Boolean).join(', '),
+          [nameOf(st.role), st.verdict && st.verdict !== 'done' ? 'verdict: ' + (st.verdict === 'changes' ? 'sent back' : st.verdict === 'unchecked' ? 'passed, part not checked' : st.verdict === 'none' ? 'no clear verdict' : st.verdict) : null, st.context ? 'session size ' + st.context : null, st.running ? 'working now' : null].filter(Boolean).join(', '),
           [span(st.ms), st.log && el('button', { type: 'button', onclick: () => showLog(st.log, '#' + r.issue + ' ' + st.label) }, 'log')].filter(Boolean).flatMap((x, n) => (n ? [' ', x] : [x])))),
         r.opened && row(r.opened, 'Pull request opened', r.pr ? el('a', { href: r.pr.url, target: '_blank', rel: 'noopener' }, 'PR #' + r.pr.number) : '', ''),
         r.merged && row(r.merged, 'Merged', at(r.merged), 'waited ' + span(reviewWait(r))),
@@ -1148,6 +1153,7 @@ function jobTicket(c, manyRepos, moved) {
       (t.logs ?? []).map((l) => el('button', { class: 'link', onclick: () => showLog(l.path, '#' + t.number + ' ' + l.label.toLowerCase()) }, l.label))),
     t.role && el('p', { class: 'note holder' }, 'With ' + t.role + (t.round > 1 ? ', round ' + t.round + ' after a send-back' : '')),
     t.note && el('p', { class: 'note' }, t.note),
+    t.why?.length && el('div', { class: 'why' }, el('p', { class: 'why-h' }, 'Why it is here'), el('ul', {}, t.why.map((w) => el('li', {}, w)))),
     el('div', { class: 'acts' },
       el('button', { class: 'act', type: 'button', onclick: () => openChat({ repo: t.repo ?? f.repo, number: t.number }) }, 'Chat'),
       t.stage === 'queued' && el('button', { class: 'act', type: 'button', onclick: () => buildFirst(t) }, 'Build this now'),
@@ -1235,6 +1241,12 @@ function openRunBox(repo) {
   $('runbox').showModal()
 }
 $('newrun').addEventListener('click', () => openRunBox())
+$('runall').addEventListener('click', async () => {
+  if (!confirm('Run everything? The team works through every repo, pass after pass, until nothing is left: ready tickets, the ones they free, and one more try for each ticket handed back. It can take hours and opens pull requests as it goes.')) return
+  const [ok, out] = await send('/api/run', { everything: true })
+  if (!ok) alert(out.error)
+  refresh()
+})
 $('runform').addEventListener('submit', async (event) => {
   event.preventDefault()
   const [ok, out] = await send('/api/run', { repo: $('runrepo').value, max: $('runmax').value, retry: $('runretry').checked })
@@ -1271,6 +1283,7 @@ function renderRunsNow(state) {
       refresh()
     } }, 'Stop')]))
   $('newrun').disabled = runs.some((run) => run.what.startsWith('every repo'))
+  $('runall').disabled = runs.length > 0
 }
 
 // ---- The hot seat: one feature's grilling ----
