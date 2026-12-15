@@ -15,7 +15,7 @@
 // (KILN_LIVE_USER, KILN_LIVE_PASSWORD), set there or on the board's Settings.
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, chmodSync, existsSync, lstatSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { HERE, live, type RepoConfig } from './config.ts'
 
@@ -250,9 +250,39 @@ export function borrow(wants: Want[]): Promise<{ lines: string[]; release: () =>
   })
 }
 
+/**
+ * Wait for a turn on an address only one app can be served at. A file holds the turn, so runs in other processes wait
+ * too; a file left by a process that has died does not count.
+ */
+export async function holdAddress(url: string): Promise<() => void> {
+  const dir = join(HERE, 'state', 'locks')
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, `${url.replace(/[^a-z0-9]+/gi, '-')}.lock`)
+  const mine = `${process.pid}:${Math.random().toString(36).slice(2)}`
+  for (;;) {
+    try {
+      writeFileSync(file, mine, { flag: 'wx' })
+      return () => {
+        if (existsSync(file) && readFileSync(file, 'utf8') === mine) rmSync(file)
+      }
+    } catch {
+      const pid = Number(readFileSync(file, 'utf8').split(':')[0])
+      let alive = true
+      try {
+        process.kill(pid, 0)
+      } catch {
+        alive = false
+      }
+      if (!alive) rmSync(file, { force: true })
+      else await new Promise((r) => setTimeout(r, 5000))
+    }
+  }
+}
+
 /** What an agent is told when the live backend is available for its stage. */
-export function liveNote(template: string, lines: string[]): string {
+export function liveNote(template: string, lines: string[], appUrl?: string): string {
   return template
+    .replaceAll('{{APP_URL}}', appUrl ? `Serve the app at exactly \`${appUrl}\`: the backend refuses a page from any other address or port, and sign-in then fails. That address is yours alone until this stage ends. If something else already holds the port, do not stop it: say so in your note and fall back to stubs.` : 'Serve the app on a free port.')
     .replaceAll('{{GATEWAY}}', live?.gateway ?? '')
     .replaceAll('{{SWITCHED}}', lines.length ? lines.map((l) => `- ${l}`).join('\n') : '- Every backend runs its usual checkout.')
     .replaceAll('{{RULES}}', live?.rules?.trim() || 'No extra rules were given.')

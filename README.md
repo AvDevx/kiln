@@ -291,6 +291,7 @@ Set it up on the board's Settings page, under Local backend: the gateway address
 - `gateway` is where the services answer. If nothing answers there, agents fall back to stubs and the pull request says so.
 - `use` is the command that makes your dev runner run a service from a working copy; Kiln adds the path. `worktrees` is the folder inside a repo that it accepts working copies from.
 - `rules` is told to the agents as you wrote it.
+- If your backend only accepts the app from one address, set `"liveUrl": "http://localhost:3000"` on that repo in `kiln.local.json`. Agents are told to serve the app there and take turns on it, across runs.
 - `needs` lists the services a run needs up: `[{ "name": "gateway", "url": "http://localhost:8090", "path": "/path/to/its/checkout" }]`. Before the first agent uses the backend, Kiln starts each one that does not answer, with the `use` command and its path, and waits for it. It leaves them running in your dev runner. The Settings page edits the same list.
 - Every repo with a browser may use it. To limit it, list them: `"repos": ["web-app"]`.
 
@@ -326,7 +327,8 @@ Turn on Browser testing for a repo on the Repos page, or set `"browser": true` o
 
 - Server replies are stubbed. The agents are told never to sign in and never to let the page reach a real backend, so no login goes into the sandbox and nothing is written to a live system.
 - That means a browser test shows how the screen behaves given known replies. It does not show what your real server answers. Checks against staging or a device stay with a person.
-- The repo needs `@playwright/test`. If it has none, the first ticket that needs a browser adds it, and the pull request shows that.
+- Kiln keeps its own Playwright in `state/playwright/`, installed on the first run that needs it, so agents can drive a browser by hand in a repo that has none.
+- To keep a browser test in the repo, the repo needs `@playwright/test`. If it has none, the first ticket that leaves such a test adds it, and the pull request shows that.
 - Browsers are downloaded once into `state/browsers/` (a few hundred MB) and shared by every sandbox.
 - With the setting off, the sandbox cannot start a browser at all, and the agents are told so.
 - The wording the agents get is in the pack's `prompts/browser.md`.

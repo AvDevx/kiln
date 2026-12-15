@@ -47,6 +47,8 @@ interface SharedRepo {
   readOnlyFromCheckout: string[]
   /** Give the agents a headless browser (Playwright, Chromium) to reproduce and test what a user sees. */
   browser?: boolean
+  /** The one address the app must be served at for the local backend to accept it, like http://localhost:3000. Agents take turns on it. */
+  liveUrl?: string
   /** Environment variables set inside the sandbox, for example where a language keeps its caches. */
   env?: Record<string, string>
   /** Folders outside the checkout the sandbox may read, or write when `write` is set: a module cache, a build cache. Full paths. */

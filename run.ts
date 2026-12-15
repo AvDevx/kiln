@@ -27,7 +27,7 @@ import { allRepos, repos, trackerOn, config, MANAGER_TITLE, flow, flowProblems, 
 import { Desk, planTicket } from './manager.ts'
 import { cardOf, updateTracker, type TrackerGoal } from './tracker.ts'
 import { record } from './state.ts'
-import { borrow, ensureUp, gatewayUp, liveFor, liveLogin, liveNote, restoreAll } from './live.ts'
+import { borrow, ensureUp, gatewayUp, holdAddress, liveFor, liveLogin, liveNote, restoreAll } from './live.ts'
 
 const AGENT_KEYS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']
 
@@ -404,7 +404,29 @@ function ensureIgnored(repo: RepoConfig): void {
 
 /** Where Playwright keeps its browsers, shared by every sandbox and kept between runs. */
 const BROWSERS = join(HERE, 'state', 'browsers')
-const browserEnv = (repo: RepoConfig): Record<string, string> => (repo.browser ? { PLAYWRIGHT_BROWSERS_PATH: BROWSERS } : {})
+/** Kiln's own Playwright, for a repo that has none: an agent can drive a browser by hand without adding a dependency. */
+const PLAYWRIGHT = join(HERE, 'state', 'playwright')
+/** A folder agents may write to outside the repo: the sandbox lets them write nowhere else. */
+const SCRATCH = join(HERE, 'state', 'scratch')
+const browserEnv = (repo: RepoConfig): Record<string, string> =>
+  repo.browser ? { PLAYWRIGHT_BROWSERS_PATH: BROWSERS, KILN_SCRATCH: SCRATCH, NODE_PATH: join(PLAYWRIGHT, 'node_modules'), KILN_PLAYWRIGHT: join(PLAYWRIGHT, 'node_modules', '.bin', 'playwright') } : {}
+
+let playwrightReady = false
+/** Install Kiln's Playwright and its browser once, outside any sandbox. A failure is not fatal: agents say what was missing. */
+function ensurePlaywright(): void {
+  if (playwrightReady) return
+  playwrightReady = true
+  const bin = join(PLAYWRIGHT, 'node_modules', '.bin', 'playwright')
+  if (!existsSync(bin)) {
+    mkdirSync(PLAYWRIGHT, { recursive: true })
+    if (!existsSync(join(PLAYWRIGHT, 'package.json'))) writeFileSync(join(PLAYWRIGHT, 'package.json'), '{ "private": true }\n')
+    console.log('Installing a browser driver for the agents (once)...')
+    const done = spawnSync('npm', ['install', '--no-audit', '--no-fund', '--prefix', PLAYWRIGHT, 'playwright'], { encoding: 'utf8', timeout: 600_000 })
+    if (done.status !== 0) return console.log(`  it could not be installed: ${(done.stderr ?? '').trim().split('\n').at(-1) ?? done.error?.message}`)
+  }
+  const got = spawnSync(bin, ['install', 'chromium', '--only-shell'], { encoding: 'utf8', timeout: 900_000, env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: BROWSERS } })
+  if (got.status !== 0) console.log(`  its browser could not be downloaded: ${(got.stderr ?? '').trim().split('\n').at(-1) ?? got.error?.message}`)
+}
 /** After the install: fetch the browser the repo's Playwright version wants, if the repo has Playwright. */
 const BROWSER_INSTALL = '{ [ ! -x node_modules/.bin/playwright ] || node_modules/.bin/playwright install chromium --only-shell; }'
 
@@ -416,6 +438,8 @@ function browserNote(repo: RepoConfig): string {
 
 function openSandbox(repo: RepoConfig, branch: string, install: string, baseRef = `origin/${repo.baseBranch}`) {
   if (repo.browser) mkdirSync(BROWSERS, { recursive: true })
+  if (repo.browser) mkdirSync(SCRATCH, { recursive: true })
+  if (repo.browser) ensurePlaywright()
   for (const m of repo.mounts ?? []) if (m.write) mkdirSync(m.path, { recursive: true })
   const setup = repo.browser ? `export PLAYWRIGHT_BROWSERS_PATH='${BROWSERS}'; ${install}` : install
   return createSandbox({
@@ -425,7 +449,8 @@ function openSandbox(repo: RepoConfig, branch: string, install: string, baseRef 
     sandbox: seatbelt({
       mounts: [
         ...repo.readOnlyFromCheckout.map((p) => ({ hostPath: join(repo.path, p), sandboxPath: join(repo.path, p), readonly: true })),
-        ...(repo.browser ? [{ hostPath: BROWSERS, sandboxPath: BROWSERS }] : []),
+        ...(repo.browser ? [{ hostPath: BROWSERS, sandboxPath: BROWSERS }, { hostPath: SCRATCH, sandboxPath: SCRATCH }] : []),
+        ...(repo.browser && existsSync(PLAYWRIGHT) ? [{ hostPath: PLAYWRIGHT, sandboxPath: PLAYWRIGHT, readonly: true }] : []),
         ...(repo.mounts ?? []).filter((m) => existsSync(m.path)).map((m) => ({ hostPath: m.path, sandboxPath: m.path, readonly: !m.write }))
       ],
       ...(repo.env ? { env: repo.env } : {}),
@@ -550,7 +575,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   const plan = await planTicket(issue.title, issue.body, parentSpec, optional, flow.filter((s) => !s.optional).map((s) => s.role.toLowerCase()), Boolean(repo.browser) && liveFor(repoKey) && Boolean(liveLogin()))
   const used = (s: Stage) => !s.optional || plan.use[s.id] !== false
   const teamLine = optional.map((s) => `${s.role.toLowerCase()} ${used(s) ? 'assigned' : 'skipped'}`).join(', ') || 'whole team assigned'
-  const before = again ? /## Unresolved\n([\s\S]*?)(?=\n## |$)/.exec(again.pr.body)?.[1]?.trim() : undefined
+  const before = again ? /## (?:Unresolved|For you to check)\n([\s\S]*?)(?=\n## |$)/.exec(again.pr.body)?.[1]?.trim() : undefined
   const by = process.env.KILN_STARTED_BY
   const why = again ? `Second try${by ? `, started by ${by}` : ''}. The first try was handed to you with this open: ${before ? inShort(before) : 'see the pull request.'}` : undefined
   record({ repo: repoKey, kind: 'planned', issue: issue.number, role: 'Manager', detail: `${teamLine}. ${plan.why}`, why })
@@ -592,9 +617,11 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       const lent = await borrow((on?.relies ?? []).map((r) => ({ key: r.key, repo: repos[r.key]!, issue: r.issue, branch: r.branch })))
       for (const line of lent.lines) say(`live backend: ${line}`)
       liveLine = ['The team had the local backend, which uses shared data, not a private copy.', ...lent.lines].join(' ')
+      const freeAddress = repo.liveUrl ? await holdAddress(repo.liveUrl) : () => {}
       try {
-        return await work({ BROWSER: liveNote(readFileSync(template, 'utf8'), lent.lines) }, login)
+        return await work({ BROWSER: liveNote(readFileSync(template, 'utf8'), lent.lines, repo.liveUrl) }, login)
       } finally {
+        freeAddress()
         lent.release()
       }
     }
@@ -652,7 +679,8 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     const NOTES = notes.join('\n\n') || 'None. Nobody worked on this ticket before you. Work from the ticket.'
 
     const gates = flow.slice(BUILD_AT + 1).filter(used)
-    const open = again ? /## Unresolved\n([\s\S]*?)(?=\n## |$)/.exec(again.pr.body)?.[1]?.trim() : undefined
+    // What a gate wanted changed, or, on a ticket that passed, what nobody could run.
+    const open = again ? /## (?:Unresolved|For you to check)\n([\s\S]*?)(?=\n## |$)/.exec(again.pr.body)?.[1]?.trim() : undefined
     let feedback = again
       ? [
           'A person sent this ticket back to the team for another try. The work from the first try is committed on this branch: keep it and finish it.',

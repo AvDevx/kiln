@@ -8,7 +8,8 @@ What is running:
 
 How to use it:
 
-- Start the app with the repo's own dev command on a free port, wait until it answers, and stop it when you are done. Run headless only. Do not start, stop or restart any backend service, and do not change its configuration.
+- Playwright is installed for you outside the repo, whether or not the repo has it. In a CommonJS script (`.cjs`), `require('playwright')` works as it is, and the command line is at `$KILN_PLAYWRIGHT`. Use that for anything you check by hand, with the script in the folder `$KILN_SCRATCH`, which you may write to. Do not put it in the repo, and do not use `/tmp`: the sandbox blocks it. Give your files names that start with the ticket number, and delete them when you are done.
+- Start the app with the repo's own dev command, wait until it answers, and stop it when you are done. {{APP_URL}} Run headless only. Do not start, stop or restart any backend service, and do not change its configuration.
 - Sign in through the app's own sign-in screen with the account in the environment variables `KILN_LIVE_USER` and `KILN_LIVE_PASSWORD`. Read them from the environment inside your script. Never print them, never write them to a file, a test, a log, a commit or your note, and never send them anywhere but that sign-in screen.
 - If the gateway does not answer, a service the screen needs is not running, or the sign-in is refused, do not work around it. Fall back to stubbed replies with `page.route`, and say in your note exactly what was unavailable.
 
