@@ -27,7 +27,7 @@ import { allRepos, repos, trackerOn, config, MANAGER_TITLE, flow, flowProblems, 
 import { Desk, planTicket } from './manager.ts'
 import { cardOf, updateTracker, type TrackerGoal } from './tracker.ts'
 import { record } from './state.ts'
-import { borrow, gatewayUp, liveFor, liveLogin, liveNote, restoreAll } from './live.ts'
+import { borrow, ensureUp, gatewayUp, liveFor, liveLogin, liveNote, restoreAll } from './live.ts'
 
 const AGENT_KEYS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']
 
@@ -507,6 +507,7 @@ const gitDesk = new Desk(1)
 // Backends switched for agents are put back if the run is stopped.
 const giveBack = restoreAll
 let saidNoLogin = false
+let startedNeeds = false
 process.on('exit', giveBack)
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => (giveBack(), process.exit(130)))
 const BUILD_AT = flow.findIndex((s) => s.kind === 'build')
@@ -579,6 +580,10 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     const template = promptPath('browser-live.md')
     const live = async () => {
       if (!login || !existsSync(template)) return work()
+      // The first agent to need the backend has Kiln start whatever part of it is down.
+      const first = !startedNeeds
+      startedNeeds = true
+      for (const line of await ensureUp()) if (first) say(`local backend: ${line}`)
       if (!(await gatewayUp())) {
         liveLine = 'The local backend was not running, so the team used stubbed replies.'
         say('the local backend is not answering; using stubbed replies')
@@ -792,6 +797,7 @@ if (!args.repoKey) {
   const me = sh('gh', ['api', 'user', '--jq', '.login'])
   const flags = ['--max', String(args.maxGiven ? args.max : 50), ...(args.retry ? ['--retry'] : [])]
   const triedAgain = new Set<string>()
+  for (const line of liveLogin() ? await ensureUp() : []) console.log(`local backend: ${line}`)
   const backendUp = await gatewayUp()
   for (let pass = 1; pass <= 12; pass++) {
     console.log(`Everything, pass ${pass}`)

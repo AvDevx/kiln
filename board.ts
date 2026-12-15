@@ -12,7 +12,7 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { cardOf, toolsLimited } from './tracker.ts'
-import { allRepos, tracker, flow, live, loadRepos, LOCAL_FILE, localRepos, HERE, pack, promptPath, repos, config, type RepoConfig } from './config.ts'
+import { allRepos, tracker, flow, live, loadRepos, LOCAL_FILE, localRepos, HERE, pack, promptPath, repos, config, type Need, type RepoConfig } from './config.ts'
 import { liveLogin, saveLogin } from './live.ts'
 import { faceSvg, tileOf } from './faces.ts'
 import { isAlive, readEvents, type FactoryEvent } from './state.ts'
@@ -622,11 +622,20 @@ function saveLive(body: Record<string, unknown>): string | undefined {
   const gateway = text(body.gateway, 200)
   if (gateway && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|[a-z0-9.-]+\.(localhost|test))(:\d+)?\/?$/i.test(gateway)) return 'The gateway must be an address on this machine, like http://localhost:8090.'
   const use = text(body.use, 200).split(/\s+/).filter(Boolean)
+  // One service per line: name | address | folder.
+  const needs: Need[] = []
+  for (const row of text(body.needs, 4000).split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const [name, url, path] = row.split('|').map((p) => p.trim())
+    if (!name || !url || !path) return `Each service is "name | address | folder", one per line. This line is not: ${row.slice(0, 80)}`
+    if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|[a-z0-9.-]+\.(localhost|test))(:\d+)?(\/\S*)?$/i.test(url)) return `${name}: the address must be on this machine, like http://localhost:8090.`
+    if (!path.startsWith('/') || !existsSync(path)) return `${name}: ${path} is not a folder on this machine. Give the full path.`
+    needs.push({ name: name.slice(0, 60), url, path })
+  }
   const refusal = body.user !== undefined || body.password ? saveLogin(text(body.user, 200), String(body.password ?? '').slice(0, 500)) : undefined
   if (refusal) return refusal
   const local = existsSync(LOCAL_FILE) ? (JSON.parse(readFileSync(LOCAL_FILE, 'utf8')) as Record<string, unknown>) : {}
   const old = (local.live ?? {}) as Record<string, unknown>
-  writeFileSync(LOCAL_FILE, `${JSON.stringify({ ...local, live: { ...old, gateway, use, rules: text(body.rules, 2000) } }, null, 2)}\n`)
+  writeFileSync(LOCAL_FILE, `${JSON.stringify({ ...local, live: { ...old, gateway, use, rules: text(body.rules, 2000), ...(body.needs === undefined ? {} : { needs }) } }, null, 2)}\n`)
   loadRepos()
   return undefined
 }
@@ -634,7 +643,7 @@ function saveLive(body: Record<string, unknown>): string | undefined {
 function settings(): object {
   return {
     // The password is never sent to the page: only whether one is saved.
-    live: { gateway: live?.gateway ?? '', use: (live?.use ?? []).join(' '), rules: live?.rules ?? '', repos: live?.repos ?? [], user: liveLogin()?.KILN_LIVE_USER ?? '', loginSet: Boolean(liveLogin()) },
+    live: { gateway: live?.gateway ?? '', use: (live?.use ?? []).join(' '), rules: live?.rules ?? '', needs: (live?.needs ?? []).map((n) => `${n.name} | ${n.url} | ${n.path}`).join('\n'), repos: live?.repos ?? [], user: liveLogin()?.KILN_LIVE_USER ?? '', loginSet: Boolean(liveLogin()) },
     file: 'kiln.config.json',
     team: config.team,
     model: config.model,

@@ -159,6 +159,16 @@ export interface Live {
   worktrees?: string
   repos?: string[]
   rules?: string
+  /** Services a run needs up before agents use the backend. One that does not answer is started with `use` and its path. */
+  needs?: Need[]
+}
+
+export interface Need {
+  name: string
+  /** Where it answers when it is up. Any reply counts. */
+  url: string
+  /** Its checkout, handed to the `use` command to start it. */
+  path: string
 }
 
 export let live: Live | undefined

@@ -72,6 +72,43 @@ export async function gatewayUp(): Promise<boolean> {
   }
 }
 
+async function answers(url: string): Promise<boolean> {
+  try {
+    await fetch(url, { signal: AbortSignal.timeout(4000) })
+    return true
+  } catch {
+    return false
+  }
+}
+
+let ensured: Promise<string[]> | undefined
+
+/**
+ * Bring up what a run needs: each service under `needs` that does not answer is started through the dev runner's
+ * `use` command, the same one that switches branches, and waited for. Once per run. Kiln stops nothing it started
+ * here: the services stay with the dev runner, where the user sees and stops them.
+ */
+export function ensureUp(): Promise<string[]> {
+  ensured ??= (async () => {
+    const lines: string[] = []
+    const use = live?.use ?? []
+    for (const need of live?.needs ?? []) {
+      if (await answers(need.url)) continue
+      if (use.length === 0 || !existsSync(need.path)) {
+        lines.push(`${need.name} is not running and could not be started: ${use.length === 0 ? 'no "use" command is set' : `${need.path} does not exist`}.`)
+        continue
+      }
+      const out = spawnSync(use[0]!, [...use.slice(1), need.path], { encoding: 'utf8', timeout: 180_000 })
+      const said = `${out.stdout ?? ''}${out.stderr ?? ''}`.trim().split('\n').at(-1) ?? ''
+      let up = false
+      for (let i = 0; i < 20 && !(up = await answers(need.url)); i++) await new Promise((r) => setTimeout(r, 3000))
+      lines.push(up ? `${need.name} was not running, so it was started. ${said}` : `${need.name} is not running and did not come up: ${said || out.error?.message || 'the dev runner failed'}.`)
+    }
+    return lines
+  })()
+  return ensured
+}
+
 function git(args: string[], cwd: string): string | undefined {
   try {
     return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()

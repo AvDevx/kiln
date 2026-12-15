@@ -981,6 +981,7 @@ function liveSettings(live) {
     el('h3', {}, 'Backend'),
     field('gateway', 'Gateway address', 'Where your local services answer. Empty turns this off, and agents stub every server call.', live.gateway, { placeholder: 'http://localhost:8090' }),
     field('use', 'Command that switches a service', 'Kiln adds the path of a working copy. Used when a ticket relies on backend work that is not merged.', live.use, { placeholder: 'your-dev-runner use' }),
+    el('label', { class: 'wide' }, 'Services a run needs', el('small', {}, 'One per line: name | address | folder. Before agents use the backend, Kiln starts any of these that does not answer, with the command above and its folder, and leaves it running.'), el('textarea', { name: 'needs', spellcheck: 'false', placeholder: 'gateway | http://localhost:8090 | /path/to/gateway\nsign-in | http://localhost:2990 | /path/to/sign-in-app' }, live.needs ?? '')),
     el('label', { class: 'wide' }, 'Rules for the agents', el('small', {}, 'Told to them as written: which records they may use, what they must never touch.'), rules),
     el('h3', {}, 'Sign-in for the agents'),
     field('user', 'User name', 'An account you are happy for an agent to act as.', live.user, { autocomplete: 'off' }),
@@ -1001,7 +1002,7 @@ function liveSettings(live) {
   form.addEventListener('submit', (event) => {
     event.preventDefault()
     const f = Object.fromEntries(new FormData(form))
-    send({ gateway: f.gateway, use: f.use, rules: f.rules, user: f.user, password: f.password }, 'Saved.')
+    send({ gateway: f.gateway, use: f.use, needs: f.needs, rules: f.rules, user: f.user, password: f.password }, 'Saved.')
   })
   return el('section', { class: 'repo', id: 'livesettings' },
     el('header', {}, el('h2', {}, 'Local backend'), el('small', {}, 'Developers and testers run the app against the services on this machine instead of stubbed replies, in ' + (live.repos.length ? live.repos.join(', ') : 'every repo with a browser') + '. Saved in kiln.local.json and .env, neither of which is committed.')),

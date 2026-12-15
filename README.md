@@ -291,6 +291,7 @@ Set it up on the board's Settings page, under Local backend: the gateway address
 - `gateway` is where the services answer. If nothing answers there, agents fall back to stubs and the pull request says so.
 - `use` is the command that makes your dev runner run a service from a working copy; Kiln adds the path. `worktrees` is the folder inside a repo that it accepts working copies from.
 - `rules` is told to the agents as you wrote it.
+- `needs` lists the services a run needs up: `[{ "name": "gateway", "url": "http://localhost:8090", "path": "/path/to/its/checkout" }]`. Before the first agent uses the backend, Kiln starts each one that does not answer, with the `use` command and its path, and waits for it. It leaves them running in your dev runner. The Settings page edits the same list.
 - Every repo with a browser may use it. To limit it, list them: `"repos": ["web-app"]`.
 
 The account is kept in `.env` as `KILN_LIVE_USER` and `KILN_LIVE_PASSWORD`. The Settings page writes it there and never shows the password again. It reaches the sandbox only for the stages that run the app. With no account saved, agents use stubs.
