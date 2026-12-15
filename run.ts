@@ -902,7 +902,7 @@ function findAgain(number: number): { issue: Issue; again: Again } {
   if (i.state !== 'open') fail(`#${number} is closed.`)
   if (!(i.assignees ?? []).some((a) => a.login === me)) fail(`#${number} is not assigned to you (${me}).`)
   const branch = branchFor(number)
-  const prs = JSON.parse(sh('gh', ['pr', 'list', '--repo', repo.github, '--head', branch, '--state', 'open', '--json', 'number,url,body,comments'])) as { number: number; url: string; body: string; comments: { author: { login: string }; body: string }[] }[]
+  const prs = JSON.parse(sh('gh', ['pr', 'list', '--repo', repo.github, '--head', branch, '--state', 'open', '--json', 'number,url,body,comments,reviews'])) as { number: number; url: string; body: string; comments: { author: { login: string }; body: string }[]; reviews: { author: { login: string }; body: string }[] }[]
   if (!prs[0]) fail(`#${number} has no open pull request from ${branch}, so there is no earlier try to go on from. Build it with --issue ${number} alone.`)
   const waits = blockers(repo, i, i.body ?? '')
   if ('reason' in waits) fail(`#${number} cannot go again yet: ${waits.reason}`)
@@ -916,7 +916,7 @@ function findAgain(number: number): { issue: Issue; again: Again } {
   const body = i.body ?? ''
   return {
     issue: { number, title: i.title, body, url: i.html_url, card: cardOf(body), priority: false },
-    again: { pr: { number: prs[0].number, url: prs[0].url, body: prs[0].body, comments: prs[0].comments.map((c) => `${c.author.login}: ${c.body}`).join('\n\n') } }
+    again: { pr: { number: prs[0].number, url: prs[0].url, body: prs[0].body, comments: [...prs[0].comments, ...(prs[0].reviews ?? []).filter((r) => r.body.trim())].map((c) => `${c.author.login}: ${c.body}`).join('\n\n') } }
   }
 }
 const second = args.again ? findAgain(args.issue!) : undefined
