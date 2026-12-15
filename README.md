@@ -250,31 +250,31 @@ How the tickets are cut:
 
 With a tracker connected, every ticket carries the same card. The card moves to review only when no repo has an open ticket for it. The board shows each ticket as its own card with its repo's name, all under the one feature.
 
-## Testing against a backend on your machine
+## Working against a backend on your machine
 
-By default a browser test stubs every server call. If you run your services locally behind a gateway, the tester can use them instead, so a frontend ticket is checked end to end, including against a backend ticket that is built but not merged.
+By default an agent that runs the app in a browser stubs every server call. If you run your services locally behind a gateway, the developers and the tester can use them instead. A frontend ticket is then built and checked end to end, including against a backend ticket that is built but not merged, so you do not have to merge one feature to move on to the next.
 
-Add a `live` section to `kiln.local.json`:
+Set it up on the board's Settings page, under Local backend: the gateway address, the command that switches a service, any rules for the agents, and the account they sign in with. Or add a `live` section to `kiln.local.json`:
 
 ```json
 "live": {
   "gateway": "http://localhost:8090",
   "use": ["your-dev-runner", "use"],
   "worktrees": ".claude/worktrees",
-  "repos": ["web-app"],
   "rules": "Use only the warehouse named Test and the client named Kiln."
 }
 ```
 
-- `gateway` is where the services answer. If nothing answers there, the tester falls back to stubs and the pull request says so.
+- `gateway` is where the services answer. If nothing answers there, agents fall back to stubs and the pull request says so.
 - `use` is the command that makes your dev runner run a service from a working copy; Kiln adds the path. `worktrees` is the folder inside a repo that it accepts working copies from.
-- `repos` are the frontends whose tester may use it. `rules` is told to the tester as you wrote it.
+- `rules` is told to the agents as you wrote it.
+- Every repo with a browser may use it. To limit it, list them: `"repos": ["web-app"]`.
 
-Then put an account for the tester in `.env` as `KILN_LIVE_USER` and `KILN_LIVE_PASSWORD`. It reaches the sandbox for the tester's stage only.
+The account is kept in `.env` as `KILN_LIVE_USER` and `KILN_LIVE_PASSWORD`. The Settings page writes it there and never shows the password again. It reaches the sandbox only for the stages that run the app. With no account saved, agents use stubs.
 
-When a ticket relies on unmerged work in a backend repo, Kiln makes a working copy of that branch, asks your runner to run the service from it, waits, runs the tester, then puts the service back and removes the copy. One tester uses the live backend at a time.
+When a ticket relies on unmerged work in a backend repo, Kiln makes a working copy of that branch and asks your runner to run the service from it. Tickets share the backend: any number can use it at once as long as they agree on which branch each service runs. One that needs a service on a different branch waits until the backend is free, so a service never restarts under an agent. When nobody is using it, every service is put back on its own checkout.
 
-Know what your local services are connected to. If they use a shared database, the tester's clicks land in it. The tester is told to change only what the ticket needs, never to do anything that notifies someone or cannot be undone, and to list what it changed; it is an agent following instructions, not a guarantee. Tests it leaves in the repo still use stubs.
+Know what your local services are connected to. If they use a shared database, an agent's clicks land in it. Agents are told to change only what the ticket needs, never to do anything that notifies someone or cannot be undone, and to list what they changed; they are agents following instructions, not a guarantee. Tests they leave in the repo still use stubs.
 
 ## Adding a repo
 

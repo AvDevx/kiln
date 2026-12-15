@@ -1,4 +1,4 @@
-A headless browser is available in this sandbox through Playwright (Chromium), and for this stage so is a real backend: the user's own services, running on this machine behind a gateway at `{{GATEWAY}}`. Use it to check that the ticket works end to end, which stubs cannot show.
+A headless browser is available in this sandbox through Playwright (Chromium), and for this stage so is a real backend: the user's own services, running on this machine behind a gateway at `{{GATEWAY}}`. Use it to see the ticket work end to end, which stubs cannot show. Other agents may be using the same backend at the same moment.
 
 What is running:
 

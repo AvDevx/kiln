@@ -962,7 +962,45 @@ async function loadSettings(data) {
     lastPages = ''
     refresh()
   })
-  document.getElementById('settings').replaceChildren(el('section', { class: 'repo' }, el('header', {}, el('h2', {}, 'Team settings'), el('small', {}, data.file)), form))
+  document.getElementById('settings').replaceChildren(el('section', { class: 'repo' }, el('header', {}, el('h2', {}, 'Team settings'), el('small', {}, data.file)), form), liveSettings(data.live))
+}
+
+/** The backend on this machine that agents may run the app against, and the account they sign in with. */
+function liveSettings(live) {
+  const status = el('p', { role: 'status' })
+  const say = (text, tone) => { status.textContent = text; status.className = tone ?? '' }
+  const field = (name, label, hint, value, o = {}) => el('label', { class: o.wide ? 'wide' : '' }, label, el('small', {}, hint),
+    el('input', { name, value: String(value ?? ''), type: o.type ?? 'text', spellcheck: 'false', autocomplete: o.autocomplete ?? 'off', placeholder: o.placeholder ?? '' }))
+  const rules = el('textarea', { name: 'rules', placeholder: 'Use only the warehouse named Test and the client named Kiln.' }, live.rules)
+  const form = el('form', { class: 'three' },
+    el('h3', {}, 'Backend'),
+    field('gateway', 'Gateway address', 'Where your local services answer. Empty turns this off, and agents stub every server call.', live.gateway, { placeholder: 'http://localhost:8090' }),
+    field('use', 'Command that switches a service', 'Kiln adds the path of a working copy. Used when a ticket relies on backend work that is not merged.', live.use, { placeholder: 'your-dev-runner use' }),
+    el('label', { class: 'wide' }, 'Rules for the agents', el('small', {}, 'Told to them as written: which records they may use, what they must never touch.'), rules),
+    el('h3', {}, 'Sign-in for the agents'),
+    field('user', 'User name', 'An account you are happy for an agent to act as.', live.user, { autocomplete: 'off' }),
+    field('password', 'Password', live.loginSet ? 'One is saved. Leave this empty to keep it.' : 'Kept in .env on this machine. It is never shown again or sent to the page.', '', { type: 'password', autocomplete: 'new-password', placeholder: live.loginSet ? 'Saved' : '' }),
+    el('div', { class: 'acts' }, status,
+      live.loginSet && el('button', { type: 'button', class: 'danger', onclick: () => confirm('Remove the saved sign-in? Agents go back to stubbed replies.') && send({ forget: true }, 'Sign-in removed.') }, 'Remove sign-in'),
+      el('button', { type: 'submit', class: 'main' }, 'Save')))
+  async function send(body, done) {
+    say('Saving…')
+    const res = await fetch('/api/live', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const out = await res.json()
+    if (!res.ok) return say(out.error, 'bad')
+    await loadSettings(out)
+    const now = document.querySelector('#livesettings [role=status]')
+    now.textContent = done
+    now.className = 'good'
+  }
+  form.addEventListener('submit', (event) => {
+    event.preventDefault()
+    const f = Object.fromEntries(new FormData(form))
+    send({ gateway: f.gateway, use: f.use, rules: f.rules, user: f.user, password: f.password }, 'Saved.')
+  })
+  return el('section', { class: 'repo', id: 'livesettings' },
+    el('header', {}, el('h2', {}, 'Local backend'), el('small', {}, 'Developers and testers run the app against the services on this machine instead of stubbed replies, in ' + (live.repos.length ? live.repos.join(', ') : 'every repo with a browser') + '. Saved in kiln.local.json and .env, neither of which is committed.')),
+    form)
 }
 document.getElementById('healthrun').addEventListener('click', async (event) => {
   const out = document.getElementById('healthout')

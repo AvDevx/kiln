@@ -12,7 +12,8 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { cardOf, toolsLimited } from './tracker.ts'
-import { allRepos, tracker, flow, loadRepos, LOCAL_FILE, localRepos, HERE, pack, promptPath, repos, config, type RepoConfig } from './config.ts'
+import { allRepos, tracker, flow, live, loadRepos, LOCAL_FILE, localRepos, HERE, pack, promptPath, repos, config, type RepoConfig } from './config.ts'
+import { liveLogin, saveLogin } from './live.ts'
 import { faceSvg, tileOf } from './faces.ts'
 import { isAlive, readEvents, type FactoryEvent } from './state.ts'
 import { docsWaiting, inspectFolder, jobFor, openDocsPr, setUp } from './onboard.ts'
@@ -586,8 +587,27 @@ function removeRepo(key: string): string | undefined {
 
 const seats = () => [{ id: 'manager', role: 'Manager', count: 1 }, ...flow.map((s) => ({ id: s.id, role: s.role, count: s.kind === 'build' ? config.team.developers : 1 }))]
 
+/** Save the local backend's settings and the agents' sign-in. Returns a refusal, or undefined when saved. */
+function saveLive(body: Record<string, unknown>): string | undefined {
+  const text = (v: unknown, most: number) => String(v ?? '').trim().slice(0, most)
+  // Removing the sign-in changes nothing else.
+  if (body.forget === true) return saveLogin('', '')
+  const gateway = text(body.gateway, 200)
+  if (gateway && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|[a-z0-9.-]+\.(localhost|test))(:\d+)?\/?$/i.test(gateway)) return 'The gateway must be an address on this machine, like http://localhost:8090.'
+  const use = text(body.use, 200).split(/\s+/).filter(Boolean)
+  const refusal = body.user !== undefined || body.password ? saveLogin(text(body.user, 200), String(body.password ?? '').slice(0, 500)) : undefined
+  if (refusal) return refusal
+  const local = existsSync(LOCAL_FILE) ? (JSON.parse(readFileSync(LOCAL_FILE, 'utf8')) as Record<string, unknown>) : {}
+  const old = (local.live ?? {}) as Record<string, unknown>
+  writeFileSync(LOCAL_FILE, `${JSON.stringify({ ...local, live: { ...old, gateway, use, rules: text(body.rules, 2000) } }, null, 2)}\n`)
+  loadRepos()
+  return undefined
+}
+
 function settings(): object {
   return {
+    // The password is never sent to the page: only whether one is saved.
+    live: { gateway: live?.gateway ?? '', use: (live?.use ?? []).join(' '), rules: live?.rules ?? '', repos: live?.repos ?? [], user: liveLogin()?.KILN_LIVE_USER ?? '', loginSet: Boolean(liveLogin()) },
     file: 'kiln.config.json',
     team: config.team,
     model: config.model,
@@ -905,6 +925,11 @@ createServer(async (req, res) => {
       if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
       const refusal = await saveSettings(await readBody(req))
       res.writeHead(refusal ? 400 : 200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(refusal ? { error: refusal } : settings()))
+    } else if (url.pathname === '/api/live' && req.method === 'POST') {
+      if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
+      const refusal = saveLive(await readBody(req))
+      res.writeHead(refusal ? 400 : 200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
       res.end(JSON.stringify(refusal ? { error: refusal } : settings()))
     } else if (url.pathname === '/api/health' && req.method === 'POST') {
       // A POST from the page only: the check starts programs, so a stray link must not trigger it.

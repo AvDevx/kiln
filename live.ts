@@ -2,16 +2,20 @@
 //
 // By default a browser test in the sandbox stubs every server call. With a
 // `live` section in kiln.local.json, the tester can instead use the services
-// your own dev runner keeps running behind a local gateway. Before the tester
-// starts, Kiln asks that runner to run each backend the ticket relies on from
-// the unmerged branch it relies on, and puts it back afterwards.
+// `live` section in kiln.local.json, every agent that runs the app (developer
+// and tester) can instead use the services your own dev runner keeps running
+// behind a local gateway. Before an agent starts, Kiln asks that runner to run
+// each backend the ticket relies on from the unmerged branch it relies on.
+//
+// Tickets share the backend. Several can use it at once; one only waits when
+// it needs a service on a different branch from the one it is running.
 //
 // What those services talk to is yours to know: if they use a shared database,
-// the tester's clicks land there. The sign-in the tester uses comes from .env
-// (KILN_LIVE_USER, KILN_LIVE_PASSWORD), which you fill in yourself.
+// an agent's clicks land there. The sign-in the agents use is kept in .env
+// (KILN_LIVE_USER, KILN_LIVE_PASSWORD), set there or on the board's Settings.
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HERE, live, type RepoConfig } from './config.ts'
 
@@ -31,9 +35,30 @@ export function liveLogin(): Record<string, string> | undefined {
   return LOGIN_KEYS.every((k) => env[k]) ? env : undefined
 }
 
-/** Whether this repo's tester may use the live backend at all. */
+/**
+ * Save the sign-in, or remove it when both are empty. An empty password keeps the saved one.
+ * Returns a refusal, or undefined when done. Other lines of .env are left as they are.
+ */
+export function saveLogin(user: string, password: string): string | undefined {
+  const file = join(HERE, '.env')
+  if (/[\r\n]/.test(user + password)) return 'A sign-in cannot contain a line break.'
+  const old = liveLogin()
+  const next: Record<string, string> = user ? { KILN_LIVE_USER: user, KILN_LIVE_PASSWORD: password || old?.KILN_LIVE_PASSWORD || '' } : {}
+  if (user && !next.KILN_LIVE_PASSWORD) return 'Give the password too.'
+  if (!user && password) return 'Give the user name too.'
+  // The reader strips one pair of matching quotes, so a value that has its own is wrapped in the other kind.
+  const write = (v: string) => (/^(['"]).*\1$/.test(v) || v !== v.trim() ? (v.includes('"') ? `'${v}'` : `"${v}"`) : v)
+  const kept = (existsSync(file) ? readFileSync(file, 'utf8').split('\n') : []).filter((line) => !LOGIN_KEYS.some((k) => new RegExp(`^\\s*${k}\\s*=`).test(line)))
+  while (kept.length && kept.at(-1) === '') kept.pop()
+  const lines = [...kept, ...Object.entries(next).map(([k, v]) => `${k}=${write(v)}`)]
+  writeFileSync(file, `${lines.join('\n')}\n`, { mode: 0o600 })
+  chmodSync(file, 0o600)
+  return undefined
+}
+
+/** Whether this repo's agents may use the live backend at all. With no repos listed, every repo may. */
 export function liveFor(repoKey: string): boolean {
-  return Boolean(live?.gateway && live.repos?.includes(repoKey))
+  return Boolean(live?.gateway && (!live.repos?.length || live.repos.includes(repoKey)))
 }
 
 /** Something answers at the gateway. Any reply counts, a refusal included: it means the stack is up. */
@@ -56,7 +81,7 @@ function git(args: string[], cwd: string): string | undefined {
 }
 
 export interface Switched {
-  /** One line for the tester and the pull request: what is running, or why it is not. */
+  /** One line for the agent and the pull request: what is running, or why it is not. */
   line: string
   ok: boolean
   /** Put the service back on its own checkout and remove the working copy. */
@@ -97,10 +122,73 @@ export function switchTo(backend: RepoConfig, backendKey: string, issue: number,
   return { ok: false, line: `${backendKey} could not be switched to #${issue} (${branch}): ${said || out.error?.message || 'the dev runner failed'}. It runs its usual checkout, without that work.`, restore: nothing }
 }
 
-/** What the tester is told when the live backend is available for its stage. */
-export function liveNote(template: string, switched: Switched[]): string {
+// ---------------------------------------------------------------------------
+// Sharing. A service runs from one checkout, so what matters is which branch
+// each backend is on. Agents whose tickets agree on that use the backend
+// together; one that needs a different branch waits until nobody is on it.
+// They go in the order they asked, so a waiting one is not passed over forever.
+// ---------------------------------------------------------------------------
+
+export interface Want {
+  key: string
+  repo: RepoConfig
+  issue: number
+  branch: string
+}
+
+const held = new Map<string, { branch: string; sw: Switched }>()
+const queue: { wants: Want[]; go: (lines: string[]) => void }[] = []
+let users = 0
+
+const fits = (wants: Want[]) => wants.every((w) => held.get(w.key)?.branch === w.branch)
+
+/** Put every switched backend back on its own checkout. Also called when the run is stopped. */
+export function restoreAll(): void {
+  for (const h of held.values()) h.sw.restore()
+  held.clear()
+}
+
+function admit(): void {
+  while (queue[0] && (users === 0 || fits(queue[0].wants))) {
+    const { wants, go } = queue.shift()!
+    const lines: string[] = []
+    // Nobody is on the backend when a switch is needed, so a service never restarts under an agent.
+    for (const [key, h] of users === 0 ? [...held] : []) {
+      if (wants.some((w) => w.key === key && w.branch === h.branch)) continue
+      h.sw.restore()
+      held.delete(key)
+    }
+    for (const w of wants) {
+      const have = held.get(w.key)
+      const sw = have?.sw ?? switchTo(w.repo, w.key, w.issue, w.branch)
+      if (!have && sw.ok) held.set(w.key, { branch: w.branch, sw })
+      lines.push(sw.line)
+    }
+    users++
+    go(lines)
+  }
+}
+
+/** Wait for a turn on the backend with the branches this ticket relies on. Call `release` when the agent is done. */
+export function borrow(wants: Want[]): Promise<{ lines: string[]; release: () => void }> {
+  return new Promise((resolve) => {
+    let released = false
+    const release = () => {
+      if (released) return
+      released = true
+      users--
+      if (users === 0 && queue.length === 0) restoreAll()
+      admit()
+    }
+    queue.push({ wants, go: (lines) => resolve({ lines, release }) })
+    admit()
+  })
+}
+
+/** What an agent is told when the live backend is available for its stage. */
+export function liveNote(template: string, lines: string[]): string {
   return template
     .replaceAll('{{GATEWAY}}', live?.gateway ?? '')
-    .replaceAll('{{SWITCHED}}', switched.length ? switched.map((s) => `- ${s.line}`).join('\n') : '- Every backend runs its usual checkout.')
+    .replaceAll('{{SWITCHED}}', lines.length ? lines.map((l) => `- ${l}`).join('\n') : '- Every backend runs its usual checkout.')
     .replaceAll('{{RULES}}', live?.rules?.trim() || 'No extra rules were given.')
 }

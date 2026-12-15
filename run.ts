@@ -27,7 +27,7 @@ import { allRepos, repos, trackerOn, config, MANAGER_TITLE, flow, flowProblems, 
 import { Desk, planTicket } from './manager.ts'
 import { cardOf, updateTracker, type TrackerGoal } from './tracker.ts'
 import { record } from './state.ts'
-import { gatewayUp, liveFor, liveLogin, liveNote, switchTo, type Switched } from './live.ts'
+import { borrow, gatewayUp, liveFor, liveLogin, liveNote, restoreAll } from './live.ts'
 
 const AGENT_KEYS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']
 
@@ -485,14 +485,9 @@ function handBack(repo: RepoConfig, issue: Issue, why: string, logFile?: string)
 // same moment.
 const desks = new Map(flow.filter((s) => s.desk).map((s) => [s.id, new Desk(s.desk!)]))
 const gitDesk = new Desk(1)
-// One tester at a time on the live backend: a service runs from one checkout, so two tickets cannot each have their own.
-const liveDesk = new Desk(1)
-/** Backends switched for a tester that is still running. Put back if the run is stopped. */
-const borrowed = new Set<Switched>()
-const giveBack = () => {
-  for (const b of borrowed) b.restore()
-  borrowed.clear()
-}
+// Backends switched for agents are put back if the run is stopped.
+const giveBack = restoreAll
+let saidNoLogin = false
 process.on('exit', giveBack)
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => (giveBack(), process.exit(130)))
 const BUILD_AT = flow.findIndex((s) => s.kind === 'build')
@@ -544,33 +539,32 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
 
   /** Pull request sections by heading, filled from each stage's output tags. */
   const sections = new Map<string, string>()
-  /** What the tester had of the live backend, for the pull request. */
+  /** What the team had of the live backend, for the pull request. */
   let liveLine = ''
   const runStage = (s: Stage, round: number, extra: Record<string, string>) => {
-    // The live backend is for the gate that drives a browser, and only with a sign-in to use.
-    const login = s.kind === 'gate' && liveFor(repoKey) && readFileSync(promptPath(s.prompt), 'utf8').includes('{{BROWSER}}') ? liveLogin() : undefined
+    // The live backend is for any stage that runs the app in a browser, and only with a sign-in to use.
+    const wanted = Boolean(repo.browser) && liveFor(repoKey) && readFileSync(promptPath(s.prompt), 'utf8').includes('{{BROWSER}}')
+    const login = wanted ? liveLogin() : undefined
+    if (wanted && !login && !saidNoLogin) {
+      saidNoLogin = true
+      say("no sign-in is saved for the local backend (the board's Settings page), so agents use stubbed replies")
+    }
     const template = promptPath('browser-live.md')
     const live = async () => {
       if (!login || !existsSync(template)) return work()
-      return liveDesk.use(async () => {
-        if (!(await gatewayUp())) {
-          liveLine = 'The local backend was not running, so the tester used stubbed replies.'
-          say('the local backend is not answering; the tester uses stubbed replies')
-          return work()
-        }
-        const switched = (on?.relies ?? []).map((r) => switchTo(repos[r.key]!, r.key, r.issue, r.branch))
-        for (const sw of switched) if (sw.ok) borrowed.add(sw)
-        for (const sw of switched) say(`live backend: ${sw.line}`)
-        liveLine = ['The tester had the local backend, which uses shared data, not a private copy.', ...switched.map((sw) => sw.line)].join(' ')
-        try {
-          return await work({ BROWSER: liveNote(readFileSync(template, 'utf8'), switched) }, login)
-        } finally {
-          for (const sw of switched) {
-            sw.restore()
-            borrowed.delete(sw)
-          }
-        }
-      })
+      if (!(await gatewayUp())) {
+        liveLine = 'The local backend was not running, so the team used stubbed replies.'
+        say('the local backend is not answering; using stubbed replies')
+        return work()
+      }
+      const lent = await borrow((on?.relies ?? []).map((r) => ({ key: r.key, repo: repos[r.key]!, issue: r.issue, branch: r.branch })))
+      for (const line of lent.lines) say(`live backend: ${line}`)
+      liveLine = ['The team had the local backend, which uses shared data, not a private copy.', ...lent.lines].join(' ')
+      try {
+        return await work({ BROWSER: liveNote(readFileSync(template, 'utf8'), lent.lines) }, login)
+      } finally {
+        lent.release()
+      }
     }
     const work = async (over: Record<string, string> = {}, more: Record<string, string> = {}) => {
       const role = s.kind === 'build' ? `${s.role} ${worker}` : s.role
