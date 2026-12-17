@@ -990,6 +990,16 @@ function logTail(path: string): string | undefined {
 
 loadGrills()
 
+/** The causes a person can act on, said plainly; anything else as it came. */
+function inPlainWords(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error)
+  if (/Bad credentials|HTTP 401|not logged in|gh auth login/i.test(text)) return 'GitHub no longer accepts the sign-in on this machine, so the board cannot read your tickets. In a terminal, run: gh auth login -h github.com   Then reload this page.'
+  if (/ENOENT.*\bgh\b|gh: command not found/i.test(text)) return 'The GitHub command line tool (gh) is not installed or not on the PATH, so the board cannot read your tickets.'
+  if (/rate limit/i.test(text)) return 'GitHub is limiting requests from this machine for now. The board will work again in a few minutes.'
+  if (/ENOTFOUND|ETIMEDOUT|ECONNRESET|could not resolve host|dial tcp/i.test(text)) return 'The board could not reach GitHub. Check the network, then reload.'
+  return text.split('\n').slice(0, 2).join(' ')
+}
+
 createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost')
   try {
@@ -997,8 +1007,10 @@ createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
       res.end(readFileSync(join(HERE, 'board.html')))
     } else if (url.pathname === '/api/state') {
+      // Build it before answering, so a failure reaches the page as a message and not as an empty reply.
+      const body = await snapshot()
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-      res.end(await snapshot())
+      res.end(body)
     } else if (url.pathname === '/api/log') {
       const tail = logTail(url.searchParams.get('path') ?? '')
       res.writeHead(tail === undefined ? 404 : 200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
@@ -1132,8 +1144,10 @@ createServer(async (req, res) => {
       res.writeHead(404).end('Not found')
     }
   } catch (error) {
+    // Say what went wrong where the person who started the board can read it.
+    console.error(`${url.pathname}: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`)
     if (res.headersSent) res.end()
-    else res.writeHead(500, { 'content-type': 'text/plain' }).end(error instanceof Error ? error.message : String(error))
+    else res.writeHead(500, { 'content-type': 'text/plain' }).end(inPlainWords(error))
   }
 })
   .on('error', (error: NodeJS.ErrnoException) => {

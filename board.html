@@ -1435,7 +1435,13 @@ loadSeat(true)
 
 async function refresh() {
   try {
-    const res = await fetch('/api/state')
+    let res
+    try {
+      res = await fetch('/api/state')
+    } catch {
+      throw new Error('The board is not answering. Is bun run board still running?')
+    }
+    // The server says what is wrong in words meant for you.
     if (!res.ok) throw new Error(await res.text())
     lastState = await res.json()
     render(lastState)
@@ -1443,7 +1449,7 @@ async function refresh() {
   } catch (error) {
     const errors = document.getElementById('errors')
     errors.style.display = 'block'
-    errors.textContent = 'The board lost contact with the factory: ' + error.message + '. Is bun run board still running?'
+    errors.textContent = error.message
   }
 }
 refresh()
