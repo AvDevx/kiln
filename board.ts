@@ -963,6 +963,22 @@ function runsNow(): (StartedRun & { tail: string })[] {
     })
 }
 
+/** A ticket's pull request as its team wrote it, kept for a minute so an open page does not ask GitHub every few seconds. */
+const prTexts = new Map<string, { at: number; pr: { number: number; url: string; state: string; body: string } | null }>()
+async function prText(github: string, issue: number): Promise<{ number: number; url: string; state: string; body: string } | null> {
+  const id = `${github}#${issue}`
+  const had = prTexts.get(id)
+  if (had && Date.now() - had.at < 60_000) return had.pr
+  let pr: { number: number; url: string; state: string; body: string } | null = null
+  try {
+    pr = (JSON.parse(await gh(['pr', 'list', '--repo', github, '--head', `agent/issue-${issue}`, '--state', 'all', '--limit', '1', '--json', 'number,url,state,body'])) as (typeof pr)[])[0] ?? null
+  } catch {
+    // Shown as "no pull request text" on the page; the rest of the view still works.
+  }
+  prTexts.set(id, { at: Date.now(), pr })
+  return pr
+}
+
 /** When each repo's merges were last sent to the runner: one try per repo every ten minutes. */
 const caughtUp = new Map<string, number>()
 
@@ -1072,6 +1088,14 @@ createServer(async (req, res) => {
       const file = m && repos[m[1]!] ? join(SHOTS_DIR, m[1]!, m[2]!, m[3]!) : ''
       if (!file || m![3]!.includes('..') || !existsSync(file)) res.writeHead(404, { 'content-type': 'text/plain' }).end('No such picture.')
       else res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' }).end(readFileSync(file))
+    } else if (url.pathname === '/api/ticket' && req.method === 'GET') {
+      // What the full view of one ticket adds to the board's own data: the pull request's text and what the team did, in order.
+      const key = url.searchParams.get('repo') ?? ''
+      const number = Number(url.searchParams.get('number'))
+      const repo = repos[key]
+      if (!own(req) || !repo || !Number.isInteger(number) || number < 1) return void res.writeHead(404, { 'content-type': 'application/json' }).end('{"error":"No such ticket."}')
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      res.end(JSON.stringify({ pr: await prText(repo.github, number), history: readEvents().filter((e) => e.repo === key && e.issue === number && e.kind !== 'stage' && e.kind !== 'shipping').map((e) => ({ ts: e.ts, kind: e.kind, role: e.role, round: e.round, verdict: e.verdict, why: e.why, detail: e.detail, ms: e.ms })) }))
     } else if (url.pathname === '/api/state') {
       // Build it before answering, so a failure reaches the page as a message and not as an empty reply.
       const body = await snapshot()

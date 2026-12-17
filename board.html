@@ -325,6 +325,36 @@
   .job .act:hover { background: var(--ink); color: var(--paper); } .job .act:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
   /* The hot seat: one feature's grilling, as a conversation with a form at the end. */
+  .job.open { cursor: pointer; }
+  .tk { max-width: 980px; margin: 0 28px 8px; }
+  .tk .back { color: #9cc7ff; font-size: 13px; }
+  .tk-sheet { margin-top: 12px; padding: 22px 26px 8px; background: var(--paper); color: var(--ink); border-top: 6px solid var(--ink); border-radius: 3px 3px 6px 6px; box-shadow: 0 10px 18px rgb(0 0 0 / 0.35); }
+  .tk-sheet .tags { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .tk-sheet h1 { margin: 0 0 10px; font: 700 34px/1.05 var(--sign); color: var(--ink); overflow-wrap: anywhere; max-width: 30ch; }
+  .tk-part h2 { color: var(--ink); }
+  .tk-part .tk-log details summary { font-weight: 400; color: #3a4552; font-size: 13.5px; } .tk-log .md { font-size: 13.5px; }
+  .tk-sheet .t-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+  .tk-sheet .acts { display: flex; flex-wrap: wrap; gap: 0 8px; }
+  .tk-sheet .act { all: unset; cursor: pointer; font: 600 13px var(--body); border: 1.5px solid var(--ink); border-radius: 4px; padding: 5px 10px; margin-top: 12px; }
+  .tk-sheet .act:hover { background: var(--ink); color: var(--paper); } .tk-sheet .act:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .tk-part { margin-top: 20px; padding: 14px 0 16px; border-top: 1px solid var(--rule); font-size: 14.5px; line-height: 1.5; }
+  .tk-part h2 { margin: 0 0 8px; font: 700 20px/1.1 var(--sign); }
+  .tk-part p { margin: 0 0 8px; max-width: 75ch; overflow-wrap: anywhere; }
+  .tk-part .note { font-size: 13px; } .tk-part .why { font-size: 13.5px; max-width: 75ch; }
+  .tk-pre { white-space: pre-wrap; }
+  .tk-log { list-style: none; margin: 10px 0 0; padding: 0; }
+  .tk-log li { display: grid; grid-template-columns: 112px 1fr; gap: 12px; padding: 7px 0; border-top: 1px dashed var(--rule); }
+  .tk-log time { color: var(--faded); font-size: 12.5px; padding-top: 2px; font-variant-numeric: tabular-nums; }
+  .tk-log p { margin: 2px 0 0; color: #3a4552; font-size: 13.5px; }
+  .tk-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 18px; margin-top: 10px; }
+  .tk-shots figure { margin: 0; } .tk-shots img { display: block; max-width: 100%; max-height: 520px; border: 1px solid rgba(0, 0, 0, .3); border-radius: 4px; }
+  .tk-shots figcaption { margin-top: 6px; font-size: 13px; overflow-wrap: anywhere; }
+  .tk-part details summary { cursor: pointer; font-weight: 600; } .tk-part .md { max-height: none; padding: 8px 0 0; color: var(--ink); }
+  .tk-others { list-style: none; margin: 8px 0 0; padding: 0; } .tk-others li { display: flex; gap: 10px; align-items: baseline; padding: 5px 0; }
+  .tk-others a { color: var(--ink); }
+  .tk-chat-h { margin: 28px 0 0; font: 700 24px/1.1 var(--sign); color: #fff; }
+  .tk-seat { margin-top: 12px; } .tk-seat .seat-head .back, .tk-seat .seat-head h1 { display: none; }
+  @media (max-width: 640px) { .tk-log li { grid-template-columns: 1fr; gap: 0; } .tk-shots { grid-template-columns: 1fr; } }
   .seat { max-width: 860px; margin: 0 28px 60px; }
   .seat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-bottom: 18px; }
   .seat-head h1 { margin: 0; font: 700 30px/1.05 var(--sign); color: #fff; flex: 1 1 320px; overflow-wrap: anywhere; padding-top: 4px; }
@@ -410,6 +440,11 @@
       <main class="stations" id="board"></main>
     </div>
   </div>
+</section>
+
+<section class="page" id="page-ticket" hidden>
+  <div class="tk" id="ticket"></div>
+  <div class="seat tk-seat" id="ticketseat"></div>
 </section>
 
 <section class="page" id="page-grill" hidden>
@@ -616,9 +651,10 @@ const PAGES = ['floor', 'team', 'insights', 'runs', 'repos', 'settings']
 function showPage() {
   // "#grill/<id>" is one feature's grilling; it has no tab of its own.
   const grill = location.hash.startsWith('#grill/')
-  const page = grill ? 'grill' : PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'floor'
-  for (const p of [...PAGES, 'grill']) document.getElementById('page-' + p).hidden = p !== page
-  if (grill) { document.title = 'Kiln: Grilling'; for (const a of document.querySelectorAll('.pages a')) a.removeAttribute('aria-current'); return }
+  const ticket = location.hash.startsWith('#ticket/')
+  const page = grill ? 'grill' : ticket ? 'ticket' : PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'floor'
+  for (const p of [...PAGES, 'grill', 'ticket']) document.getElementById('page-' + p).hidden = p !== page
+  if (grill || ticket) { document.title = grill ? 'Kiln: Grilling' : 'Kiln: Ticket'; for (const a of document.querySelectorAll('.pages a')) a.removeAttribute('aria-current'); return }
   for (const a of document.querySelectorAll('.pages a')) a.getAttribute('href') === '#' + page ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')
   document.title = 'Kiln: ' + page[0].toUpperCase() + page.slice(1)
 }
@@ -1173,35 +1209,22 @@ function jobTicket(c, manyRepos, moved) {
     f.grill && el('a', { class: 'act', href: '#grill/' + f.grill }, f.note?.startsWith('Your move') ? 'Answer' : 'Open'))
   const [name, tone] = STAGES[t.stage] ?? [t.stage, 'idle']
   const label = t.stage === 'working' && t.label ? t.label : name
-  const done = f.tickets.filter((x) => DONE.includes(x.stage)).length
-  return el('article', { class: 'job' + (moved ? ' arrive' : ''), 'data-tone': toneOf(c) },
+  const open = '#ticket/' + encodeURIComponent(t.repo ?? f.repo) + '/' + t.number
+  // The card says where the ticket is and who has it. Everything else is one click away, in the ticket's own view.
+  const card = el('article', { class: 'job open' + (moved ? ' arrive' : ''), 'data-tone': toneOf(c) },
     c.station === 'merged' && el('span', { class: 'shipped', 'aria-hidden': 'true' }, 'Shipped'),
     head,
-    el('h3', {}, link(t.url, t.title)),
-    f.tickets.length > 1 && el('p', { class: 'note of' }, 'Part of ', f.url ? link(f.url, f.title, 'link') : f.title, ', ' + done + ' of ' + f.tickets.length + ' merged'),
+    el('h3', {}, el('a', { href: open }, t.title)),
     el('div', { class: 't-row' },
       el('span', { class: 'stamp ' + tone }, RUNNING.includes(t.stage) && el('span', { class: 'gear', 'aria-hidden': 'true' }, '⚙'), label),
       t.pr && link(t.pr.url, 'PR #' + t.pr.number, 'link'),
       t.pr && copyButton(t.pr.url, 'PR #' + t.pr.number),
-      t.pr && t.stage === 'pr-open' && t.pr.checks && el('span', { class: 'note', style: 'margin:0' }, CHECKS[t.pr.checks] ?? t.pr.checks.toLowerCase()),
-      (t.logs ?? []).map((l) => el('button', { class: 'link', onclick: () => showLog(l.path, '#' + t.number + ' ' + l.label.toLowerCase()) }, l.label))),
+      t.pr && t.stage === 'pr-open' && t.pr.checks && el('span', { class: 'note', style: 'margin:0' }, CHECKS[t.pr.checks] ?? t.pr.checks.toLowerCase())),
     t.role && el('p', { class: 'note holder' }, 'With ' + t.role + (t.round > 1 ? ', round ' + t.round + ' after a send-back' : '')),
     t.note && el('p', { class: 'note' }, t.note),
-    t.why?.length && el('div', { class: 'why' }, el('p', { class: 'why-h' }, 'Why it is here'), el('ul', {}, t.why.map((w) => el('li', {}, w)))),
-    t.shots && el('details', { class: 'shots' },
-      el('summary', {}, (t.shots.shots.length ? t.shots.shots.length + ' screenshot' + (t.shots.shots.length > 1 ? 's' : '') : 'No screenshots could be taken') + (t.shots.by ? ' by the ' + t.shots.by.toLowerCase() : '') + ', ' + new Date(t.shots.at).toLocaleString()),
-      el('p', { class: 'shot-note' }, t.shots.live ? 'Taken against the local backend, with shared data.' : 'Taken with stubbed replies, not the real backend.'),
-      t.shots.note && el('p', { class: 'shot-note' }, t.shots.note),
-      t.shots.shots.map((s) => {
-        const src = '/shots/' + encodeURIComponent(t.repo ?? f.repo) + '/' + t.number + '/' + encodeURIComponent(s.file)
-        return el('figure', {}, el('img', { src, alt: s.caption || s.file, loading: 'lazy', onclick: () => window.open(src, '_blank') }), el('figcaption', {}, s.caption || s.file))
-      })),
-    el('div', { class: 'acts' },
-      el('button', { class: 'act', type: 'button', onclick: () => openChat({ repo: t.repo ?? f.repo, number: t.number }) }, 'Chat'),
-      t.showable && el('button', { class: 'act', type: 'button', onclick: () => showMe(t) }, t.shots ? 'Retake screenshots' : 'Show me'),
-      t.stage === 'queued' && el('button', { class: 'act', type: 'button', onclick: () => buildFirst(t) }, 'Build this now'),
-      t.stage === 'needs-you' && t.pr && el('button', { class: 'act', type: 'button', onclick: () => tryAgain(t) }, 'Try again')),
-    t.plan && el('p', { class: 'note plan' }, managerName + ': ' + t.plan))
+    t.shots?.shots.length > 0 && el('p', { class: 'note' }, t.shots.shots.length + ' screenshot' + (t.shots.shots.length > 1 ? 's' : '')))
+  card.addEventListener('click', (e) => { if (!e.target.closest('a, button')) location.hash = open })
+  return card
 }
 
 function lampOf(cards) {
@@ -1211,6 +1234,115 @@ function lampOf(cards) {
   if (tones.includes('you')) return 'you'
   return ''
 }
+
+// ---- One ticket, in full ----
+// The card on the floor is the summary. This is the whole file on the ticket: where it stands, what the team
+// decided and why, the pictures, the other tickets of the same feature, the logs, and the chat about it.
+const onTicket = () => /^#ticket\/([^/]+)\/(\d+)$/.exec(location.hash)
+let ticketMore = null, ticketFor = '', ticketShown = '', ticketChat = '', ticketTimer
+const WHEN = (ts) => new Date(ts).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+const VERDICTS = { pass: 'passed it', changes: 'asked for changes', unchecked: 'passed it, with part not checked', none: 'gave no verdict', done: 'finished', blocked: 'could not finish' }
+function decisionOf(e) {
+  const who = e.role === 'Manager' ? managerName : (e.role ?? 'The team')
+  if (e.kind === 'planned') return [who + ' planned the work', [e.detail, e.why].filter(Boolean).join(' ')]
+  if (e.kind === 'staged') return [who + (e.round > 1 ? ' (round ' + e.round + ') ' : ' ') + (VERDICTS[e.verdict] ?? e.verdict ?? 'finished') + (e.ms ? ', after ' + span(e.ms) : ''), e.why ?? '']
+  if (e.kind === 'pr') return ['Pull request opened', '']
+  if (e.kind === 'handback') return ['Handed to you', e.detail ?? '']
+  if (e.kind === 'merged') return ['Merged', '']
+  if (e.kind === 'failed') return ['The run failed', e.detail ?? '']
+  return [e.kind, e.detail ?? '']
+}
+async function loadTicket() {
+  clearTimeout(ticketTimer)
+  const m = onTicket()
+  if (!m) return
+  const repo = decodeURIComponent(m[1]), number = Number(m[2]), id = repo + '#' + number
+  if (ticketFor !== id) {
+    // A different ticket: nothing of the last one may show while this one loads.
+    ticketFor = id; ticketMore = null; ticketShown = ''; ticketChat = ''
+    $('ticketseat').replaceChildren()
+    send('/api/grill/open', { repo, number }).then(([ok, out]) => { if (ok && ticketFor === id) { ticketChat = out.id; seatShown = ''; loadSeat(true) } })
+  }
+  renderTicket()
+  const res = await fetch('/api/ticket?repo=' + encodeURIComponent(repo) + '&number=' + number).catch(() => null)
+  if (res?.ok && ticketFor === id) { ticketMore = await res.json(); renderTicket() }
+  ticketTimer = setTimeout(loadTicket, 30000)
+}
+function renderTicket() {
+  const m = onTicket()
+  if (!m) return
+  if (!lastState) return void $('ticket').replaceChildren(el('p', { class: 'lede', style: 'margin:0' }, 'Loading the ticket…'))
+  const repo = decodeURIComponent(m[1]), number = Number(m[2])
+  const f = lastState.features.find((x) => x.tickets.some((t) => (t.repo ?? x.repo) === repo && t.number === number))
+  const t = f?.tickets.find((x) => (x.repo ?? f.repo) === repo && x.number === number)
+  const back = el('a', { class: 'back', href: '#floor' }, 'Back to the floor')
+  if (!t) return void $('ticket').replaceChildren(back, el('p', { class: 'lede', style: 'margin:12px 0 0' }, 'This ticket is not on the board. It may be closed for more than a week, or in a repo that is not set up here.'))
+  // Redrawn only when something changed, so a picture you opened or a list you unfolded stays as it is.
+  const mark = JSON.stringify([t, f.tickets.map((x) => [x.number, x.stage, x.title]), ticketMore])
+  if (mark === ticketShown) return
+  ticketShown = mark
+  const [name, tone] = STAGES[t.stage] ?? [t.stage, 'idle']
+  const part = (title, ...kids) => kids.some(Boolean) && el('section', { class: 'tk-part' }, el('h2', {}, title), ...kids)
+  const others = f.tickets.filter((x) => x !== t)
+  const history = ticketMore?.history ?? []
+  const pr = ticketMore?.pr
+  $('ticket').replaceChildren(...[
+    back,
+    el('div', { class: 'tk-sheet' },
+      el('div', { class: 'tags' },
+        f.card && el('span', { class: 'card-ref' }, f.card),
+        el('span', { class: 'in-repo' }, repo),
+        t.priority && el('span', { class: 'first' }, 'Priority'),
+        el('span', { class: 'count' }, '#' + t.number)),
+      el('h1', {}, t.title),
+      el('div', { class: 't-row' },
+        el('span', { class: 'stamp ' + tone }, t.stage === 'working' && t.label ? t.label : name),
+        link(t.url, 'Ticket on GitHub', 'link'),
+        t.pr && link(t.pr.url, 'PR #' + t.pr.number, 'link'),
+        t.pr && copyButton(t.pr.url, 'PR #' + t.pr.number),
+        t.pr?.checks && t.stage === 'pr-open' && el('span', { class: 'note', style: 'margin:0' }, CHECKS[t.pr.checks] ?? t.pr.checks.toLowerCase())),
+      el('div', { class: 'acts' },
+        t.showable && el('button', { class: 'act', type: 'button', onclick: () => showMe(t) }, t.shots ? 'Retake screenshots' : 'Show me'),
+        t.stage === 'queued' && el('button', { class: 'act', type: 'button', onclick: () => buildFirst(t) }, 'Build this now'),
+        t.stage === 'needs-you' && t.pr && el('button', { class: 'act', type: 'button', onclick: () => tryAgain(t) }, 'Try again')),
+
+      part('Where it stands',
+        t.role && el('p', {}, 'With ' + t.role + (t.round > 1 ? ', round ' + t.round + ' after a send-back' : '') + '.'),
+        t.note && el('p', {}, t.note),
+        t.waits?.length > 0 && el('p', {}, 'Waits on ' + t.waits.join(', ') + '.'),
+        !t.role && !t.note && !t.waits?.length && el('p', {}, name + '.'),
+        t.why?.length > 0 && el('div', { class: 'why' }, el('p', { class: 'why-h' }, 'Why it is here'), el('ul', {}, t.why.map((w) => el('li', {}, w))))),
+
+      part('What the team decided',
+        t.plan && el('p', {}, el('strong', {}, managerName + "'s plan: "), t.plan),
+        history.length > 0 && el('ol', { class: 'tk-log' }, history.map((e) => { const [what, why] = decisionOf(e); return el('li', {}, el('time', {}, WHEN(e.ts)), el('div', {}, el('strong', {}, what), why && (why.length > 320 ? el('details', {}, el('summary', {}, why.slice(0, 160).replace(/\s+\S*$/, '') + '… (read all)'), el('div', { class: 'md' }, markdown(why))) : el('p', {}, inline(why))))) })),
+        !t.plan && !history.length && el('p', { class: 'note' }, ticketMore ? 'The team has not started on this ticket on this machine.' : 'Loading…')),
+
+      part('Screenshots',
+        t.shots && el('p', { class: 'note' }, (t.shots.by ? 'Taken by the ' + t.shots.by.toLowerCase() : 'Taken') + ' on ' + WHEN(t.shots.at) + ', ' + (t.shots.live ? 'against the local backend, with shared data.' : 'with stubbed replies, not the real backend.')),
+        t.shots?.note && el('p', { class: 'tk-pre' }, t.shots.note),
+        t.shots?.shots.length > 0 && el('div', { class: 'tk-shots' }, t.shots.shots.map((s) => {
+          const src = '/shots/' + encodeURIComponent(repo) + '/' + t.number + '/' + encodeURIComponent(s.file)
+          return el('figure', {}, el('a', { href: src, target: '_blank', rel: 'noopener' }, el('img', { src, alt: s.caption || s.file, loading: 'lazy' })), el('figcaption', {}, s.caption || s.file))
+        })),
+        !t.shots && el('p', { class: 'note' }, t.showable ? 'None yet. Show me, above, has the factory run this ticket and photograph what changed.' : 'None. This ticket has no pull request with a screen to show.')),
+
+      part('In the pull request',
+        pr?.body ? el('details', {}, el('summary', {}, 'What the team wrote for the reviewer, PR #' + pr.number), el('div', { class: 'md' }, markdown(pr.body))) : el('p', { class: 'note' }, ticketMore ? 'No pull request yet.' : 'Loading…')),
+
+      others.length > 0 && part('Same feature: ' + f.title,
+        f.url && el('p', {}, link(f.url, 'The spec on GitHub', 'link')),
+        el('ul', { class: 'tk-others' }, others.map((x) => {
+          const [n, tn] = STAGES[x.stage] ?? [x.stage, 'idle']
+          return el('li', {}, el('span', { class: 'stamp ' + tn }, n), el('a', { href: '#ticket/' + encodeURIComponent(x.repo ?? f.repo) + '/' + x.number }, (x.repo ?? f.repo) + ' #' + x.number + ' ' + x.title))
+        }))),
+
+      part('Run logs',
+        t.logs?.length > 0 ? el('div', { class: 't-row' }, t.logs.map((l) => el('button', { class: 'link', onclick: () => showLog(l.path, '#' + t.number + ' ' + l.label.toLowerCase()) }, l.label))) : el('p', { class: 'note' }, 'No logs on this machine.'))),
+    el('h2', { class: 'tk-chat-h' }, 'Chat about this ticket')
+  ].filter(Boolean))
+}
+addEventListener('hashchange', () => { if (onTicket()) scrollTo(0, 0); loadTicket() })
 
 let managerName = 'Manager'
 function nextButton(step, main) {
@@ -1359,7 +1491,9 @@ function renderRunsNow(state) {
 // ---- The hot seat: one feature's grilling ----
 let seatTimer = null
 let seatShown = ''
-const seatId = () => (location.hash.startsWith('#grill/') ? location.hash.slice(7) : '')
+const seatId = () => (location.hash.startsWith('#grill/') ? location.hash.slice(7) : onTicket() ? ticketChat : '')
+/** Where the conversation is drawn: its own page, or the foot of a ticket's view. */
+const seatBox = () => (onTicket() ? $('ticketseat') : $('seat'))
 
 /** The form for one round of questions. Returns the node and a function that reads the answers. */
 function askForm(questions) {
@@ -1407,6 +1541,7 @@ function renderSeat(g) {
     el('button', { type: 'button', class: 'btn danger', onclick: async () => {
       if (!confirm(about ? 'Clear this conversation? Anything it already changed stays.' : 'Take this session off the board? The conversation is deleted. Anything it already published on GitHub or the tracker stays.')) return
       await send('/api/grill/close', { id: g.id })
+      if (onTicket()) { ticketFor = ''; return loadTicket() }
       location.hash = '#floor'; refresh()
     } }, about ? 'Clear chat' : 'Close session'))
   const intro = about && !g.turns.length && el('p', { class: 'lede', style: 'margin:0 0 16px' }, about.kind === 'ticket'
@@ -1447,7 +1582,7 @@ function renderSeat(g) {
     tail.push(el('div', { class: 'say' }, el('label', { for: 'sayfree' }, questions?.length ? 'Or answer in your own words instead' : g.status === 'done' ? 'Ask for a change' : about ? 'Your message' : 'Your reply'), box,
       el('div', { class: 'row' }, el('button', { type: 'button', class: 'btn' + (questions?.length ? '' : ' main'), onclick: () => box.value.trim() && say(box.value.trim()) }, 'Send'))))
   }
-  $('seat').replaceChildren(...[head, intro, ...turns, ...tail].filter(Boolean))
+  seatBox().replaceChildren(...[head, intro, ...turns, ...tail].filter(Boolean))
 }
 
 async function loadSeat(force) {
@@ -1455,12 +1590,13 @@ async function loadSeat(force) {
   const id = seatId()
   if (!id) return
   const res = await fetch('/api/grill?id=' + encodeURIComponent(id)).catch(() => null)
-  if (!res?.ok) return void $('seat').replaceChildren(el('p', { class: 'lede', style: 'margin:0' }, 'This session is not on the board any more. ', el('a', { href: '#floor' }, 'Back to the floor')))
+  if (!res?.ok) return void seatBox().replaceChildren(el('p', { class: 'lede', style: 'margin:0' }, 'This session is not on the board any more. ', el('a', { href: '#floor' }, 'Back to the floor')))
   const g = await res.json()
   // Redraw only when something changed, so a half-filled form is never wiped.
   const mark = [g.id, g.status, g.turns.length, g.turns.at(-1)?.text.length, g.turns.at(-1)?.steps?.length, g.activity].join('|')
   if (force || mark !== seatShown) {
-    const atEnd = innerHeight + scrollY >= document.body.scrollHeight - 160
+    // In a ticket's view the chat is the last part of a long page: do not pull the reader down to it.
+    const atEnd = !onTicket() && innerHeight + scrollY >= document.body.scrollHeight - 160
     renderSeat(g)
     if (atEnd && g.status === 'working') scrollTo(0, document.body.scrollHeight)
     if (seatShown.split('|')[1] === 'working' && g.status !== 'working') document.querySelector('.ask, .done-note, .stop-note')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -1470,6 +1606,7 @@ async function loadSeat(force) {
 }
 addEventListener('hashchange', () => { seatShown = ''; loadSeat(true) })
 loadSeat(true)
+loadTicket()
 
 async function refresh() {
   try {
@@ -1484,6 +1621,7 @@ async function refresh() {
     lastState = await res.json()
     render(lastState)
     renderRunsNow(lastState)
+    renderTicket()
   } catch (error) {
     const errors = document.getElementById('errors')
     errors.style.display = 'block'

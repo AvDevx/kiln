@@ -8,6 +8,7 @@ It is built on [Sandcastle](https://github.com/mattpocock/sandcastle) and follow
 
 Everything below can be done from the board instead of a terminal.
 
+- **A card is a summary.** It shows where a ticket is, who has it and its pull request. Click it to open the ticket in full: where it stands and why, what the team decided at each step, its screenshots, the other tickets of the same feature, the pull request's text, the run logs, and the chat about it.
 - **New feature** starts the grilling there. Type a tracker card or a sentence, leave the repo to Kiln or pick one, and the feature appears in the first column. Open it to see what the session found and to answer its questions: each is a card with the choices spelled out and the recommended one already picked. You can type your own answer or add a note to any of them. Close the tab and come back; the conversation is kept.
 - **Chat** on a ticket's card opens a conversation about that ticket. Ask what the team did and why, what the pull request changes, or why it is waiting. It reads the ticket, the pull request and the logs before it answers. It can also change the ticket or write a follow-up for the team, after asking you.
 - **Chat with** a team member, from their card on the Team page, talks to that role with the instructions it works to. Tell it to work differently from now on and it changes its own instructions, after asking you; the Team page shows the change and can undo it.
