@@ -26,7 +26,7 @@ import { seatbelt } from '@ai-hero/sandcastle/sandboxes/seatbelt'
 import { allRepos, repos, trackerOn, config, MANAGER_TITLE, flow, flowProblems, HANDBACK_LABEL, HERE, MODEL, pack, packDir, promptPath, READY_LABEL, PRIORITY_LABEL, repoOrFail, type RepoConfig, type Stage } from './config.ts'
 import { Desk, planTicket } from './manager.ts'
 import { cardOf, updateTracker, type TrackerGoal } from './tracker.ts'
-import { readEvents, record } from './state.ts'
+import { designReview, readEvents, record, saveDesignReview } from './state.ts'
 import { borrow, ensureUp, gatewayUp, holdAddress, liveFor, liveLogin, liveNote, restoreAll } from './live.ts'
 
 const AGENT_KEYS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']
@@ -286,6 +286,9 @@ function skipReason(repo: RepoConfig, me: string, issue: ApiIssue, body: string,
   // The factory only builds tickets assigned to the person running it.
   const assignees = (issue.assignees ?? []).map((a) => a.login)
   if (!assignees.includes(me)) return assignees.length ? `assigned to ${assignees.join(', ')}, not to you` : `not assigned to you (${me})`
+  // A drawn design is yours to approve before anything is built from it.
+  const key = Object.keys(repos).find((k) => repos[k]!.github === repo.github)
+  if (key && designReview(key, issue.number)?.state === 'waiting') return 'its design is waiting for you to approve it on the board'
   // A spec is built through its tickets, never as one piece of work.
   const tickets = issue.sub_issues_summary?.total ?? 0
   if (tickets > 0) return `a spec with ${tickets} ticket${tickets === 1 ? '' : 's'} under it; the team builds the tickets, not the spec`
@@ -614,17 +617,23 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     CHECK_COMMANDS: repo.checks.map((c) => `- \`${c}\``).join('\n'),
     CHECK_COMMANDS_INLINE: repo.checks.map((c) => `\`${c}\``).join(', '),
     BROWSER: browserNote(repo),
-    BASE_REF: baseRef
+    BASE_REF: baseRef,
+    DESIGN_CHANGES: 'None. This is your first drawing of this ticket.'
   }
+  // A person's answer on a design drawn in an earlier run: redraw it, or build from it.
+  const review = again ? undefined : designReview(repoKey, issue.number)
+  const designer = flow.slice(0, flow.findIndex((s) => s.kind === 'build')).find((s) => readFileSync(promptPath(s.prompt), 'utf8').includes('KILN_DESIGN_OUT'))
 
   // The manager decides which optional stages this ticket needs.
   const optional = flow.filter((s) => s.optional)
   const plan = await planTicket(issue.title, issue.body, parentSpec, optional, flow.filter((s) => !s.optional).map((s) => s.role.toLowerCase()), Boolean(repo.browser) && liveFor(repoKey) && Boolean(liveLogin()))
-  const used = (s: Stage) => !s.optional || plan.use[s.id] !== false
+  // Once a design is drawn the designer stays on the ticket, whatever the manager would plan today.
+  const used = (s: Stage) => (review && s === designer) || !s.optional || plan.use[s.id] !== false
   const teamLine = optional.map((s) => `${s.role.toLowerCase()} ${used(s) ? 'assigned' : 'skipped'}`).join(', ') || 'whole team assigned'
   const before = again ? /## (?:Unresolved|For you to check)\n([\s\S]*?)(?=\n## |$)/.exec(again.pr.body)?.[1]?.trim() : undefined
   const by = process.env.KILN_STARTED_BY
-  const why = again ? `Second try${by ? `, started by ${by}` : ''}. The first try was handed to you with this open: ${before ? inShort(before) : 'see the pull request.'}` : undefined
+  const answered = review?.state === 'approved' ? `You approved the design${review.changes ? ` and said: ${inShort(review.changes)}` : ''}. The team builds from it.` : review?.state === 'changes' ? `You asked the designer to change the design: ${inShort(review.changes ?? '')}` : undefined
+  const why = answered ?? (again ? `Second try${by ? `, started by ${by}` : ''}. The first try was handed to you with this open: ${before ? inShort(before) : 'see the pull request.'}` : undefined)
   record({ repo: repoKey, kind: 'planned', issue: issue.number, role: 'Manager', detail: `${teamLine}. ${plan.why}`, why })
   say(`manager: ${teamLine}. ${plan.why}`)
   track(issue.card, 'in-progress', [`The Kiln team started on GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, `${MANAGER_TITLE}'s plan: ${teamLine}. ${plan.why}`])
@@ -697,10 +706,9 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       // once there is a design in it.
       const designDir = repo.browser ? join(DESIGNS, repoKey, String(issue.number)) : undefined
       const draws = Boolean(designDir) && text.includes('KILN_DESIGN_OUT')
-      if (draws) {
-        rmSync(designDir!, { recursive: true, force: true })
-        mkdirSync(designDir!, { recursive: true })
-      }
+      // A redraw starts from the drawing a person saw, so that one is kept for the designer to change.
+      if (draws && review?.state !== 'changes') rmSync(designDir!, { recursive: true, force: true })
+      if (draws) mkdirSync(designDir!, { recursive: true })
       const designEnv: Record<string, string> = draws ? { KILN_DESIGN_OUT: designDir! } : designDir && text.includes('KILN_DESIGN') && existsSync(join(designDir, 'index.json')) ? { KILN_DESIGN: designDir } : {}
       const result = await sandbox.run({ name, agent: claudeCode(MODEL, { env: { ...agentEnv, ...browserEnv(repo), ...(shotsDir ? { KILN_SHOTS: shotsDir } : {}), ...designEnv, ...more } }), promptFile: promptPath(s.prompt), promptArgs, maxIterations: 1 })
       if (draws && saveShots(designDir!, result.stdout, { from: branch, live: false, by: role }, false, 'frames')) say(`${role} drew the design`)
@@ -731,20 +739,48 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   const flags: string[] = []
   /** What a gate could not check and found nothing wrong with: the work goes on, and a person checks these. */
   const unchecked = new Map<string, string>()
+  /** Set when the ticket stops here for a person to approve its design. */
+  let waiting = false
+  /** Whether the designer worked in this run: a drawing left by an older run is not one to approve. */
+  let drew = false
 
   try {
     // Notes written before any code: design, and anything else the flow puts there.
     const notes: string[] = []
+    /** The same notes by stage, kept with a design that waits for approval. */
+    let kept = review?.notes ?? []
+    const noteOf = (n: { stage: string; text: string }) => `### From the ${(flow.find((f) => f.id === n.stage)?.role ?? n.stage).toLowerCase()}\n\n${n.text}`
+    // A design a person has answered: the notes before it were written then, and are not written again.
+    if (review?.state === 'approved') notes.push(...kept.map(noteOf), ...(review.changes ? [`### From the person who approved the design\n\n${review.changes}`] : []))
+    if (review?.state === 'changes') {
+      kept = kept.filter((n) => n.stage !== designer?.id)
+      notes.push(...kept.map(noteOf))
+    }
     // On a second try the notes were written the first time; they are in the pull request.
     if (again) notes.push(`### From the first try\n\nThis ticket was worked before and handed to a person. Its pull request, with the earlier notes and results:\n\n${again.pr.body.slice(0, 14_000)}`)
-    for (const s of again ? [] : flow.slice(0, BUILD_AT)) {
+    for (const s of again || review?.state === 'approved' ? [] : flow.slice(0, BUILD_AT)) {
       if (!used(s)) continue
+      // On a redraw only the designer works.
+      if (review?.state === 'changes' && s !== designer) continue
+      if (s === designer) drew = true
+      const redraw: Record<string, string> = review?.state === 'changes' ? { DESIGN_CHANGES: [`A person looked at your drawing and asked for this:\n\n${quote(review.changes ?? '')}`, `Your earlier note:\n\n${review.notes.find((n) => n.stage === s.id)?.text ?? '(None was kept.)'}`, 'Your earlier `mockup.html` and its pictures are still in the folder. Change that drawing; do not start again. Take every picture again, and delete the picture of any frame you remove. Write your whole note again, not only what changed.'].join('\n\n') } : {}
       // A later note-writer reads the notes before it, so the UI design fits the architecture.
-      const r = await runStage(s, 1, { NOTES: notes.join('\n\n') || 'None. Nobody worked on this ticket before you. Work from the ticket.' })
+      const r = await runStage(s, review?.round ? review.round + 1 : 1, { NOTES: notes.join('\n\n') || 'None. Nobody worked on this ticket before you. Work from the ticket.', ...redraw })
       const blocked = between(r.stdout, 'blocked')
       if (blocked) return giveUp(`The ${s.role.toLowerCase()} could not go on:\n\n${quote(blocked)}`, r.logFilePath)
       const note = between(r.stdout, 'note')
       if (note) notes.push(`### From the ${s.role.toLowerCase()}\n\n${note}`)
+      if (note) kept = [...kept, { stage: s.id, text: note }]
+    }
+    if (review?.state === 'changes' && !existsSync(join(DESIGNS, repoKey, String(issue.number), 'index.json'))) return giveUp('You asked for changes to the design, and the UI designer handed back no drawing. Its log says why.')
+    // A design was drawn and nobody has approved it: stop here. Nothing is built until a person answers on the board.
+    if (drew && designer && existsSync(join(DESIGNS, repoKey, String(issue.number), 'index.json'))) {
+      const round = (review?.round ?? 0) + 1
+      saveDesignReview(repoKey, issue.number, { state: 'waiting', at: new Date().toISOString(), round, notes: kept })
+      record({ repo: repoKey, kind: 'design', issue: issue.number, role: designer.role, round, detail: round > 1 ? 'Redrawn with the changes you asked for. It waits for you to approve it.' : 'Drawn. It waits for you to approve it before anything is built.' })
+      say('manager: the design is drawn; waiting for a person to approve it on the board')
+      waiting = true
+      return 'design drawn: waiting for you to approve it on the board'
     }
     const NOTES = notes.join('\n\n') || 'None. Nobody worked on this ticket before you. Work from the ticket.'
 
@@ -792,6 +828,8 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     }
   } finally {
     await sandbox.close()
+    // Nothing was committed, so the branch is empty: clear it, and the next run starts the ticket clean.
+    if (waiting) try { discardLeftover(repo, branch) } catch { /* already gone */ }
   }
 
   record({ repo: repoKey, kind: 'shipping', issue: issue.number, role: 'Manager' })

@@ -15,7 +15,7 @@ import { cardOf, toolsLimited } from './tracker.ts'
 import { allRepos, tracker, flow, live, loadRepos, LOCAL_FILE, localRepos, HERE, pack, promptPath, repos, config, type Need, type RepoConfig } from './config.ts'
 import { liveLogin, saveLogin } from './live.ts'
 import { faceSvg, tileOf } from './faces.ts'
-import { isAlive, readEvents, type FactoryEvent } from './state.ts'
+import { designReview, isAlive, readEvents, saveDesignReview, type FactoryEvent } from './state.ts'
 import { docsWaiting, inspectFolder, jobFor, openDocsPr, setUp } from './onboard.ts'
 import { closeGrill, getGrill, listGrills, loadGrills, openChat, replyGrill, startGrill, stopGrill } from './grill.ts'
 
@@ -105,6 +105,8 @@ interface Ticket {
   showable?: boolean
   /** The UI designer's mock-up of this ticket, as pictures. */
   design?: Shots
+  /** Your answer on that design: waiting for it, changes asked for, or approved. */
+  designReview?: { state: 'waiting' | 'changes' | 'approved'; at: string; round: number; changes?: string }
   /** Run logs that exist on this machine for the ticket. */
   logs?: { label: string; path: string }[]
 }
@@ -340,6 +342,15 @@ async function repoFeatures(key: string, repo: RepoConfig, me: string, events: F
   const cardsOnBelt = new Set<string>()
   for (const f of features.values()) {
     f.tickets.sort((a, b) => a.number - b.number)
+    for (const t of f.tickets) {
+      // A drawn design is yours to approve before the team builds from it.
+      const review = designReview(key, t.number)
+      if (!review || !shotsOf(key, t.number, DESIGNS_DIR)) continue
+      t.designReview = { state: review.state, at: review.at, round: review.round, ...(review.changes ? { changes: review.changes } : {}) }
+      if (t.stage !== 'queued') continue
+      if (review.state === 'waiting') t.stage = 'needs-you'
+      t.note = review.state === 'waiting' ? `The design is drawn${review.round > 1 ? ' again, with the changes you asked for' : ''}. Approve it or ask for changes. Nothing is built until you do.` : review.state === 'changes' ? 'You asked for changes to the design. The designer redraws it on the next run.' : 'You approved the design. The team builds it on the next run.'
+    }
     for (const t of f.tickets) Object.assign(t, { station: stationOf([t]), repo: key, ...(shotsOf(key, t.number) ? { shots: shotsOf(key, t.number) } : {}), ...(shotsOf(key, t.number, DESIGNS_DIR) ? { design: shotsOf(key, t.number, DESIGNS_DIR) } : {}), ...(repo.browser && t.pr ? { showable: true } : {}) })
     f.station = f.tickets.length ? stationOf(f.tickets) : 'tickets'
     if (f.tickets.length === 0) f.note = 'The spec is written; no tickets yet.'
@@ -432,7 +443,7 @@ interface Run {
   opened?: string
   merged?: string
   pr?: { url: string; number: number; checks?: string }
-  outcome: 'running' | 'stopped' | 'review' | 'merged' | 'closed' | 'handed-back' | 'failed'
+  outcome: 'running' | 'stopped' | 'review' | 'design' | 'merged' | 'closed' | 'handed-back' | 'failed'
   note?: string
   sendBacks: number
 }
@@ -482,7 +493,7 @@ function runs(events: FactoryEvent[]): Run[] {
       run.merged = info.pr.merged ?? undefined
     }
     run.merged ??= list.find((e) => e.kind === 'merged')?.ts
-    run.outcome = run.merged ? 'merged' : info?.pr?.state === 'CLOSED' ? 'closed' : run.opened ? 'review' : last.kind === 'handback' ? 'handed-back' : last.kind === 'failed' ? 'failed' : last.kind in WORKING && isAlive(last.pid) ? 'running' : 'stopped'
+    run.outcome = run.merged ? 'merged' : info?.pr?.state === 'CLOSED' ? 'closed' : run.opened ? 'review' : last.kind === 'design' ? 'design' : last.kind === 'handback' ? 'handed-back' : last.kind === 'failed' ? 'failed' : last.kind in WORKING && isAlive(last.pid) ? 'running' : 'stopped'
     out.push(run)
   }
   return out.sort((a, b) => b.started.localeCompare(a.started))
@@ -834,9 +845,10 @@ function nextSteps(features: Feature[], running: number): NextStep[] {
   for (const f of features) if (f.grill && f.note?.startsWith('Your move')) steps.push({ text: `Answer the questions on "${short(f.title, 70)}". The feature cannot be written up until you do.`, href: `#grill/${f.grill}`, label: 'Answer' })
   // 2. Work that died partway.
   for (const { t } of all) if (t.stage === 'stopped') steps.push({ text: `The run on #${t.number} stopped partway. ${first(t.note)} Start a run on it with "discard and restart" ticked.`, href: t.url, label: `Open #${t.number}` })
-  // 3. Tickets the team handed back.
+  // 3. Designs to approve, then tickets the team handed back.
+  for (const { t } of all) if (t.stage === 'needs-you' && t.designReview?.state === 'waiting') steps.push({ text: `The design for #${t.number} "${short(t.title, 60)}" is drawn. Approve it or ask for changes: nothing is built until you do.`, href: `#ticket/${encodeURIComponent(t.repo ?? '')}/${t.number}`, label: 'See the design' })
   for (const { t } of all) {
-    if (t.stage !== 'needs-you') continue
+    if (t.stage !== 'needs-you' || t.designReview?.state === 'waiting') continue
     if (t.pr) steps.push({ text: `The team could not finish #${t.number} "${short(t.title, 60)}". Read what is unresolved on its pull request, settle it, then press Try again on the card.`, href: t.pr.url, label: `Open PR #${t.pr.number}` })
     else steps.push({ text: `#${t.number} "${short(t.title, 60)}" needs a decision from you before the team can go on. ${first(t.note)}`, href: t.url, label: `Open #${t.number}` })
   }
@@ -1232,6 +1244,24 @@ createServer(async (req, res) => {
       cache = undefined
       res.writeHead(refusal ? 400 : 200, { 'content-type': 'application/json' })
       res.end(JSON.stringify(refusal ? { error: refusal } : out))
+    } else if (url.pathname === '/api/design' && req.method === 'POST') {
+      // Your answer on a design: approve it, or ask the designer for changes. Then the team is started on the ticket.
+      if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
+      const body = await readBody(req)
+      const key = String(body.repo ?? '')
+      const number = Number(body.number)
+      const text = String(body.text ?? '').trim().slice(0, 6000)
+      const review = repos[key] && Number.isInteger(number) ? designReview(key, number) : undefined
+      const say = (code: number, out: object) => void res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(out))
+      if (!review) return say(404, { error: 'This ticket has no design waiting.' })
+      if (review.state !== 'waiting') return say(400, { error: review.state === 'approved' ? 'You already approved this design.' : 'You already asked for changes. The designer has not redrawn it yet.' })
+      if (body.action !== 'approve' && body.action !== 'changes') return say(400, { error: 'Say whether you approve it or want changes.' })
+      if (body.action === 'changes' && !text) return say(400, { error: 'Say what to change.' })
+      saveDesignReview(key, number, { ...review, state: body.action === 'approve' ? 'approved' : 'changes', at: new Date().toISOString(), ...(text ? { changes: text } : { changes: undefined }) })
+      cache = undefined
+      // The answer is saved either way. If another run is going in this repo, the next run picks the ticket up.
+      const run = startRun({ repo: key, issue: number, retry: true })
+      say(200, { saved: true, ...('error' in run ? { later: run.error } : { started: true }) })
     } else if ((url.pathname === '/api/run' || url.pathname === '/api/run/stop') && req.method === 'POST') {
       if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
       const body = await readBody(req)

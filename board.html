@@ -403,6 +403,9 @@
   .todo .do:hover { filter: brightness(1.25); } .todo .do.alt:hover { background: rgba(0, 0, 0, .08); filter: none; }
   .todo .do:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
   .todo.quiet { background: var(--paper-2); color: var(--ink); box-shadow: none; }
+  .todo .design-ask { margin-top: 12px; }
+  .todo .design-ask textarea { display: block; width: 100%; max-width: 72ch; box-sizing: border-box; padding: 10px 12px; font: 14.5px/1.45 var(--body); color: #1c2530; background: #fffdf5; border: 1.5px solid var(--paint-ink); border-radius: 5px; resize: vertical; }
+  .todo .design-ask textarea:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
   .check { margin: 14px 0 0; padding: 14px 18px 6px; border: 1px solid var(--steel); border-radius: 8px; }
   .check-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; }
   .tally-ticks { font-size: 13px; font-weight: 600; color: #c5d2de; }
@@ -793,7 +796,7 @@ const reviewWait = (run) => (run.opened && run.outcome !== 'closed' ? (run.merge
 const pickupWait = (run) => (run.created ? Date.parse(run.started) - Date.parse(run.created) : undefined)
 // One colour per stage, in flow order. The first four are checked for colour-blind separation on this background.
 const STAGE_COLOURS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#9887ef']
-const PILLS = { closed: ['Closed unmerged', 'quiet'], merged: ['Merged', 'merged'], review: ['Waiting for you', 'review'], running: ['Running', 'running'], stopped: ['Stopped', 'bad'], 'handed-back': ['Handed back', 'bad'], failed: ['Failed', 'bad'] }
+const PILLS = { design: ['Design to approve', 'review'], closed: ['Closed unmerged', 'quiet'], merged: ['Merged', 'merged'], review: ['Waiting for you', 'review'], running: ['Running', 'running'], stopped: ['Stopped', 'bad'], 'handed-back': ['Handed back', 'bad'], failed: ['Failed', 'bad'] }
 const pill = (run) => el('span', { class: 'pill ' + PILLS[run.outcome][1] }, PILLS[run.outcome][0])
 
 let lastPages = ''
@@ -1360,7 +1363,7 @@ function jobTicket(c, manyRepos, moved) {
     el('div', { class: 'foot' },
       t.pr ? el('a', { class: 'pr' + (t.pr.merged ? ' merged' : ''), href: t.pr.url, target: '_blank', rel: 'noopener' }, 'PR #' + t.pr.number) : el('span', { class: 'nopr' }, 'No PR yet'),
       t.pr && copyButton(t.pr.url, 'PR #' + t.pr.number),
-      t.design?.shots.length > 0 && el('span', { class: 'nopr' }, 'Design'),
+      t.design?.shots.length > 0 && el('span', { class: 'nopr' }, t.designReview?.state === 'waiting' ? 'Design to approve' : t.designReview?.state === 'approved' ? 'Design approved' : 'Design'),
       t.shots?.shots.length > 0 && el('span', { class: 'nopr' }, t.shots.shots.length + ' picture' + (t.shots.shots.length > 1 ? 's' : '')),
       yours))
   card.addEventListener('click', (e) => { if (!e.target.closest('a, button')) location.hash = open })
@@ -1387,6 +1390,7 @@ function decisionOf(e) {
   if (e.kind === 'planned') return [who + ' planned the work', [e.detail, e.why].filter(Boolean).join(' ')]
   if (e.kind === 'staged') return [who + (e.round > 1 ? ' (round ' + e.round + ') ' : ' ') + (VERDICTS[e.verdict] ?? e.verdict ?? 'finished') + (e.ms ? ', after ' + span(e.ms) : ''), e.why ?? '']
   if (e.kind === 'pr') return ['Pull request opened', '']
+  if (e.kind === 'design') return ['The design is ready for you', e.detail ?? '']
   if (e.kind === 'handback') return ['Handed to you', e.detail ?? '']
   if (e.kind === 'merged') return ['Merged', '']
   if (e.kind === 'failed') return ['The run failed', e.detail ?? '']
@@ -1461,6 +1465,23 @@ function todoOf(t, f, history) {
   if (t.stage === 'pr-open') return block(false, 'Yours to review and merge',
     [under.length ? 'It is built on ' + under.map((x) => 'PR #' + x.pr.number).join(' and ') + ', so review that first.' : '', CHECKS[pr?.checks] ? 'Its ' + CHECKS[pr.checks] + '.' : '', t.shots ? '' : t.showable ? 'Nobody has photographed it yet.' : ''].filter(Boolean).join(' '),
     openPr, copy, pr && el('button', { class: 'do alt', type: 'button', onclick: () => tryAgain(t) }, 'Send back to the team'), show)
+  if (t.designReview?.state === 'waiting' && t.stage === 'needs-you') {
+    // The design is yours to approve. Asking for changes opens a box for what to change.
+    const box = el('textarea', { id: 'designsay', rows: '4', placeholder: 'What should the designer change? Name the frame and say what you want instead.', 'aria-label': 'Changes for the designer' })
+    const ask = el('div', { class: 'design-ask', hidden: true }, box,
+      el('div', { class: 'row' },
+        el('button', { class: 'do', type: 'button', onclick: () => answerDesign(t, 'changes', box.value) }, 'Send to the designer'),
+        el('button', { class: 'do alt', type: 'button', onclick: () => { ask.hidden = true } }, 'Cancel')))
+    const out = block(false, 'The design is yours to approve',
+      (t.designReview.round > 1 ? 'The designer redrew it with the changes you asked for. ' : '') + 'Look at the frames under "The design" below. Nothing is built until you approve it.',
+      el('button', { class: 'do', type: 'button', onclick: () => answerDesign(t, 'approve', '') }, 'Approve the design'),
+      el('button', { class: 'do alt', type: 'button', onclick: () => { ask.hidden = false; box.focus() } }, 'Ask for changes'))
+    out.append(ask)
+    return out
+  }
+  if (t.designReview && t.designReview.state !== 'waiting' && t.stage === 'queued') return block(true, t.designReview.state === 'approved' ? 'You approved the design' : 'You asked the designer for changes',
+    t.designReview.state === 'approved' ? 'The team builds it on the next run.' : 'It is redrawn on the next run, then comes back to you. You asked: ' + inShortText(t.designReview.changes ?? ''),
+    el('button', { class: 'do alt', type: 'button', onclick: () => buildFirst(t) }, 'Start that run now'))
   if (t.stage === 'needs-you') {
     const last = history.findLast?.((e) => e.kind === 'handback')
     return block(false, 'The team could not finish this. It needs you.', last?.detail ? inShortText(last.detail) : t.note,
@@ -1566,6 +1587,7 @@ function renderTicket() {
     t.why?.length > 0 && el('div', { class: 'check' }, el('h2', {}, 'Why it is here'), el('ul', {}, t.why.map((w) => el('li', {}, w)))),
 
     t.design?.shots.length > 0 && part('The design',
+      t.designReview && el('p', { class: 'note', style: 'margin:0 0 10px' }, t.designReview.state === 'approved' ? 'Approved by you on ' + WHEN(t.designReview.at) + '.' + (t.designReview.changes ? ' You said: ' + t.designReview.changes : '') : t.designReview.state === 'changes' ? 'You asked for changes on ' + WHEN(t.designReview.at) + ': ' + t.designReview.changes : 'Waiting for you to approve it' + (t.designReview.round > 1 ? ' (drawing ' + t.designReview.round + ')' : '') + '.'),
       viewer(repo, t, 'designs'),
       el('p', { class: 'note', style: 'margin-top:10px' }, 'Drawn by the ' + (t.design.by ?? 'UI designer').toLowerCase() + ' on ' + WHEN(t.design.at) + ', from the app\'s own colours, type and spacing. It is a drawing of what to build, not the app running.'),
       t.design.note && el('details', {}, el('summary', {}, 'The tokens and components it is built from'), el('div', { class: 'md' }, markdown(t.design.note)))),
@@ -1726,6 +1748,15 @@ async function tryAgain(t) {
   if (!confirm('Send #' + t.number + ' in ' + t.repo + ' back to the team? They carry on from the work in its pull request, with whatever they can run now, and update that pull request.')) return
   const [ok, out] = await send('/api/run', { repo: t.repo, issue: t.number, again: true })
   if (!ok) alert(out.error)
+  refresh()
+}
+async function answerDesign(t, action, text) {
+  if (action === 'changes' && !text.trim()) return void alert('Say what to change first.')
+  if (action === 'approve' && !confirm('Approve the design for #' + t.number + '? The team starts building it now.')) return
+  const [ok, out] = await send('/api/design', { repo: t.repo, number: t.number, action, text })
+  if (!ok) alert(out.error)
+  else if (out.later) alert('Saved. ' + out.later + ' The ticket is picked up by the next run.')
+  ticketShown = ''
   refresh()
 }
 async function buildFirst(t) {

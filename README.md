@@ -22,6 +22,13 @@ On a repo with a browser, the UI designer also draws the ticket. It reads the ap
 
 The ticket's full view shows them under "The design", above the screenshots of what was built, so you can compare what was intended with what was made. The card says "Design" when there is one. The developer builds to the pictures and the tester compares the screen with them; where a picture and the designer's note disagree, the note decides.
 
+**You approve the design before anything is built.** When the designer has drawn a ticket, the run stops on that ticket and goes on with the others. The card moves to "Needs you" and says "Design to approve", and the manager's report lists it. Open the ticket, look at the frames, then either:
+
+- **Approve the design.** The team is started on the ticket and builds from the drawing and the notes already written; the architect and designer do not run again.
+- **Ask for changes.** Write what to change. The designer is started on the ticket, changes the drawing it already made, and the ticket comes back to you to approve again. This repeats until you approve.
+
+Your answer is kept in `state/design-reviews/`, which no sandbox can write to, so an agent cannot approve its own drawing. A ticket the designer did not draw (no browser, or the manager left the designer off) is built without this step.
+
 The board shows the pictures only. It never serves the mock-up page itself, because an agent wrote it. A mock-up is a drawing of what to build, not the app running.
 
 ## Commands
