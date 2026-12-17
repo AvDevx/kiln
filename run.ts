@@ -18,7 +18,7 @@
 // never merges.
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { claudeCode, createSandbox } from '@ai-hero/sandcastle'
@@ -51,17 +51,20 @@ interface Args {
   again: boolean
   /** Every repo, over and over, with a second try for what was handed back, until nothing is left to do. */
   everything: boolean
+  /** With --issue: change nothing, run the ticket's work in a browser and save screenshots of it. */
+  show: boolean
   maxGiven: boolean
 }
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { repoKey: '', dryRun: false, checkSandbox: false, retry: false, sync: false, again: false, everything: false, maxGiven: false, max: config.team.ticketsPerRun }
+  const args: Args = { repoKey: '', dryRun: false, checkSandbox: false, retry: false, sync: false, again: false, everything: false, show: false, maxGiven: false, max: config.team.ticketsPerRun }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
     if (a === '--dry-run') args.dryRun = true
     else if (a === '--retry') args.retry = true
     else if (a === '--sync') args.sync = true
     else if (a === '--again') args.again = true
+    else if (a === '--show') args.show = true
     else if (a === '--everything') args.everything = true
     else if (a === '--check-sandbox') args.checkSandbox = true
     else if (a === '--max') {
@@ -201,7 +204,7 @@ function builtPr(github: string, issue: number): string | undefined {
 }
 
 /** Why a ticket must still wait on its blockers, or what it can be built on top of. */
-function blockers(repo: RepoConfig, issue: ApiIssue, body: string): { reason: string } | Ahead {
+function blockers(repo: RepoConfig, issue: ApiIssue, body: string, depth = 0): { reason: string } | Ahead {
   const open = new Map<string, { github: string; number: number }>()
   if ((issue.issue_dependencies_summary?.blocked_by ?? 0) > 0) {
     const listed = JSON.parse(tryRun('gh', ['api', `repos/${repo.github}/issues/${issue.number}/dependencies/blocked_by`]) ?? 'null') as { number: number; state: string; repository_url?: string }[] | null
@@ -227,7 +230,13 @@ function blockers(repo: RepoConfig, issue: ApiIssue, body: string): { reason: st
     if ((tryRun('gh', ['pr', 'list', '--repo', b.github, '--head', branchFor(b.number), '--state', 'merged', '--json', 'number', '--jq', 'length']) ?? '0') !== '0') continue
     const pr = builtPr(b.github, b.number)
     if (!pr) return { reason: `blocked by ${b.github === repo.github ? `#${b.number}` : key}, which is not built yet` }
-    if (b.github === repo.github) here.push({ branch: branchFor(b.number), pr, issue: b.number })
+    if (b.github === repo.github) {
+      here.push({ branch: branchFor(b.number), pr, issue: b.number })
+      // Work this ticket is stacked on may itself rely on unmerged work in another repo: the backend has to run that too.
+      const under = depth < 4 ? (JSON.parse(tryRun('gh', ['api', `repos/${b.github}/issues/${b.number}`]) ?? 'null') as ApiIssue | null) : null
+      const deeper = under ? blockers(repo, under, under.body ?? '', depth + 1) : undefined
+      if (deeper && !('reason' in deeper)) for (const r of deeper.relies ?? []) if (!(out.relies ??= []).some((x) => x.key === r.key && x.issue === r.issue)) out.relies.push(r)
+    }
     else {
       const theirs = Object.entries(repos).find(([, other]) => other.github === b.github)?.[0]
       if (theirs) (out.relies ??= []).push({ key: theirs, issue: b.number, branch: branchFor(b.number) })
@@ -423,6 +432,8 @@ const BROWSERS = join(HERE, 'state', 'browsers')
 const PLAYWRIGHT = join(HERE, 'state', 'playwright')
 /** A folder agents may write to outside the repo: the sandbox lets them write nowhere else. */
 const SCRATCH = join(HERE, 'state', 'scratch')
+/** Screenshots of a ticket's work, by repo and ticket: what the board shows on its card. */
+const SHOTS = join(HERE, 'state', 'shots')
 const browserEnv = (repo: RepoConfig): Record<string, string> =>
   repo.browser ? { PLAYWRIGHT_BROWSERS_PATH: BROWSERS, KILN_SCRATCH: SCRATCH, NODE_PATH: join(PLAYWRIGHT, 'node_modules'), KILN_PLAYWRIGHT: join(PLAYWRIGHT, 'node_modules', '.bin', 'playwright') } : {}
 
@@ -442,6 +453,15 @@ function ensurePlaywright(): void {
   const got = spawnSync(bin, ['install', 'chromium', '--only-shell'], { encoding: 'utf8', timeout: 900_000, env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: BROWSERS } })
   if (got.status !== 0) console.log(`  its browser could not be downloaded: ${(got.stderr ?? '').trim().split('\n').at(-1) ?? got.error?.message}`)
 }
+/** List the pictures an agent saved, with its captions, for the board to show. Returns how many there are. */
+function saveShots(dir: string, stdout: string, about: { from: string; live: boolean; by: string }, evenIfNone: boolean): number {
+  // Only pictures that exist are listed, in name order, each with the caption its taker gave.
+  const captions = new Map((between(stdout, 'shots') ?? '').split('\n').map((l) => l.split('|')).filter((p) => p.length >= 2).map((p) => [p[0]!.trim(), p.slice(1).join('|').trim()] as const))
+  const shots = existsSync(dir) ? readdirSync(dir).filter((f) => /^[\w.-]+\.png$/.test(f)).sort().map((file) => ({ file, caption: captions.get(file) ?? '' })) : []
+  if (shots.length || evenIfNone) writeFileSync(join(dir, 'index.json'), JSON.stringify({ at: new Date().toISOString(), ...about, note: between(stdout, 'note') ?? '', shots }, null, 2))
+  else rmSync(dir, { recursive: true, force: true })
+  return shots.length
+}
 /** After the install: fetch the browser the repo's Playwright version wants, if the repo has Playwright. */
 const BROWSER_INSTALL = '{ [ ! -x node_modules/.bin/playwright ] || node_modules/.bin/playwright install chromium --only-shell; }'
 
@@ -454,6 +474,9 @@ function browserNote(repo: RepoConfig): string {
 function openSandbox(repo: RepoConfig, branch: string, install: string, baseRef = `origin/${repo.baseBranch}`) {
   if (repo.browser) mkdirSync(BROWSERS, { recursive: true })
   if (repo.browser) mkdirSync(SCRATCH, { recursive: true })
+  // Node looks upward for a package.json; one here stops it at a folder the sandbox lets it read.
+  if (repo.browser && !existsSync(join(SCRATCH, 'package.json'))) writeFileSync(join(SCRATCH, 'package.json'), '{ "private": true }\n')
+  if (repo.browser) mkdirSync(SHOTS, { recursive: true })
   if (repo.browser) ensurePlaywright()
   for (const m of repo.mounts ?? []) if (m.write) mkdirSync(m.path, { recursive: true })
   const setup = repo.browser ? `export PLAYWRIGHT_BROWSERS_PATH='${BROWSERS}'; ${install}` : install
@@ -464,7 +487,7 @@ function openSandbox(repo: RepoConfig, branch: string, install: string, baseRef 
     sandbox: seatbelt({
       mounts: [
         ...repo.readOnlyFromCheckout.map((p) => ({ hostPath: join(repo.path, p), sandboxPath: join(repo.path, p), readonly: true })),
-        ...(repo.browser ? [{ hostPath: BROWSERS, sandboxPath: BROWSERS }, { hostPath: SCRATCH, sandboxPath: SCRATCH }] : []),
+        ...(repo.browser ? [{ hostPath: BROWSERS, sandboxPath: BROWSERS }, { hostPath: SCRATCH, sandboxPath: SCRATCH }, { hostPath: SHOTS, sandboxPath: SHOTS }] : []),
         ...(repo.browser && existsSync(PLAYWRIGHT) ? [{ hostPath: PLAYWRIGHT, sandboxPath: PLAYWRIGHT, readonly: true }] : []),
         ...(repo.mounts ?? []).filter((m) => existsSync(m.path)).map((m) => ({ hostPath: m.path, sandboxPath: m.path, readonly: !m.write }))
       ],
@@ -549,7 +572,13 @@ const giveBack = restoreAll
 let saidNoLogin = false
 let startedNeeds = false
 process.on('exit', giveBack)
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => (giveBack(), process.exit(130)))
+for (const signal of ['SIGINT', 'SIGTERM'] as const)
+  process.on(signal, () => {
+    // Said in the run's output, so a run that ends early shows it was stopped and how: the board's Stop sends SIGINT.
+    console.log(`Stopped from outside (${signal}) at ${new Date().toLocaleTimeString()}.`)
+    giveBack()
+    process.exit(130)
+  })
 const BUILD_AT = flow.findIndex((s) => s.kind === 'build')
 
 type Verdict = 'pass' | 'changes' | 'unchecked' | 'none'
@@ -655,11 +684,18 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       const text = readFileSync(promptPath(s.prompt), 'utf8')
       const promptArgs = Object.fromEntries(Object.entries({ ...baseArgs, ...extra, ...over }).filter(([key]) => text.includes(`{{${key}}}`)))
       const started = Date.now()
-      const result = await sandbox.run({ name, agent: claudeCode(MODEL, { env: { ...agentEnv, ...browserEnv(repo), ...more } }), promptFile: promptPath(s.prompt), promptArgs, maxIterations: 1 })
+      // A stage that is asked for pictures of what it saw gets a folder for them; the board shows them on the card.
+      const shotsDir = repo.browser && text.includes('KILN_SHOTS') ? join(SHOTS, repoKey, String(issue.number)) : undefined
+      if (shotsDir) {
+        rmSync(shotsDir, { recursive: true, force: true })
+        mkdirSync(shotsDir, { recursive: true })
+      }
+      const result = await sandbox.run({ name, agent: claudeCode(MODEL, { env: { ...agentEnv, ...browserEnv(repo), ...(shotsDir ? { KILN_SHOTS: shotsDir } : {}), ...more } }), promptFile: promptPath(s.prompt), promptArgs, maxIterations: 1 })
       // What the dashboard needs to show how the stage went.
       const outcome = s.kind === 'gate' ? verdictOf(result.stdout) : between(result.stdout, 'blocked') ? 'blocked' : 'done'
       const context = /Context window:\s*(\S+)/.exec(existsSync(result.logFilePath ?? '') ? readFileSync(result.logFilePath!, 'utf8').slice(-2000) : '')?.[1]
       record({ repo: repoKey, kind: 'staged', stage: s.id, issue: issue.number, role, round, ms: Date.now() - started, verdict: outcome, context, commits: result.commits.length, why: outcome === 'changes' ? inShort(between(result.stdout, 'findings') ?? '') || undefined : undefined })
+      if (shotsDir && saveShots(shotsDir, result.stdout, { from: branch, live: Object.keys(more).length > 0, by: role }, false)) say(`${role} saved screenshots of what it saw`)
       for (const [tag, heading] of Object.entries(s.prSections ?? {})) {
         const value = between(result.stdout, tag)
         if (value) sections.set(heading, value)
@@ -904,11 +940,83 @@ if (args.checkSandbox) {
   process.exit(ok ? 0 : 1)
 }
 
+// Taking pictures is a job of its own: it changes nothing, so it does not catch up on merges or touch the tracker.
+if (args.show) {
+  if (!args.issue) fail('--show needs --issue <number>.')
+  await showTicket(args.issue)
+  process.exit(0)
+}
+
 const me = sh('gh', ['api', 'user', '--jq', '.login'])
 syncMerged(args.repoKey, repo, args.dryRun)
 if (args.sync) {
   await Promise.all(trackerUpdates)
   process.exit(0)
+}
+
+// ---------------------------------------------------------------------------
+// Showing a ticket: no building, no pull request. One agent runs the app as the
+// ticket's branch built it and saves screenshots for the board to show.
+// ---------------------------------------------------------------------------
+
+async function showTicket(number: number): Promise<void> {
+  if (!repo.browser) fail(`${args.repoKey} is not set up with a browser, so there is no screen to show.`)
+  const template = promptPath('show.md')
+  if (!existsSync(template)) fail('This pack has no prompts/show.md, so it cannot take screenshots.')
+  const i = JSON.parse(sh('gh', ['api', `repos/${repo.github}/issues/${number}`])) as ApiIssue
+  const branch = branchFor(number)
+  const merged = (tryRun('gh', ['pr', 'list', '--repo', repo.github, '--head', branch, '--state', 'merged', '--json', 'number', '--jq', 'length']) ?? '0') !== '0'
+  // Merged work is on the base branch. Unmerged work is on the ticket's branch as it was pushed.
+  if (!merged && tryRun('git', ['fetch', '--quiet', 'origin', branch], repo.path) === undefined) fail(`#${number} has not been built yet: there is no ${branch} on GitHub.`)
+  const from = merged ? `origin/${repo.baseBranch}` : `origin/${branch}`
+  const waits = i.state === 'open' ? blockers(repo, i, i.body ?? '') : { notes: [] }
+  const relies = 'reason' in waits ? [] : (waits.relies ?? [])
+  const issue: Issue = { number, title: i.title, body: i.body ?? '', url: i.html_url }
+  const say = (message: string) => console.log(`  [#${number}] ${message}`)
+  const dir = join(SHOTS, args.repoKey, String(number))
+  rmSync(dir, { recursive: true, force: true })
+  mkdirSync(dir, { recursive: true })
+
+  ensureIgnored(repo)
+  const scratch = `kiln/show-${number}`
+  const tidy = () => {
+    // An app the photographer started and did not stop runs from this throwaway copy: nothing else does.
+    tryRun('pkill', ['-f', worktreeFor(repo, scratch)])
+    tryRun('git', ['worktree', 'remove', '--force', worktreeFor(repo, scratch)], repo.path)
+    tryRun('git', ['branch', '-D', scratch], repo.path)
+  }
+  tidy()
+  say(`showing ${from}`)
+  const sandbox = await openSandbox(repo, scratch, [repo.install, BROWSER_INSTALL].filter(Boolean).join(' && '), from)
+  let release = () => {}
+  let browser = browserNote(repo)
+  let live = false
+  let env: Record<string, string> = {}
+  try {
+    const login = liveFor(args.repoKey) ? liveLogin() : undefined
+    if (login && existsSync(promptPath('browser-live.md'))) {
+      for (const line of await ensureUp()) say(`local backend: ${line}`)
+      if (await gatewayUp()) {
+        const lent = await borrow(relies.map((r) => ({ key: r.key, repo: repos[r.key]!, issue: r.issue, branch: r.branch })))
+        for (const line of lent.lines) say(`live backend: ${line}`)
+        const free = repo.liveUrl ? await holdAddress(repo.liveUrl) : () => {}
+        release = () => (free(), lent.release())
+        browser = liveNote(readFileSync(promptPath('browser-live.md'), 'utf8'), lent.lines, repo.liveUrl)
+        env = login
+        live = true
+      } else say('the local backend is not answering; the pictures will use stubbed replies')
+    } else say('no local backend or no saved sign-in; the pictures will use stubbed replies')
+    const text = readFileSync(template, 'utf8')
+    const all = { ISSUE_NUMBER: String(number), ISSUE_TITLE: i.title, ISSUE_BODY: i.body || '(The ticket has no description.)', PARENT_SPEC: ticketContext(repo, issue).parentSpec, BROWSER: browser, BASE_REF: merged ? `${from}~1` : `origin/${repo.baseBranch}` }
+    say('Photographer started')
+    const result = await sandbox.run({ name: `show-${number}`, agent: claudeCode(MODEL, { env: { ...loadAgentEnv(), ...browserEnv(repo), KILN_SHOTS: dir, ...env } }), promptFile: template, promptArgs: Object.fromEntries(Object.entries(all).filter(([key]) => text.includes(`{{${key}}}`))), maxIterations: 1 })
+    const count = saveShots(dir, result.stdout, { from, live, by: 'Photographer' }, true)
+    say(count ? `${count} screenshot(s) saved: ${dir}` : 'no screenshots could be taken; the note on the card says why')
+  } finally {
+    release()
+    await sandbox.close().catch(() => {})
+    tidy()
+  }
 }
 
 /** A handed-back ticket to send round again: it must be yours, open, and have its pull request and branch. */

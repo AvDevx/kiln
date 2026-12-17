@@ -75,6 +75,12 @@ Run the full set and record the result:
 
 {{BROWSER}}
 
+**Pictures of what you saw.** When you check a screen in the browser, save a screenshot of each acceptance criterion at the moment you see it met, or see it fail. Save them as PNG files in the folder in the environment variable `KILN_SHOTS`, named in the order to look at them (`01-short-name.png`), from a window about 1440 wide. The person who reviews this work sees them on the ticket's card. A picture must show the real app running this branch: never draw or edit one, and never let a password, a token or the sign-in account appear in one. If the replies behind a picture were stubbed, say so in its caption. If you took any, add this block to your reply, one line per picture:
+
+<shots>
+01-short-name.png | One plain sentence: what it shows and which criterion it is.
+</shots>
+
 ## What you may change
 
 Tests only. Never the code under test.

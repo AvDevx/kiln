@@ -51,6 +51,25 @@ type TicketStage =
   | 'merged'
   | 'closed' // closed without a factory pull request
 
+/** One set of screenshots of a ticket, as the runner's --show left it. */
+interface Shots {
+  at: string
+  /** True when the pictures came from the real local backend, not stubbed replies. */
+  live: boolean
+  /** Who took them: the tester while testing, or the photographer when asked. */
+  by?: string
+  note: string
+  shots: { file: string; caption: string }[]
+}
+const SHOTS_DIR = join(HERE, 'state', 'shots')
+function shotsOf(key: string, issue: number): Shots | undefined {
+  try {
+    return JSON.parse(readFileSync(join(SHOTS_DIR, key, String(issue), 'index.json'), 'utf8')) as Shots
+  } catch {
+    return undefined
+  }
+}
+
 interface Ticket {
   number: number
   title: string
@@ -78,6 +97,10 @@ interface Ticket {
   /** While it is being worked: what brought it here, oldest first. */
   why?: string[]
   pr?: { number: number; url: string; checks?: string; merged?: string }
+  /** Screenshots of its work that the factory took when asked. */
+  shots?: Shots
+  /** It has a screen and built work, so screenshots can be asked for. */
+  showable?: boolean
   /** Run logs that exist on this machine for the ticket. */
   logs?: { label: string; path: string }[]
 }
@@ -313,7 +336,7 @@ async function repoFeatures(key: string, repo: RepoConfig, me: string, events: F
   const cardsOnBelt = new Set<string>()
   for (const f of features.values()) {
     f.tickets.sort((a, b) => a.number - b.number)
-    for (const t of f.tickets) Object.assign(t, { station: stationOf([t]), repo: key })
+    for (const t of f.tickets) Object.assign(t, { station: stationOf([t]), repo: key, ...(shotsOf(key, t.number) ? { shots: shotsOf(key, t.number) } : {}), ...(repo.browser && t.pr ? { showable: true } : {}) })
     f.station = f.tickets.length ? stationOf(f.tickets) : 'tickets'
     if (f.tickets.length === 0) f.note = 'The spec is written; no tickets yet.'
     if (f.card) cardsOnBelt.add(f.card)
@@ -986,8 +1009,10 @@ function startRun(body: Record<string, unknown>): { error: string } | StartedRun
   const busy = runsNow().find((r) => !repo || r.what.startsWith('every repo') || r.what.startsWith(`${repo}:`))
   if (busy) return { error: `A run is already going (${busy.what}). Wait for it, or stop it first.` }
   const again = body.again === true && Boolean(issue)
+  const show = body.show === true && Boolean(issue)
+  if (show && !repos[repo]?.browser) return { error: `${repo} is not set up with a browser, so there is no screen to show.` }
   const everything = body.everything === true && !repo && !issue
-  const args = everything ? ['--everything'] : [...(repo ? [repo] : []), ...(max ? ['--max', String(max)] : []), ...(issue ? ['--issue', String(issue)] : []), ...(again ? ['--again'] : []), ...(body.retry === true ? ['--retry'] : [])]
+  const args = everything ? ['--everything'] : [...(repo ? [repo] : []), ...(max ? ['--max', String(max)] : []), ...(issue ? ['--issue', String(issue)] : []), ...(again ? ['--again'] : []), ...(show ? ['--show'] : []), ...(!show && body.retry === true ? ['--retry'] : [])]
   mkdirSync(RUNS_DIR, { recursive: true })
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const log = join(RUNS_DIR, `${stamp}.log`)
@@ -997,7 +1022,7 @@ function startRun(body: Record<string, unknown>): { error: string } | StartedRun
   closeSync(out)
   child.unref()
   if (!child.pid) return { error: 'The run could not be started.' }
-  const run: StartedRun = { pid: child.pid, at: new Date().toISOString(), what: everything ? 'every repo, until nothing is left' : `${repo ? `${repo}: ` : 'every repo, '}${issue ? `ticket #${issue}${again ? ', second try' : ''}` : `up to ${max ?? config.team.ticketsPerRun} tickets${repo ? '' : ' each'}`}`, log }
+  const run: StartedRun = { pid: child.pid, at: new Date().toISOString(), what: everything ? 'every repo, until nothing is left' : `${repo ? `${repo}: ` : 'every repo, '}${issue ? `ticket #${issue}${show ? ', screenshots' : again ? ', second try' : ''}` : `up to ${max ?? config.team.ticketsPerRun} tickets${repo ? '' : ' each'}`}`, log }
   writeFileSync(join(RUNS_DIR, `${stamp}.json`), JSON.stringify(run))
   cache = undefined
   return run
@@ -1041,6 +1066,12 @@ createServer(async (req, res) => {
     if (url.pathname === '/') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
       res.end(readFileSync(join(HERE, 'board.html')))
+    } else if (url.pathname.startsWith('/shots/')) {
+      // A picture the runner saved: repo, ticket number and a plain file name, nothing that can climb out of the folder.
+      const m = /^\/shots\/([\w.-]+)\/(\d+)\/([\w.-]+\.png)$/.exec(decodeURIComponent(url.pathname))
+      const file = m && repos[m[1]!] ? join(SHOTS_DIR, m[1]!, m[2]!, m[3]!) : ''
+      if (!file || m![3]!.includes('..') || !existsSync(file)) res.writeHead(404, { 'content-type': 'text/plain' }).end('No such picture.')
+      else res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' }).end(readFileSync(file))
     } else if (url.pathname === '/api/state') {
       // Build it before answering, so a failure reaches the page as a message and not as an empty reply.
       const body = await snapshot()

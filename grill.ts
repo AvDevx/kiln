@@ -87,6 +87,8 @@ const CHAT_END = `
 
 This is an open conversation, not an interview. Most of your replies are plain answers with no question block. Use the block only when you need a decision from the user, and always before you change anything outside this conversation: say exactly what you will change, then ask with a "Yes, do it" option first.
 
+You cannot run an app or open a browser here. When the user wants to see how a ticket looks, tell them to press Show me on that ticket's card on the board: the factory then runs the app as the ticket built it and puts screenshots on the card. If a card already has screenshots, they are PNG files with an index.json under state/shots/<repo>/<ticket number>/ in the factory's folder; read them before you describe what the screen looks like.
+
 Answer what was asked, shortly, in plain words. Lead with the answer. Look things up before you answer; do not guess at what the code or a pull request says.`
 
 const READ_ONLY = ['ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'sed -n', 'sort', 'uniq', 'cut', 'awk', 'jq', 'echo', 'pwd', 'date', 'git -C', 'git log', 'git show', 'git grep', 'git diff', 'git status', 'git branch', 'git ls-files', 'git ls-tree', 'git rev-parse', 'git blame', 'gh issue', 'gh api', 'gh label', 'gh pr list', 'gh pr view', 'gh pr diff', 'gh pr checks', 'gh repo view']

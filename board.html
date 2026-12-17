@@ -213,6 +213,12 @@
   .note.plan { font-style: italic; }
   .why { margin: 6px 0 0; padding: 6px 8px; border-left: 3px solid #c98a1b; background: rgba(201, 138, 27, .1); font-size: 12px; overflow-wrap: anywhere; }
   .why-h { margin: 0 0 2px; font-weight: 700; }
+  .shots { margin: 6px 0 0; font-size: 12px; }
+  .shots summary { cursor: pointer; font-weight: 700; }
+  .shots figure { margin: 8px 0 0; }
+  .shots img { display: block; max-width: 100%; border: 1px solid rgba(0, 0, 0, .25); border-radius: 4px; cursor: zoom-in; }
+  .shots figcaption { margin-top: 3px; overflow-wrap: anywhere; }
+  .shots .shot-note { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .why ul { margin: 0; padding-left: 16px; }
   .why li + li { margin-top: 3px; }
   .belt-state { margin: 8px 2px 0; font-size: 12px; color: #8fa3b5; }
@@ -274,6 +280,7 @@
   .stamp.idle { color: var(--faded); } .stamp.done { color: var(--ink); background: var(--ink); color: var(--paper); border-color: var(--ink); }
   .gear { display: inline-block; margin-right: 4px; animation: spin 2.4s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
+  .link.copy { font-size: 11px; opacity: .8; }
   .link { color: var(--faded); text-decoration: underline; text-underline-offset: 2px; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
   .link:hover { color: var(--ink); }
   .shipped {
@@ -492,6 +499,21 @@ function el(tag, attrs = {}, ...kids) {
   return node
 }
 const link = (href, text, cls) => el('a', { href, target: '_blank', rel: 'noopener', class: cls }, text)
+/** A small button that copies a link, and says so for a moment. */
+function copyButton(text, what) {
+  const b = el('button', { class: 'link copy', type: 'button', title: 'Copy the link to ' + what, 'aria-label': 'Copy the link to ' + what }, 'Copy')
+  b.addEventListener('click', async (e) => {
+    e.stopPropagation()
+    try {
+      await navigator.clipboard.writeText(text)
+      b.textContent = 'Copied'
+    } catch {
+      b.textContent = 'Could not copy'
+    }
+    setTimeout(() => (b.textContent = 'Copy'), 1500)
+  })
+  return b
+}
 
 // ---- Run logs, read as markdown ----
 // Built as DOM nodes, never as HTML text: a log holds whatever an agent wrote.
@@ -776,7 +798,7 @@ function renderRuns(runs, nameOf) {
         r.steps.map((st) => row(st.start, st.label + (st.round > 1 ? ', round ' + st.round : ''),
           [nameOf(st.role), st.verdict && st.verdict !== 'done' ? 'verdict: ' + (st.verdict === 'changes' ? 'sent back' : st.verdict === 'unchecked' ? 'passed, part not checked' : st.verdict === 'none' ? 'no clear verdict' : st.verdict) : null, st.context ? 'session size ' + st.context : null, st.running ? 'working now' : null].filter(Boolean).join(', '),
           [span(st.ms), st.log && el('button', { type: 'button', onclick: () => showLog(st.log, '#' + r.issue + ' ' + st.label) }, 'log')].filter(Boolean).flatMap((x, n) => (n ? [' ', x] : [x])))),
-        r.opened && row(r.opened, 'Pull request opened', r.pr ? el('a', { href: r.pr.url, target: '_blank', rel: 'noopener' }, 'PR #' + r.pr.number) : '', ''),
+        r.opened && row(r.opened, 'Pull request opened', r.pr ? [el('a', { href: r.pr.url, target: '_blank', rel: 'noopener' }, 'PR #' + r.pr.number), ' ', copyButton(r.pr.url, 'PR #' + r.pr.number)] : '', ''),
         r.merged && row(r.merged, 'Merged', at(r.merged), 'waited ' + span(reviewWait(r))),
         !r.merged && r.opened && row(null, 'Waiting for your review', '', span(reviewWait(r)) + ' so far'),
         r.note && row(null, PILLS[r.outcome][0], r.note, '')))
@@ -1160,13 +1182,23 @@ function jobTicket(c, manyRepos, moved) {
     el('div', { class: 't-row' },
       el('span', { class: 'stamp ' + tone }, RUNNING.includes(t.stage) && el('span', { class: 'gear', 'aria-hidden': 'true' }, '⚙'), label),
       t.pr && link(t.pr.url, 'PR #' + t.pr.number, 'link'),
+      t.pr && copyButton(t.pr.url, 'PR #' + t.pr.number),
       t.pr && t.stage === 'pr-open' && t.pr.checks && el('span', { class: 'note', style: 'margin:0' }, CHECKS[t.pr.checks] ?? t.pr.checks.toLowerCase()),
       (t.logs ?? []).map((l) => el('button', { class: 'link', onclick: () => showLog(l.path, '#' + t.number + ' ' + l.label.toLowerCase()) }, l.label))),
     t.role && el('p', { class: 'note holder' }, 'With ' + t.role + (t.round > 1 ? ', round ' + t.round + ' after a send-back' : '')),
     t.note && el('p', { class: 'note' }, t.note),
     t.why?.length && el('div', { class: 'why' }, el('p', { class: 'why-h' }, 'Why it is here'), el('ul', {}, t.why.map((w) => el('li', {}, w)))),
+    t.shots && el('details', { class: 'shots' },
+      el('summary', {}, (t.shots.shots.length ? t.shots.shots.length + ' screenshot' + (t.shots.shots.length > 1 ? 's' : '') : 'No screenshots could be taken') + (t.shots.by ? ' by the ' + t.shots.by.toLowerCase() : '') + ', ' + new Date(t.shots.at).toLocaleString()),
+      el('p', { class: 'shot-note' }, t.shots.live ? 'Taken against the local backend, with shared data.' : 'Taken with stubbed replies, not the real backend.'),
+      t.shots.note && el('p', { class: 'shot-note' }, t.shots.note),
+      t.shots.shots.map((s) => {
+        const src = '/shots/' + encodeURIComponent(t.repo ?? f.repo) + '/' + t.number + '/' + encodeURIComponent(s.file)
+        return el('figure', {}, el('img', { src, alt: s.caption || s.file, loading: 'lazy', onclick: () => window.open(src, '_blank') }), el('figcaption', {}, s.caption || s.file))
+      })),
     el('div', { class: 'acts' },
       el('button', { class: 'act', type: 'button', onclick: () => openChat({ repo: t.repo ?? f.repo, number: t.number }) }, 'Chat'),
+      t.showable && el('button', { class: 'act', type: 'button', onclick: () => showMe(t) }, t.shots ? 'Retake screenshots' : 'Show me'),
       t.stage === 'queued' && el('button', { class: 'act', type: 'button', onclick: () => buildFirst(t) }, 'Build this now'),
       t.stage === 'needs-you' && t.pr && el('button', { class: 'act', type: 'button', onclick: () => tryAgain(t) }, 'Try again')),
     t.plan && el('p', { class: 'note plan' }, managerName + ': ' + t.plan))
@@ -1290,6 +1322,12 @@ async function openChat(what) {
   const [ok, out] = await send('/api/grill/open', what)
   if (!ok) return alert(out.error)
   location.hash = '#grill/' + out.id
+}
+async function showMe(t) {
+  if (!confirm('Take screenshots of #' + t.number + ' in ' + t.repo + '? An agent runs the app as this ticket built it and photographs what changed. Nothing is changed or pushed. It takes a few minutes, and the pictures appear on this card.')) return
+  const [ok, out] = await send('/api/run', { repo: t.repo, issue: t.number, show: true })
+  if (!ok) alert(out.error)
+  refresh()
 }
 async function tryAgain(t) {
   if (!confirm('Send #' + t.number + ' in ' + t.repo + ' back to the team? They carry on from the work in its pull request, with whatever they can run now, and update that pull request.')) return

@@ -56,6 +56,12 @@ bun run kiln web-app --dry-run
 Shows which tickets it would pick up and which it would skip, and why. Starts no agent and changes nothing.
 
 ```bash
+bun run kiln web-app --issue 12 --show
+```
+
+Takes screenshots of a built ticket, for when you want to see it before you review or release it. One agent, the photographer, runs the app as the ticket's branch built it (or the base branch, once merged), photographs each thing the ticket says a person will see, and changes nothing. The pictures land in `state/shots/` and appear on the ticket's card, with a note on what could not be shown. The card's Show me button does the same. The tester saves pictures the same way while it tests a screen, so a ticket that was tested in the browser already has them on its card. It uses the local backend when one is set up, and says so when the replies were stubbed. The wording is in the pack's `prompts/show.md`.
+
+```bash
 bun run kiln web-app --sync
 ```
 
