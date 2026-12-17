@@ -798,7 +798,11 @@ async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> 
   return JSON.parse(text || '{}') as Record<string, unknown>
 }
 
-let cache: { at: number; body: string } | undefined
+let cache: { at: number; body: string; good?: boolean } | undefined
+/** The last answer in which every repo was read. Shown while GitHub turns the board away, so the floor does not go empty. */
+let lastGood: string | undefined
+/** GitHub said to slow down: do not ask again before this time. */
+let quietUntil = 0
 /** The last picture drawn, kept when the cache is dropped. */
 let lastBody: string | undefined
 let me: string | undefined
@@ -856,7 +860,7 @@ function nextSteps(features: Feature[], running: number): NextStep[] {
 }
 
 async function snapshot(): Promise<string> {
-  if (cache && Date.now() - cache.at < 8_000) return cache.body
+  if (cache && (Date.now() - cache.at < 12_000 || Date.now() < quietUntil)) return cache.body
   me ??= await gh(['api', 'user', '--jq', '.login'])
   const events = readEvents()
   const features: Feature[] = []
@@ -865,7 +869,7 @@ async function snapshot(): Promise<string> {
     try {
       features.push(...(await repoFeatures(key, repo, me, events)))
     } catch (error) {
-      errors.push(`${key}: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`)
+      errors.push(`${key}: ${inPlainWords(error)}`)
     }
   }
   catchUpOnMerges(features, events)
@@ -927,6 +931,16 @@ async function snapshot(): Promise<string> {
   features.sort((a, b) => b.updated.localeCompare(a.updated))
   const busyNow = features.flatMap((f) => f.tickets).filter((t) => ['starting', 'working', 'waiting', 'shipping'].includes(t.stage)).length
   const body = JSON.stringify({ next: nextSteps(features, busyNow), runsNow: runsNow(), ticketsPerRun: config.team.ticketsPerRun, generatedAt: new Date().toISOString(), me, repos: Object.keys(repos), features, team: roster(events, features), managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
+  // Turned away for asking too often: keep what was last read on screen and leave GitHub alone for a minute.
+  if (errors.some((e) => /limiting requests/.test(e))) {
+    quietUntil = Date.now() + 60_000
+    if (lastGood) {
+      const kept = JSON.parse(lastGood) as { errors: string[] }
+      kept.errors = ['GitHub is limiting requests from this machine for now. The board shows what it last read and will try again in a minute.']
+      cache = { at: Date.now(), body: JSON.stringify(kept) }
+      return cache.body
+    }
+  } else if (!errors.length) lastGood = body
   cache = { at: Date.now(), body }
   lastBody = body
   return body
@@ -1073,7 +1087,7 @@ function inPlainWords(error: unknown): string {
   if (/ENOENT.*\bgh\b|gh: command not found/i.test(text)) return 'The GitHub command line tool (gh) is not installed or not on the PATH, so the board cannot read your tickets.'
   if (/rate limit/i.test(text)) return 'GitHub is limiting requests from this machine for now. The board will work again in a few minutes.'
   if (/ENOTFOUND|ETIMEDOUT|ECONNRESET|could not resolve host|dial tcp/i.test(text)) return 'The board could not reach GitHub. Check the network, then reload.'
-  return text.split('\n').slice(0, 2).join(' ')
+  return text.split('\n').slice(0, 2).join(' ').slice(0, 220)
 }
 
 createServer(async (req, res) => {

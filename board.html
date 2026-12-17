@@ -69,6 +69,11 @@
   .panel td:has(.split) { width: 30%; min-width: 180px; }
   .split i { display: block; height: 100%; min-width: 3px; border-radius: 4px; }
   .split i:hover { outline: 2px solid #fff; outline-offset: 1px; }
+  /* A bar longer than the scale: full width, with a slanted cut near its end. */
+  .split.cut { position: relative; }
+  .split.cut::after { content: ''; position: absolute; top: -5px; bottom: -5px; right: 22px; width: 7px; background: var(--rivet); transform: skewX(-24deg); box-shadow: -2px 0 0 #a9bac9, 2px 0 0 #a9bac9; pointer-events: none; }
+  .scale-note { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: 12.5px; color: #a9bac9; }
+  .scale-note .split { flex: none; width: 54px; } .scale-note .split i { flex: 1; background: #6b8197; }
   .plain { margin: 0; padding: 0; list-style: none; font-size: 13px; }
   .plain li { padding: 7px 0; border-bottom: 1px solid rgb(255 255 255 / 0.06); } .plain li:last-child { border: 0; }
   .plain small { color: #8fa3b5; }
@@ -326,19 +331,71 @@
 
   /* The hot seat: one feature's grilling, as a conversation with a form at the end. */
   .job.open { cursor: pointer; }
-  .tk { max-width: 980px; margin: 0 28px 8px; }
-  .tk .back { color: #9cc7ff; font-size: 13px; }
-  .tk-sheet { margin-top: 12px; padding: 22px 26px 8px; background: var(--paper); color: var(--ink); border-top: 6px solid var(--ink); border-radius: 3px 3px 6px 6px; box-shadow: 0 10px 18px rgb(0 0 0 / 0.35); }
-  .tk-sheet .tags { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
-  .tk-sheet h1 { margin: 0 0 10px; font: 700 34px/1.05 var(--sign); color: var(--ink); overflow-wrap: anywhere; max-width: 30ch; }
-  .tk-part h2 { color: var(--ink); }
-  .tk-part .tk-log details summary { font-weight: 400; color: #3a4552; font-size: 13.5px; } .tk-log .md { font-size: 13.5px; }
-  .tk-sheet .t-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-  .tk-sheet .acts { display: flex; flex-wrap: wrap; gap: 0 8px; }
-  .tk-sheet .act { all: unset; cursor: pointer; font: 600 13px var(--body); border: 1.5px solid var(--ink); border-radius: 4px; padding: 5px 10px; margin-top: 12px; }
-  .tk-sheet .act:hover { background: var(--ink); color: var(--paper); } .tk-sheet .act:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-  .tk-part { margin-top: 20px; padding: 14px 0 16px; border-top: 1px solid var(--rule); font-size: 14.5px; line-height: 1.5; }
-  .tk-part h2 { margin: 0 0 8px; font: 700 20px/1.1 var(--sign); }
+  /* One ticket, full screen: the feature's tickets on the left, the ticket in the middle, its chat on the right.
+     Each column scrolls on its own, so what to do next stays in view while you read. */
+  .desk { display: grid; grid-template-columns: 272px minmax(0, 1fr) 400px; border-top: 1px solid var(--steel); }
+  .desk-rail, .desk-main, .desk-chat { overflow-y: auto; min-height: 0; }
+  .desk-rail { background: var(--rivet); border-right: 1px solid var(--steel); padding: 16px 14px 28px; }
+  .desk-rail .back { color: #9cc7ff; font-size: 13px; }
+  .desk-rail h2 { margin: 18px 0 2px; font: 700 21px/1.1 var(--sign); color: #fff; overflow-wrap: anywhere; }
+  .desk-rail .sum { margin: 0 0 12px; font-size: 12.5px; color: #a9bac9; }
+  .desk-rail .bar { height: 6px; border-radius: 3px; background: var(--steel); overflow: hidden; margin: 0 0 14px; }
+  .desk-rail .bar i { display: block; height: 100%; background: var(--go); }
+  .slices { list-style: none; margin: 0; padding: 0; }
+  .slice { display: block; padding: 9px 10px 9px 12px; margin: 0 0 6px; border-radius: 6px; border-left: 4px solid var(--edge, var(--off)); background: var(--floor-2); color: #d5e0ea; text-decoration: none; }
+  .slice:hover { background: var(--steel); } .slice:focus-visible { outline: 2px solid var(--paint); outline-offset: 2px; }
+  .slice[aria-current="page"] { background: var(--paper); color: var(--ink); }
+  .slice[data-tone="go"] { --edge: var(--go); } .slice[data-tone="you"] { --edge: var(--you); } .slice[data-tone="halt"] { --edge: var(--halt); } .slice[data-tone="done"] { --edge: #8fa3b5; }
+  .slice .where { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; opacity: .85; }
+  .slice .what { display: block; margin-top: 3px; font: 700 16px/1.15 var(--sign); overflow-wrap: anywhere; }
+  .slice .state { display: block; margin-top: 4px; font-size: 12px; }
+  .desk-rail .spec { display: inline-block; margin-top: 10px; color: #9cc7ff; font-size: 13px; }
+
+  .desk-main { padding: 22px 30px 60px; background: var(--paper); color: var(--ink); }
+  .desk-main > * { max-width: 1040px; }
+  .desk-main .tags { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .desk-main h1 { margin: 0 0 8px; font: 700 38px/1.03 var(--sign); color: var(--ink); overflow-wrap: anywhere; max-width: 28ch; }
+  .desk-main .t-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+  /* What to do now: the one block on the page in the factory's paint. */
+  .todo { margin: 18px 0 0; padding: 16px 18px; background: var(--paint); color: var(--paint-ink); border-radius: 6px; box-shadow: 0 3px 0 rgba(0, 0, 0, .25); }
+  .todo .lead { margin: 0; font: 700 26px/1.1 var(--sign); }
+  .todo .more { margin: 6px 0 0; font-size: 14.5px; line-height: 1.45; max-width: 72ch; overflow-wrap: anywhere; }
+  .todo .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+  .todo .do { all: unset; cursor: pointer; font: 700 14px var(--body); padding: 9px 16px; border-radius: 5px; background: var(--ink); color: #fff; }
+  .todo .do.alt { background: transparent; color: var(--paint-ink); box-shadow: inset 0 0 0 1.5px var(--paint-ink); }
+  .todo .do:hover { filter: brightness(1.25); } .todo .do.alt:hover { background: rgba(0, 0, 0, .08); filter: none; }
+  .todo .do:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  .todo.quiet { background: var(--paper-2); color: var(--ink); box-shadow: none; }
+  .check { margin: 14px 0 0; padding: 12px 16px 4px; border-left: 5px solid var(--you); background: #fbf3df; border-radius: 0 6px 6px 0; }
+  .check h2 { margin: 0 0 4px; font: 700 19px/1.1 var(--sign); color: var(--ink); }
+  /* A long list is cut to its opening, so the pictures stay near the top; one button shows the rest. */
+  .check .cut { max-height: 190px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
+  .check .md { padding: 0; color: var(--ink); font-size: 14.5px; line-height: 1.5; overflow: hidden; }
+  .check.all .cut { -webkit-mask-image: none; mask-image: none; }
+  .check .more-btn { all: unset; cursor: pointer; display: inline-block; margin: 4px 0 10px; font: 700 13px var(--body); text-decoration: underline; text-underline-offset: 2px; }
+  .check .more-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  /* Text written for the dark panels, read here on paper. */
+  .desk-main .md :is(h3, h4, h5) { color: var(--ink); }
+  .desk-main .md code { background: rgba(28, 37, 48, .09); color: inherit; }
+  .desk-main .md pre { background: #fff; border-color: var(--rule); color: var(--ink); }
+  .desk-main .md a { color: #0b57a4; } .desk-main .md hr, .desk-main .md th, .desk-main .md td { border-color: var(--rule); }
+  .check .md:not(.cut), .check.all .md, .tk-part .md { max-height: none; padding: 0; color: var(--ink); font-size: 14.5px; line-height: 1.5; }
+  /* The pictures: one large on a dark stage, the rest as a strip to pick from. */
+  .viewer { margin: 10px 0 0; background: var(--rivet); border-radius: 8px; padding: 14px; }
+  .viewer .stage { display: flex; align-items: center; justify-content: center; min-height: 320px; max-height: 68vh; }
+  .viewer .stage img { max-width: 100%; max-height: 66vh; border-radius: 4px; cursor: zoom-in; box-shadow: 0 8px 24px rgba(0, 0, 0, .5); }
+  .viewer .cap { display: flex; gap: 12px; align-items: flex-start; margin: 12px 2px 0; color: #e6edf3; font-size: 14.5px; line-height: 1.45; }
+  .viewer .cap .n { font: 700 15px/1.4 var(--sign); color: var(--paint); white-space: nowrap; }
+  .viewer .cap p { margin: 0; flex: 1; max-width: 80ch; overflow-wrap: anywhere; }
+  .viewer .step { all: unset; cursor: pointer; padding: 5px 12px; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--steel-hi); color: #d5e0ea; font: 600 13px var(--body); white-space: nowrap; }
+  .viewer .step:hover { background: var(--steel); } .viewer .step:focus-visible { outline: 2px solid var(--paint); outline-offset: 2px; }
+  .viewer .strip { display: flex; gap: 8px; margin-top: 12px; overflow-x: auto; padding-bottom: 2px; }
+  .viewer .strip button { all: unset; cursor: pointer; flex: 0 0 auto; width: 116px; height: 76px; border-radius: 4px; overflow: hidden; opacity: .55; box-shadow: inset 0 0 0 1px var(--steel); background: #0d141b; }
+  .viewer .strip button[aria-pressed="true"] { opacity: 1; outline: 2px solid var(--paint); outline-offset: 1px; }
+  .viewer .strip button:hover { opacity: .9; } .viewer .strip button:focus-visible { outline: 2px solid #fff; }
+  .viewer .strip img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+  .tk-part { margin-top: 22px; padding: 16px 0 0; border-top: 1px solid var(--rule); font-size: 14.5px; line-height: 1.5; }
+  .tk-part h2 { margin: 0 0 8px; font: 700 21px/1.1 var(--sign); color: var(--ink); }
   .tk-part p { margin: 0 0 8px; max-width: 75ch; overflow-wrap: anywhere; }
   .tk-part .note { font-size: 13px; } .tk-part .why { font-size: 13.5px; max-width: 75ch; }
   .tk-pre { white-space: pre-wrap; }
@@ -346,15 +403,27 @@
   .tk-log li { display: grid; grid-template-columns: 112px 1fr; gap: 12px; padding: 7px 0; border-top: 1px dashed var(--rule); }
   .tk-log time { color: var(--faded); font-size: 12.5px; padding-top: 2px; font-variant-numeric: tabular-nums; }
   .tk-log p { margin: 2px 0 0; color: #3a4552; font-size: 13.5px; }
-  .tk-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 18px; margin-top: 10px; }
-  .tk-shots figure { margin: 0; } .tk-shots img { display: block; max-width: 100%; max-height: 520px; border: 1px solid rgba(0, 0, 0, .3); border-radius: 4px; }
-  .tk-shots figcaption { margin-top: 6px; font-size: 13px; overflow-wrap: anywhere; }
-  .tk-part details summary { cursor: pointer; font-weight: 600; } .tk-part .md { max-height: none; padding: 8px 0 0; color: var(--ink); }
-  .tk-others { list-style: none; margin: 8px 0 0; padding: 0; } .tk-others li { display: flex; gap: 10px; align-items: baseline; padding: 5px 0; }
-  .tk-others a { color: var(--ink); }
-  .tk-chat-h { margin: 28px 0 0; font: 700 24px/1.1 var(--sign); color: #fff; }
-  .tk-seat { margin-top: 12px; } .tk-seat .seat-head .back, .tk-seat .seat-head h1 { display: none; }
-  @media (max-width: 640px) { .tk-log li { grid-template-columns: 1fr; gap: 0; } .tk-shots { grid-template-columns: 1fr; } }
+  .tk-part details summary { cursor: pointer; font-weight: 600; }
+  .tk-part .tk-log details summary { font-weight: 400; color: #3a4552; font-size: 13.5px; } .tk-log .md { font-size: 13.5px; }
+
+  .desk-chat { background: var(--floor); border-left: 1px solid var(--steel); padding: 16px 16px 0; }
+  /* The message box stays at the foot of the chat column while the conversation scrolls above it. */
+  .tk-seat .say { position: sticky; bottom: 0; margin: 0 -16px; padding: 12px 16px 16px; background: var(--floor); border-top: 1px solid var(--steel); }
+  .tk-seat .say textarea { min-height: 76px; }
+  .key-hint { color: #8fa3b5; font-size: 12px; margin-right: auto; }
+  .desk-chat h2 { margin: 0 0 12px; font: 700 21px/1.1 var(--sign); color: #fff; }
+  .tk-seat { max-width: none; margin: 0; } .tk-seat .seat-head .back, .tk-seat .seat-head h1 { display: none; }
+  .tk-seat .turn.you { margin-left: 8%; } .tk-seat .lede { margin: 0 0 14px; font-size: 13.5px; }
+  @media (max-width: 1240px) {
+    .desk { grid-template-columns: 240px minmax(0, 1fr); }
+    .desk-chat { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--steel); overflow: visible; }
+    .desk-rail, .desk-main { overflow: visible; }
+  }
+  @media (max-width: 760px) {
+    .desk { grid-template-columns: 1fr; } .desk-rail { border-right: 0; border-bottom: 1px solid var(--steel); }
+    .desk-main { padding: 18px 16px 40px; } .desk-main h1 { font-size: 30px; }
+    .tk-log li { grid-template-columns: 1fr; gap: 0; }
+  }
   .seat { max-width: 860px; margin: 0 28px 60px; }
   .seat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-bottom: 18px; }
   .seat-head h1 { margin: 0; font: 700 30px/1.05 var(--sign); color: #fff; flex: 1 1 320px; overflow-wrap: anywhere; padding-top: 4px; }
@@ -443,8 +512,11 @@
 </section>
 
 <section class="page" id="page-ticket" hidden>
-  <div class="tk" id="ticket"></div>
-  <div class="seat tk-seat" id="ticketseat"></div>
+  <div class="desk" id="desk">
+    <nav class="desk-rail" id="ticketrail" aria-label="Tickets of this feature"></nav>
+    <div class="desk-main" id="ticket"></div>
+    <aside class="desk-chat" aria-label="Chat about this ticket"><h2>Chat about this ticket</h2><div class="seat tk-seat" id="ticketseat"></div></aside>
+  </div>
 </section>
 
 <section class="page" id="page-grill" hidden>
@@ -774,13 +846,19 @@ function renderInsights(runs, flow, nameOf, colour) {
   const callout = agent && wait && wait > agent * 5
     ? el('p', { class: 'callout' }, 'Pull requests wait about ' + span(wait) + ' for you, against ' + span(agent) + ' of team time. Reviewing sooner would speed the factory up more than any prompt change.')
     : agent && pickup && pickup > agent * 5 ? el('p', { class: 'callout' }, 'Tickets wait about ' + span(pickup) + ' before a run picks them up. Running the factory more often is the biggest win.') : null
-  const longest = Math.max(1, ...runs.map(agentMs))
+  // One ticket that ran for hours would squash every other bar to a sliver. So the bars are drawn against the
+  // longest ordinary time; anything far beyond it gets a full-width bar with a cut in it, and its real time beside it.
+  const times = runs.map(agentMs).filter((n) => n > 0).sort((a, b) => a - b)
+  const at = (q) => times[Math.min(times.length - 1, Math.floor(q * times.length))] ?? 1
+  const fence = at(0.75) + 1.5 * (at(0.75) - at(0.25))
+  const longest = Math.max(1, ...(times.length >= 5 ? times.filter((n) => n <= fence) : times))
+  const offScale = times.filter((n) => n > longest).length
   const timeRows = runs.map((r) => {
     const total = agentMs(r)
     return el('tr', {},
       el('td', {}, el('a', { href: r.url ?? '#runs', target: r.url ? '_blank' : null, rel: 'noopener' }, '#' + r.issue), ' ', el('small', {}, r.title ?? '')),
       el('td', { class: 'num' }, span(pickupWait(r))),
-      el('td', {}, el('div', { class: 'split', style: 'width:' + Math.max(4, (100 * total) / longest) + '%', role: 'img', 'aria-label': r.steps.map((st) => st.label + ' ' + span(st.ms)).join(', ') },
+      el('td', {}, el('div', { class: 'split' + (total > longest ? ' cut' : ''), style: 'width:' + Math.min(100, Math.max(4, (100 * total) / longest)) + '%', role: 'img', title: total > longest ? 'Longer than the scale: ' + span(total) + ' in all' : null, 'aria-label': (total > longest ? 'Longer than the scale. ' : '') + r.steps.map((st) => st.label + ' ' + span(st.ms)).join(', ') },
         r.steps.filter((st) => st.ms > 0).map((st) => el('i', { style: 'flex:' + st.ms + ' 0 0;background:' + colour(st.stage), title: st.label + (st.round > 1 ? ', round ' + st.round : '') + ': ' + span(st.ms) + (st.role ? ', ' + nameOf(st.role) : '') })))),
       el('td', { class: 'num' }, span(total)),
       el('td', { class: 'num' }, r.opened ? span(reviewWait(r)) + (r.merged ? '' : ' so far') : ''),
@@ -790,6 +868,7 @@ function renderInsights(runs, flow, nameOf, colour) {
     el('p', {}, 'For each ticket: how long it sat before a run picked it up, how the team spent its time, and how long the pull request waited for you.'),
     callout,
     el('div', { class: 'legend' }, used.map((f) => el('span', {}, el('i', { style: 'background:' + colour(f.id) }), f.station))),
+    offScale > 0 && el('p', { class: 'scale-note' }, el('span', { class: 'split cut', 'aria-hidden': 'true' }, el('i', {})), (offScale === 1 ? 'One ticket took' : offScale + ' tickets took') + ' far longer than the rest. ' + (offScale === 1 ? 'Its bar is' : 'Their bars are') + ' cut short, so the others stay readable; the full bar is ' + span(longest) + '. The Team time column has the real figure.'),
     el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'Ticket'), el('th', { class: 'num' }, 'Waited for pickup'), el('th', {}, 'Team time, by station'), el('th', { class: 'num' }, 'Team time'), el('th', { class: 'num' }, 'Waited for you'), el('th', {}, 'Now'))), el('tbody', {}, timeRows)))
 
   // Send-backs by gate.
@@ -1265,84 +1344,164 @@ async function loadTicket() {
   }
   renderTicket()
   const res = await fetch('/api/ticket?repo=' + encodeURIComponent(repo) + '&number=' + number).catch(() => null)
-  if (res?.ok && ticketFor === id) { ticketMore = await res.json(); renderTicket() }
+  if (ticketFor === id && (res?.ok || !ticketMore)) { ticketMore = res?.ok ? await res.json() : { pr: null, history: [], failed: true }; renderTicket() }
   ticketTimer = setTimeout(loadTicket, 30000)
 }
+/** The pull request's text cut at its "## " headings, in order. */
+function prParts(body) {
+  const out = []
+  for (const block of ('\n' + (body ?? '')).split(/\n## /).slice(1)) {
+    const nl = block.indexOf('\n')
+    out.push({ title: (nl < 0 ? block : block.slice(0, nl)).trim(), text: nl < 0 ? '' : block.slice(nl + 1).trim() })
+  }
+  return out
+}
+/** What the reader has to settle before merging: these parts of the pull request are shown open, at the top. */
+const COULD_NOT_READ = 'The board could not read this. If you updated Kiln since you started the board, stop it and run bun run board again.'
+const MUST_READ = /^(unresolved|for you to check|merge danger)/i
+/** Which picture the viewer shows, and which long lists you opened, kept while the page redraws. */
+let shotAt = 0
+const folded = new Set()
+function viewer(repo, t) {
+  const shots = t.shots.shots
+  const src = (s) => '/shots/' + encodeURIComponent(repo) + '/' + t.number + '/' + encodeURIComponent(s.file)
+  const img = el('img', { alt: '' })
+  const n = el('span', { class: 'n' }), cap = el('p', {})
+  const thumbs = shots.map((s, i) => el('button', { type: 'button', title: s.caption || s.file, onclick: () => show(i) }, el('img', { src: src(s), alt: 'Picture ' + (i + 1), loading: 'lazy' })))
+  function show(i) {
+    shotAt = (i + shots.length) % shots.length
+    const s = shots[shotAt]
+    img.src = src(s); img.alt = s.caption || s.file
+    n.textContent = (shotAt + 1) + ' of ' + shots.length
+    cap.textContent = s.caption || s.file
+    thumbs.forEach((b, k) => b.setAttribute('aria-pressed', String(k === shotAt)))
+  }
+  img.addEventListener('click', () => window.open(img.src, '_blank'))
+  const box = el('div', { class: 'viewer', tabindex: '0', 'aria-label': 'Screenshots. Left and right arrows change the picture.' },
+    el('div', { class: 'stage' }, img),
+    el('div', { class: 'cap' }, n, cap,
+      shots.length > 1 && el('button', { class: 'step', type: 'button', onclick: () => show(shotAt - 1) }, 'Previous'),
+      shots.length > 1 && el('button', { class: 'step', type: 'button', onclick: () => show(shotAt + 1) }, 'Next')),
+    shots.length > 1 && el('div', { class: 'strip' }, thumbs))
+  box.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') show(shotAt - 1); else if (e.key === 'ArrowRight') show(shotAt + 1) })
+  show(Math.min(shotAt, shots.length - 1))
+  return box
+}
+/** The one thing this ticket needs from you now, with the button that does it. */
+function todoOf(t, f, history) {
+  const pr = t.pr
+  const openPr = pr && el('a', { class: 'do', href: pr.url, target: '_blank', rel: 'noopener' }, 'Open PR #' + pr.number)
+  const copy = pr && el('button', { class: 'do alt', type: 'button', onclick: (e) => { navigator.clipboard.writeText(pr.url).then(() => { e.target.textContent = 'Copied'; setTimeout(() => (e.target.textContent = 'Copy link'), 1500) }) } }, 'Copy link')
+  const show = t.showable && el('button', { class: 'do alt', type: 'button', onclick: () => showMe(t) }, t.shots ? 'Retake screenshots' : 'Show me the screen')
+  const block = (quiet, lead, more, ...buttons) => el('div', { class: 'todo' + (quiet ? ' quiet' : '') }, el('p', { class: 'lead' }, lead), more && el('p', { class: 'more' }, more), buttons.some(Boolean) && el('div', { class: 'row' }, ...buttons))
+  const built = (w) => f.tickets.find((x) => w.endsWith('#' + x.number) && x.pr)
+  const under = (t.waits ?? []).map(built).filter(Boolean)
+  if (t.stage === 'pr-open') return block(false, 'Yours to review and merge',
+    [under.length ? 'It is built on ' + under.map((x) => 'PR #' + x.pr.number).join(' and ') + ', so review that first.' : '', CHECKS[pr?.checks] ? 'Its ' + CHECKS[pr.checks] + '.' : '', t.shots ? '' : t.showable ? 'Nobody has photographed it yet.' : ''].filter(Boolean).join(' '),
+    openPr, copy, show)
+  if (t.stage === 'needs-you') {
+    const last = history.findLast?.((e) => e.kind === 'handback')
+    return block(false, 'The team could not finish this. It needs you.', last?.detail ? inShortText(last.detail) : t.note,
+      pr && el('button', { class: 'do', type: 'button', onclick: () => tryAgain(t) }, 'Send it back to the team'), openPr && Object.assign(openPr, { className: 'do alt' }), show)
+  }
+  if (t.stage === 'stopped') return block(false, 'The run stopped partway', t.note ?? 'The logs below say how far it got.', el('button', { class: 'do', type: 'button', onclick: () => buildFirst(t) }, 'Start it again'))
+  if (t.stage === 'queued') return block(false, 'Ready to build', t.note, el('button', { class: 'do', type: 'button', onclick: () => buildFirst(t) }, 'Build this now'))
+  if (RUNNING.includes(t.stage)) return block(true, t.role ? 'With ' + t.role + (t.round > 1 ? ', round ' + t.round : '') + ' now' : 'The team is on it', 'Nothing for you to do until it reaches your review.', openPr && Object.assign(openPr, { className: 'do alt' }))
+  if (t.stage === 'merged') return block(true, 'Shipped', 'Merged' + (pr?.merged ? ' on ' + WHEN(pr.merged) : '') + '.', openPr && Object.assign(openPr, { className: 'do alt' }), show)
+  if (t.stage === 'blocked') return block(true, 'Waiting', t.note ?? (t.waits?.length ? 'Waits on ' + t.waits.join(', ') + '.' : ''))
+  return block(true, (STAGES[t.stage] ?? [t.stage])[0], t.note, openPr && Object.assign(openPr, { className: 'do alt' }))
+}
+/** A long reason cut to its opening, for the block that says what to do. */
+const inShortText = (text) => { const one = text.replace(/\s+/g, ' ').trim(); return one.length > 300 ? one.slice(0, 280).replace(/\s+\S*$/, '') + '…' : one }
+function fitDesk() {
+  // The desk fills what is left of the window, so each column scrolls by itself. On a narrow window it is one page.
+  const desk = $('desk')
+  desk.style.height = innerWidth > 1240 ? Math.max(360, innerHeight - desk.getBoundingClientRect().top - scrollY) + 'px' : ''
+}
+addEventListener('resize', () => onTicket() && fitDesk())
 function renderTicket() {
   const m = onTicket()
   if (!m) return
-  if (!lastState) return void $('ticket').replaceChildren(el('p', { class: 'lede', style: 'margin:0' }, 'Loading the ticket…'))
+  fitDesk()
+  const back = () => el('a', { class: 'back', href: '#floor' }, 'Back to the floor')
+  if (!lastState) return void ($('ticketrail').replaceChildren(back()), $('ticket').replaceChildren(el('p', { style: 'margin:0' }, 'Loading the ticket…')))
   const repo = decodeURIComponent(m[1]), number = Number(m[2])
   const f = lastState.features.find((x) => x.tickets.some((t) => (t.repo ?? x.repo) === repo && t.number === number))
   const t = f?.tickets.find((x) => (x.repo ?? f.repo) === repo && x.number === number)
-  const back = el('a', { class: 'back', href: '#floor' }, 'Back to the floor')
-  if (!t) return void $('ticket').replaceChildren(back, el('p', { class: 'lede', style: 'margin:12px 0 0' }, 'This ticket is not on the board. It may be closed for more than a week, or in a repo that is not set up here.'))
-  // Redrawn only when something changed, so a picture you opened or a list you unfolded stays as it is.
-  const mark = JSON.stringify([t, f.tickets.map((x) => [x.number, x.stage, x.title]), ticketMore])
+  if (!t) return void ($('ticketrail').replaceChildren(back()), $('ticket').replaceChildren(el('p', { style: 'margin:0;max-width:60ch' }, 'This ticket is not on the board. It may be closed for more than a week, or in a repo that is not set up here.')))
+  // Redrawn only when something changed, so the picture you are on and what you unfolded stay as they are.
+  const mark = JSON.stringify([t, f.tickets.map((x) => [x.number, x.stage, x.title, x.pr?.number, x.role]), ticketMore])
   if (mark === ticketShown) return
   ticketShown = mark
   const [name, tone] = STAGES[t.stage] ?? [t.stage, 'idle']
   const part = (title, ...kids) => kids.some(Boolean) && el('section', { class: 'tk-part' }, el('h2', {}, title), ...kids)
-  const others = f.tickets.filter((x) => x !== t)
   const history = ticketMore?.history ?? []
   const pr = ticketMore?.pr
-  $('ticket').replaceChildren(...[
-    back,
-    el('div', { class: 'tk-sheet' },
-      el('div', { class: 'tags' },
-        f.card && el('span', { class: 'card-ref' }, f.card),
-        el('span', { class: 'in-repo' }, repo),
-        t.priority && el('span', { class: 'first' }, 'Priority'),
-        el('span', { class: 'count' }, '#' + t.number)),
-      el('h1', {}, t.title),
-      el('div', { class: 't-row' },
-        el('span', { class: 'stamp ' + tone }, t.stage === 'working' && t.label ? t.label : name),
-        link(t.url, 'Ticket on GitHub', 'link'),
-        t.pr && link(t.pr.url, 'PR #' + t.pr.number, 'link'),
-        t.pr && copyButton(t.pr.url, 'PR #' + t.pr.number),
-        t.pr?.checks && t.stage === 'pr-open' && el('span', { class: 'note', style: 'margin:0' }, CHECKS[t.pr.checks] ?? t.pr.checks.toLowerCase())),
-      el('div', { class: 'acts' },
-        t.showable && el('button', { class: 'act', type: 'button', onclick: () => showMe(t) }, t.shots ? 'Retake screenshots' : 'Show me'),
-        t.stage === 'queued' && el('button', { class: 'act', type: 'button', onclick: () => buildFirst(t) }, 'Build this now'),
-        t.stage === 'needs-you' && t.pr && el('button', { class: 'act', type: 'button', onclick: () => tryAgain(t) }, 'Try again')),
+  const parts = prParts(pr?.body)
+  const must = parts.filter((p) => MUST_READ.test(p.title) && p.text)
+  const rest = parts.filter((p) => !MUST_READ.test(p.title) && p.text)
+  const done = f.tickets.filter((x) => DONE.includes(x.stage)).length
 
-      part('Where it stands',
-        t.role && el('p', {}, 'With ' + t.role + (t.round > 1 ? ', round ' + t.round + ' after a send-back' : '') + '.'),
-        t.note && el('p', {}, t.note),
-        t.waits?.length > 0 && el('p', {}, 'Waits on ' + t.waits.join(', ') + '.'),
-        !t.role && !t.note && !t.waits?.length && el('p', {}, name + '.'),
-        t.why?.length > 0 && el('div', { class: 'why' }, el('p', { class: 'why-h' }, 'Why it is here'), el('ul', {}, t.why.map((w) => el('li', {}, w))))),
-
-      part('What the team decided',
-        t.plan && el('p', {}, el('strong', {}, managerName + "'s plan: "), t.plan),
-        history.length > 0 && el('ol', { class: 'tk-log' }, history.map((e) => { const [what, why] = decisionOf(e); return el('li', {}, el('time', {}, WHEN(e.ts)), el('div', {}, el('strong', {}, what), why && (why.length > 320 ? el('details', {}, el('summary', {}, why.slice(0, 160).replace(/\s+\S*$/, '') + '… (read all)'), el('div', { class: 'md' }, markdown(why))) : el('p', {}, inline(why))))) })),
-        !t.plan && !history.length && el('p', { class: 'note' }, ticketMore ? 'The team has not started on this ticket on this machine.' : 'Loading…')),
-
-      part('Screenshots',
-        t.shots && el('p', { class: 'note' }, (t.shots.by ? 'Taken by the ' + t.shots.by.toLowerCase() : 'Taken') + ' on ' + WHEN(t.shots.at) + ', ' + (t.shots.live ? 'against the local backend, with shared data.' : 'with stubbed replies, not the real backend.')),
-        t.shots?.note && el('p', { class: 'tk-pre' }, t.shots.note),
-        t.shots?.shots.length > 0 && el('div', { class: 'tk-shots' }, t.shots.shots.map((s) => {
-          const src = '/shots/' + encodeURIComponent(repo) + '/' + t.number + '/' + encodeURIComponent(s.file)
-          return el('figure', {}, el('a', { href: src, target: '_blank', rel: 'noopener' }, el('img', { src, alt: s.caption || s.file, loading: 'lazy' })), el('figcaption', {}, s.caption || s.file))
-        })),
-        !t.shots && el('p', { class: 'note' }, t.showable ? 'None yet. Show me, above, has the factory run this ticket and photograph what changed.' : 'None. This ticket has no pull request with a screen to show.')),
-
-      part('In the pull request',
-        pr?.body ? el('details', {}, el('summary', {}, 'What the team wrote for the reviewer, PR #' + pr.number), el('div', { class: 'md' }, markdown(pr.body))) : el('p', { class: 'note' }, ticketMore ? 'No pull request yet.' : 'Loading…')),
-
-      others.length > 0 && part('Same feature: ' + f.title,
-        f.url && el('p', {}, link(f.url, 'The spec on GitHub', 'link')),
-        el('ul', { class: 'tk-others' }, others.map((x) => {
-          const [n, tn] = STAGES[x.stage] ?? [x.stage, 'idle']
-          return el('li', {}, el('span', { class: 'stamp ' + tn }, n), el('a', { href: '#ticket/' + encodeURIComponent(x.repo ?? f.repo) + '/' + x.number }, (x.repo ?? f.repo) + ' #' + x.number + ' ' + x.title))
-        }))),
-
-      part('Run logs',
-        t.logs?.length > 0 ? el('div', { class: 't-row' }, t.logs.map((l) => el('button', { class: 'link', onclick: () => showLog(l.path, '#' + t.number + ' ' + l.label.toLowerCase()) }, l.label))) : el('p', { class: 'note' }, 'No logs on this machine.'))),
-    el('h2', { class: 'tk-chat-h' }, 'Chat about this ticket')
+  // Left: every ticket of the feature, each with its pull request, so the whole feature is one click wide.
+  $('ticketrail').replaceChildren(...[
+    back(),
+    el('h2', {}, f.title),
+    el('p', { class: 'sum' }, (f.card ? f.card + ' · ' : '') + done + ' of ' + f.tickets.length + ' merged'),
+    el('div', { class: 'bar', role: 'presentation' }, el('i', { style: 'width:' + Math.round((100 * done) / f.tickets.length) + '%' })),
+    el('ul', { class: 'slices' }, f.tickets.map((x) => {
+      const [n] = STAGES[x.stage] ?? [x.stage]
+      const here = x === t
+      return el('li', {}, el('a', { class: 'slice', href: '#ticket/' + encodeURIComponent(x.repo ?? f.repo) + '/' + x.number, 'data-tone': toneOf({ t: x, station: x.station }), ...(here ? { 'aria-current': 'page' } : {}) },
+        el('span', { class: 'where' }, el('span', {}, (x.repo ?? f.repo) + ' #' + x.number), x.pr && el('span', {}, 'PR #' + x.pr.number)),
+        el('span', { class: 'what' }, x.title),
+        el('span', { class: 'state' }, x.stage === 'working' && x.label ? x.label : n, x.role ? ', with ' + x.role : '')))
+    })),
+    f.url && el('a', { class: 'spec', href: f.url, target: '_blank', rel: 'noopener' }, 'The spec on GitHub')
   ].filter(Boolean))
+
+  // Middle: what to do first, then the proof, then how the team got here.
+  $('ticket').replaceChildren(...[
+    el('div', { class: 'tags' },
+      f.card && el('span', { class: 'card-ref' }, f.card),
+      el('span', { class: 'in-repo' }, repo),
+      t.priority && el('span', { class: 'first' }, 'Priority'),
+      el('span', { class: 'count' }, '#' + t.number)),
+    el('h1', {}, t.title),
+    el('div', { class: 't-row' },
+      el('span', { class: 'stamp ' + tone }, t.stage === 'working' && t.label ? t.label : name),
+      link(t.url, 'Ticket on GitHub', 'link'),
+      t.pr && link(t.pr.url, 'PR #' + t.pr.number, 'link'),
+      t.pr && copyButton(t.pr.url, 'PR #' + t.pr.number)),
+    todoOf(t, f, history),
+    ...must.map((p) => {
+      const long = p.text.length > 600
+      const box = el('div', { class: 'check' + (folded.has(p.title) || !long ? ' all' : '') }, el('h2', {}, p.title), el('div', { class: 'md cut' }, markdown(p.text)))
+      if (long) box.append(el('button', { class: 'more-btn', type: 'button', onclick: (e) => { const open = box.classList.toggle('all'); open ? folded.add(p.title) : folded.delete(p.title); e.target.textContent = open ? 'Show less' : 'Read all of it' } }, folded.has(p.title) ? 'Show less' : 'Read all of it'))
+      return box
+    }),
+    t.why?.length > 0 && el('div', { class: 'check' }, el('h2', {}, 'Why it is here'), el('ul', {}, t.why.map((w) => el('li', {}, w)))),
+
+    part('On screen',
+      t.shots?.shots.length > 0 && viewer(repo, t),
+      t.shots && el('p', { class: 'note', style: 'margin-top:10px' }, (t.shots.by ? 'Taken by the ' + t.shots.by.toLowerCase() : 'Taken') + ' on ' + WHEN(t.shots.at) + ', ' + (t.shots.live ? 'against the local backend, with shared data.' : 'with stubbed replies, not the real backend.')),
+      t.shots?.note && el('details', {}, el('summary', {}, 'What the pictures do and do not show'), el('div', { class: 'md' }, markdown(t.shots.note))),
+      !t.shots && el('p', { class: 'note' }, t.showable ? 'No pictures yet. Show me the screen, above, has the factory run this ticket and photograph what changed.' : 'This ticket has no pull request with a screen to show.')),
+
+    part('What the team decided',
+      t.plan && el('p', {}, el('strong', {}, managerName + "'s plan: "), t.plan),
+      history.length > 0 && el('ol', { class: 'tk-log' }, history.map((e) => { const [what, why] = decisionOf(e); return el('li', {}, el('time', {}, WHEN(e.ts)), el('div', {}, el('strong', {}, what), why && (why.length > 320 ? el('details', {}, el('summary', {}, why.slice(0, 160).replace(/\s+\S*$/, '') + '… (read all)'), el('div', { class: 'md' }, markdown(why))) : el('p', {}, inline(why))))) })),
+      !t.plan && !history.length && el('p', { class: 'note' }, !ticketMore ? 'Loading…' : ticketMore.failed ? COULD_NOT_READ : 'The team has not started on this ticket on this machine.'),
+      (t.plan || history.length > 0) && ticketMore?.failed && el('p', { class: 'note' }, COULD_NOT_READ)),
+
+    part('The rest of the pull request',
+      rest.length > 0 ? rest.map((p) => el('details', {}, el('summary', {}, p.title), el('div', { class: 'md' }, markdown(p.text)))) : el('p', { class: 'note' }, !ticketMore ? 'Loading…' : ticketMore.failed ? COULD_NOT_READ : pr ? 'Nothing more than what is shown above.' : 'No pull request yet.')),
+
+    part('Run logs',
+      t.logs?.length > 0 ? el('div', { class: 't-row' }, t.logs.map((l) => el('button', { class: 'link', onclick: () => showLog(l.path, '#' + t.number + ' ' + l.label.toLowerCase()) }, l.label))) : el('p', { class: 'note' }, 'No logs on this machine.'))
+  ].filter(Boolean))
+  fitDesk()
 }
-addEventListener('hashchange', () => { if (onTicket()) scrollTo(0, 0); loadTicket() })
+addEventListener('hashchange', () => { if (onTicket()) { scrollTo(0, 0); shotAt = 0; folded.clear(); $('ticket').scrollTop = 0 } loadTicket() })
 
 let managerName = 'Manager'
 function nextButton(step, main) {
@@ -1579,10 +1738,12 @@ function renderSeat(g) {
   }
   if (!working) {
     const box = el('textarea', { id: 'sayfree', placeholder: questions?.length ? 'Reply to all of it in one go' : 'Write your reply' })
+    box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && box.value.trim()) { e.preventDefault(); say(box.value.trim()) } })
     tail.push(el('div', { class: 'say' }, el('label', { for: 'sayfree' }, questions?.length ? 'Or answer in your own words instead' : g.status === 'done' ? 'Ask for a change' : about ? 'Your message' : 'Your reply'), box,
-      el('div', { class: 'row' }, el('button', { type: 'button', class: 'btn' + (questions?.length ? '' : ' main'), onclick: () => box.value.trim() && say(box.value.trim()) }, 'Send'))))
+      el('div', { class: 'row' }, el('span', { class: 'key-hint' }, (navigator.platform.includes('Mac') ? '⌘' : 'Ctrl') + ' Enter sends'), el('button', { type: 'button', class: 'btn' + (questions?.length ? '' : ' main'), onclick: () => box.value.trim() && say(box.value.trim()) }, 'Send'))))
   }
   seatBox().replaceChildren(...[head, intro, ...turns, ...tail].filter(Boolean))
+  if (onTicket()) { const col = seatBox().closest('.desk-chat'); col.scrollTop = col.scrollHeight }
 }
 
 async function loadSeat(force) {
