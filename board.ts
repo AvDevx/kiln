@@ -6,6 +6,8 @@
 // through your gh login, with the factory's own record of what is running.
 
 import { execFile, execFileSync, spawn } from 'node:child_process'
+import { timingSafeEqual } from 'node:crypto'
+import { CONTROL_KEY } from './controlkey.ts'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage } from 'node:http'
 import { dirname, join, relative } from 'node:path'
@@ -1055,26 +1057,72 @@ function startRun(body: Record<string, unknown>): { error: string } | StartedRun
   const busy = runsNow().find((r) => !repo || r.what.startsWith('every repo') || r.what.startsWith(`${repo}:`))
   if (busy) return { error: `A run is already going (${busy.what}). Wait for it, or stop it first.` }
   const again = body.again === true && Boolean(issue)
+  // Sent back to one role by name, with what to do in the manager's words.
+  const back = again && body.from !== undefined && body.from !== '' ? flow.slice(flow.findIndex((f) => f.kind === 'build')).find((f) => f.id === String(body.from).toLowerCase() || f.role.toLowerCase() === String(body.from).toLowerCase()) : undefined
+  if (body.from !== undefined && body.from !== '' && !back) return { error: `A ticket can go back to: ${flow.slice(flow.findIndex((f) => f.kind === 'build')).map((f) => f.role.toLowerCase()).join(', ')}. It needs an open pull request to go back at all.` }
+  const say = again ? String(body.say ?? '').trim().slice(0, 4000) : ''
+  const by = typeof body.by === 'string' && body.by ? body.by.slice(0, 60) : undefined
   const show = body.show === true && Boolean(issue)
   if (show && !repos[repo]?.browser) return { error: `${repo} is not set up with a browser, so there is no screen to show.` }
   const everything = body.everything === true && !repo && !issue
-  const args = everything ? ['--everything'] : [...(repo ? [repo] : []), ...(max ? ['--max', String(max)] : []), ...(issue ? ['--issue', String(issue)] : []), ...(again ? ['--again'] : []), ...(show ? ['--show'] : []), ...(!show && body.retry === true ? ['--retry'] : [])]
+  const args = everything ? ['--everything'] : [...(repo ? [repo] : []), ...(max ? ['--max', String(max)] : []), ...(issue ? ['--issue', String(issue)] : []), ...(again ? ['--again'] : []), ...(back ? ['--from', back.id] : []), ...(show ? ['--show'] : []), ...(!show && body.retry === true ? ['--retry'] : [])]
   mkdirSync(RUNS_DIR, { recursive: true })
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const log = join(RUNS_DIR, `${stamp}.log`)
   const out = openSync(log, 'a')
   // Its own process group, so it carries on when the board is restarted.
-  const child = spawn(join(HERE, 'node_modules', '.bin', 'tsx'), [join(HERE, 'run.ts'), ...args], { cwd: HERE, detached: true, stdio: ['ignore', out, out], env: { ...process.env, KILN_STARTED_BY: everything ? 'Run everything' : again ? 'Try again on the board' : 'a run from the board' } })
+  const child = spawn(join(HERE, 'node_modules', '.bin', 'tsx'), [join(HERE, 'run.ts'), ...args], { cwd: HERE, detached: true, stdio: ['ignore', out, out], env: { ...process.env, KILN_SAY: say, KILN_STARTED_BY: by ?? (everything ? 'Run everything' : again ? 'Try again on the board' : 'a run from the board') } })
   closeSync(out)
   child.unref()
   if (!child.pid) return { error: 'The run could not be started.' }
-  const run: StartedRun = { pid: child.pid, at: new Date().toISOString(), what: everything ? 'every repo, until nothing is left' : `${repo ? `${repo}: ` : 'every repo, '}${issue ? `ticket #${issue}${show ? ', screenshots' : again ? ', second try' : ''}` : `up to ${max ?? config.team.ticketsPerRun} tickets${repo ? '' : ' each'}`}`, log }
+  const run: StartedRun = { pid: child.pid, at: new Date().toISOString(), what: everything ? 'every repo, until nothing is left' : `${repo ? `${repo}: ` : 'every repo, '}${issue ? `ticket #${issue}${show ? ', screenshots' : back ? `, back to the ${back.role.toLowerCase()}` : again ? ', second try' : ''}` : `up to ${max ?? config.team.ticketsPerRun} tickets${repo ? '' : ' each'}`}`, log }
   writeFileSync(join(RUNS_DIR, `${stamp}.json`), JSON.stringify(run))
   cache = undefined
   return run
 }
 
 /** Stop a run this board started. The runner puts borrowed services back and leaves branches as they are. */
+/** Your answer on a design, from the page or through the manager: saved, then the team is started on the ticket. */
+function answerDesign(key: string, number: number, action: unknown, said: string): { code: number; body: object } {
+  const text = said.trim().slice(0, 6000)
+  const review = repos[key] && Number.isInteger(number) ? designReview(key, number) : undefined
+  if (!review) return { code: 404, body: { error: 'This ticket has no design waiting.' } }
+  if (review.state !== 'waiting') return { code: 400, body: { error: review.state === 'approved' ? 'You already approved this design.' : 'You already asked for changes. The designer has not redrawn it yet.' } }
+  if (action !== 'approve' && action !== 'changes') return { code: 400, body: { error: 'Say whether you approve it or want changes.' } }
+  if (action === 'changes' && !text) return { code: 400, body: { error: 'Say what to change.' } }
+  saveDesignReview(key, number, { ...review, state: action === 'approve' ? 'approved' : 'changes', at: new Date().toISOString(), ...(text ? { changes: text } : { changes: undefined }) })
+  cache = undefined
+  // The answer is saved either way. If another run is going in this repo, the next run picks the ticket up.
+  const run = startRun({ repo: key, issue: number, retry: true })
+  return { code: 200, body: { saved: true, ...('error' in run ? { later: run.error } : { started: true }) } }
+}
+
+// The manager controls the board from her chat through one command, control.ts, which shows the board a key that
+// only her chat is given. Only her chat is allowed to run that command.
+
+async function control(body: Record<string, unknown>): Promise<object> {
+  const by = `${named('manager', 0) ?? 'the manager'}, from the chat`
+  const repo = String(body.repo ?? '')
+  const issue = Number(body.issue)
+  switch (body.do) {
+    case 'board': {
+      // Where every ticket stands, short enough to read in one go.
+      const state = JSON.parse(await snapshot()) as { features: Feature[] }
+      return { runs: runsNow().map((r) => ({ pid: r.pid, what: r.what, since: r.at })), tickets: state.features.flatMap((f) => f.tickets.map((t) => ({ repo: t.repo ?? f.repo, issue: t.number, title: t.title, feature: f.title, card: f.card, stage: t.stage, with: t.role, at: t.label, pr: t.pr?.number, design: t.designReview?.state, note: t.note }))) }
+    }
+    case 'send': return startRun({ repo, issue, again: true, from: body.to, say: body.say, by })
+    case 'build': return startRun({ repo, issue, retry: body.restart === true, by })
+    case 'run': return startRun(repo ? { repo, max: body.max, by } : { everything: true })
+    case 'screens': return startRun({ repo, issue, show: true })
+    case 'stop': {
+      const refusal = stopRun(Number(body.pid))
+      return refusal ? { error: refusal } : { stopped: true }
+    }
+    case 'design': return answerDesign(repo, issue, body.answer, String(body.say ?? '')).body
+    default: return { error: 'Unknown action.' }
+  }
+}
+
 function stopRun(pid: number): string | undefined {
   if (!runsNow().some((r) => r.pid === pid)) return 'No such run.'
   try {
@@ -1251,17 +1299,16 @@ createServer(async (req, res) => {
       const key = String(body.repo ?? '')
       const number = Number(body.number)
       const text = String(body.text ?? '').trim().slice(0, 6000)
-      const review = repos[key] && Number.isInteger(number) ? designReview(key, number) : undefined
-      const say = (code: number, out: object) => void res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(out))
-      if (!review) return say(404, { error: 'This ticket has no design waiting.' })
-      if (review.state !== 'waiting') return say(400, { error: review.state === 'approved' ? 'You already approved this design.' : 'You already asked for changes. The designer has not redrawn it yet.' })
-      if (body.action !== 'approve' && body.action !== 'changes') return say(400, { error: 'Say whether you approve it or want changes.' })
-      if (body.action === 'changes' && !text) return say(400, { error: 'Say what to change.' })
-      saveDesignReview(key, number, { ...review, state: body.action === 'approve' ? 'approved' : 'changes', at: new Date().toISOString(), ...(text ? { changes: text } : { changes: undefined }) })
-      cache = undefined
-      // The answer is saved either way. If another run is going in this repo, the next run picks the ticket up.
-      const run = startRun({ repo: key, issue: number, retry: true })
-      say(200, { saved: true, ...('error' in run ? { later: run.error } : { started: true }) })
+      const out = answerDesign(String(body.repo ?? ''), Number(body.number), body.action, String(body.text ?? ''))
+      res.writeHead(out.code, { 'content-type': 'application/json' }).end(JSON.stringify(out.body))
+    } else if (url.pathname === '/api/control' && req.method === 'POST') {
+      // The manager's own way in, from her chat: the control command sends the key this board wrote when it started.
+      const given = Buffer.from(String(req.headers['x-kiln-control'] ?? ''))
+      const key = Buffer.from(CONTROL_KEY)
+      const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')
+      if (!local || !own(req) || req.headers.origin || given.length !== key.length || !timingSafeEqual(given, key)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused.' }))
+      const out = await control(await readBody(req))
+      res.writeHead('error' in out ? 400 : 200, { 'content-type': 'application/json' }).end(JSON.stringify(out))
     } else if ((url.pathname === '/api/run' || url.pathname === '/api/run/stop') && req.method === 'POST') {
       if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
       const body = await readBody(req)

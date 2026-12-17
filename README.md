@@ -31,6 +31,17 @@ Your answer is kept in `state/design-reviews/`, which no sandbox can write to, s
 
 The board shows the pictures only. It never serves the mock-up page itself, because an agent wrote it. A mock-up is a drawing of what to build, not the app running.
 
+## The manager runs the board
+
+The manager's chat, on the Team page, can move work on the board. Tell her in plain words and she does it:
+
+- "Send 12 back to the tester, the empty state is wrong." The ticket's pull request goes back to that one team member with your instruction. Sent to the developer, the work is changed and goes through every check again. Sent to the reviewer or tester, they check it as it stands, and it only returns to the developer if they ask for changes.
+- "Build 14 now", "run everything", "stop that run", "get screenshots of 12".
+- "Approve the design on 9", or "tell the designer to move the button". She passes on your answer; she does not approve a design herself.
+- "Where is 12?" She reads the board and answers.
+
+She is the only one who can. She works through one command, `control.ts`, that her chat alone is allowed to run, and the board takes it only with a key it makes fresh each start and hands to her chat alone. The key is never written to a file. She does not merge, close or delete anything, and does not change code.
+
 ## Commands
 
 ```bash

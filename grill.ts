@@ -13,6 +13,7 @@ import { flow, HANDBACK_LABEL, HERE, live, packDir, PRIORITY_LABEL, promptPath, 
 import { startOf, type Start } from './start.ts'
 import { LOCAL_BACKEND } from './manager.ts'
 import { liveLogin } from './live.ts'
+import { CONTROL_KEY } from './controlkey.ts'
 
 const DIR = join(HERE, 'state', 'grills')
 
@@ -93,9 +94,35 @@ Answer what was asked, shortly, in plain words. Lead with the answer. Look thing
 
 const READ_ONLY = ['ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'sed -n', 'sort', 'uniq', 'cut', 'awk', 'jq', 'echo', 'pwd', 'date', 'git -C', 'git log', 'git show', 'git grep', 'git diff', 'git status', 'git branch', 'git ls-files', 'git ls-tree', 'git rev-parse', 'git blame', 'gh issue', 'gh api', 'gh label', 'gh pr list', 'gh pr view', 'gh pr diff', 'gh pr checks', 'gh repo view']
 
-function allowedTools(): string {
+/** The command that controls the board. Only the manager's chat may run it. */
+const CONTROL = `${join(HERE, 'node_modules', '.bin', 'tsx')} ${join(HERE, 'control.ts')}`
+const isManager = (about?: About) => about?.kind === 'mate' && about.role === 'manager'
+
+function allowedTools(about?: About): string {
   const t = tracker()
-  return ['Read', 'Glob', 'Grep', 'Skill', 'Agent', 'Task', 'TodoWrite', 'Write', 'Edit', ...READ_ONLY.map((c) => `Bash(${c}:*)`), ...(t ? [toolPrefix(t.connector)] : [])].join(',')
+  return ['Read', 'Glob', 'Grep', 'Skill', 'Agent', 'Task', 'TodoWrite', 'Write', 'Edit', ...READ_ONLY.map((c) => `Bash(${c}:*)`), ...(isManager(about) ? [`Bash(${CONTROL}:*)`] : []), ...(t ? [toolPrefix(t.connector)] : [])].join(',')
+}
+
+/** Told to the manager on every turn of her chat, so a chat opened before these controls existed has them too. */
+function managerControls(): string {
+  const back = flow.slice(flow.findIndex((f) => f.kind === 'build'))
+  return `
+
+You run the board. Of the whole team, only you can move work on it, and you do it with one command, run exactly as written with nothing before it:
+
+\`${CONTROL} <action>\`
+
+- \`board\`: where every ticket stands, who has it, its pull request, and the runs going now. Run it before you move anything, and again to answer "where is X".
+- \`send <repo> <issue> <role> "<what to do>"\`: send a ticket that has an open pull request back to one team member, with the user's instruction in plain words. The roles: ${back.map((f) => `\`${f.role.toLowerCase()}\``).join(', ')}. Sent to the ${back[0]?.role.toLowerCase() ?? 'developer'}, the work is changed and then goes through every check again. Sent to a later role, that role and the ones after it check the work as it stands, and it only returns to the ${back[0]?.role.toLowerCase() ?? 'developer'} if they ask for changes. The pull request is updated.
+- \`build <repo> <issue>\`: start the team on a ticket that has no pull request yet. Add \`--restart\` when a stopped run left it half started.
+- \`run\`: run everything, every repo, until nothing is left. \`run <repo> <how many>\`: that many ready tickets in one repo.
+- \`stop <pid>\`: stop a run, by the pid that \`board\` shows.
+- \`screens <repo> <issue>\`: have the built ticket photographed for the user.
+- \`design <repo> <issue> approve\` or \`design <repo> <issue> changes "<what to change>"\`: pass on the user's answer on a design that waits for approval. Approving a design is the user's decision, never yours: use this only with their words.
+
+<repo> is the short name the board uses (${Object.keys(repos).join(', ') || 'none yet'}). You may also change a ticket's labels with gh: \`${READY_LABEL}\` puts it in the queue, \`${PRIORITY_LABEL}\` puts it first, \`${HANDBACK_LABEL}\` takes it out for a person.
+
+When the user tells you plainly to move a ticket ("send 12 back to the tester, the empty state is wrong"), that is the yes: do it, then say in one or two lines what you started. Ask first only when it is unclear which ticket or which role they mean, or when the move would stop work that is running. Only one run goes in a repo at a time: if the command says a run is already going, tell the user and ask whether to stop it or wait. You do not merge, close or delete anything, and you do not change code.`
 }
 
 /** What a chat's session is told before the user's first message, and where it runs. */
@@ -152,7 +179,7 @@ ${brief}
 The repos the team works in:
 ${repoList || '- None yet.'}
 
-The log file names carry the ticket number and the stage (yours is \`${about.role}\`). Read the ones that matter before you speak about past work; do not answer from memory you do not have. You may read any of the code. You do not change code, tickets or pull requests in this conversation.`
+The log file names carry the ticket number and the stage (yours is \`${about.role}\`). Read the ones that matter before you speak about past work; do not answer from memory you do not have. You may read any of the code. ${about.role === 'manager' ? 'You do not change code.' : 'You do not change code, tickets or pull requests in this conversation.'}`
   return { prompt, cwd, dirs: [...Object.values(repos).map((r) => r.path), join(packDir, 'prompts')] }
 }
 
@@ -232,8 +259,9 @@ function turn(g: Grill, text: string, first: boolean): void {
   save(g)
 
   // The prompt goes first, and --add-dir last: both it and --allowedTools take every word after them.
-  const args = ['-p', !first ? text : g.about ? `${start.prompt}\n\nThe user's first message:\n\n${text}` : start.prompt, '--allowedTools', allowedTools(), '--permission-mode', 'acceptEdits', '--append-system-prompt', ASKING + (g.about ? CHAT_END : GRILL_END), '--output-format', 'stream-json', '--verbose', ...(first || !g.session ? [] : ['--resume', g.session]), ...start.dirs.flatMap((d) => ['--add-dir', d])]
-  const child = spawn('claude', args, { cwd: start.cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+  const args = ['-p', !first ? text : g.about ? `${start.prompt}\n\nThe user's first message:\n\n${text}` : start.prompt, '--allowedTools', allowedTools(g.about), '--permission-mode', 'acceptEdits', '--append-system-prompt', ASKING + (g.about ? CHAT_END : GRILL_END) + (isManager(g.about) ? managerControls() : ''), '--output-format', 'stream-json', '--verbose', ...(first || !g.session ? [] : ['--resume', g.session]), ...start.dirs.flatMap((d) => ['--add-dir', d])]
+  // The manager's chat alone is handed the key to the board's controls.
+  const child = spawn('claude', args, { cwd: start.cwd, stdio: ['ignore', 'pipe', 'pipe'], env: isManager(g.about) ? { ...process.env, KILN_CONTROL_KEY: CONTROL_KEY, KILN_BOARD_PORT: process.env.KILN_BOARD_PORT ?? '4180' } : process.env })
   running.set(g.id, child)
   let buffer = ''
   let errors = ''

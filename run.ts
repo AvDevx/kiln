@@ -53,6 +53,8 @@ interface Args {
   everything: boolean
   /** With --issue: change nothing, run the ticket's work in a browser and save screenshots of it. */
   show: boolean
+  /** With --again: the stage the ticket goes back to. The build stage is the default; a gate skips the developer the first time round. */
+  from?: string
   maxGiven: boolean
 }
 
@@ -72,6 +74,7 @@ function parseArgs(argv: string[]): Args {
       args.maxGiven = true
     }
     else if (a === '--issue') args.issue = positiveInt(argv[++i], '--issue')
+    else if (a === '--from') args.from = argv[++i]
     else if (a.startsWith('-')) fail(`Unknown option ${a}`)
     else if (!args.repoKey) args.repoKey = a
     else fail(`Unexpected argument ${a}`)
@@ -82,6 +85,8 @@ function parseArgs(argv: string[]): Args {
   }
   if (args.everything && (args.repoKey || args.issue !== undefined || args.dryRun)) fail('--everything runs every repo for real: give it no repo, no --issue and no --dry-run.')
   if (args.again && args.issue === undefined) fail('--again needs --issue <number>: the ticket to send back to the team.')
+  const backTo = flow.slice(flow.findIndex((s) => s.kind === 'build'))
+  if (args.from !== undefined && (!args.again || !backTo.some((s) => s.id === args.from))) fail(`--from goes with --again and names the stage the ticket goes back to: ${backTo.map((s) => s.id).join(', ')}.`)
   return args
 }
 
@@ -628,12 +633,16 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   const optional = flow.filter((s) => s.optional)
   const plan = await planTicket(issue.title, issue.body, parentSpec, optional, flow.filter((s) => !s.optional).map((s) => s.role.toLowerCase()), Boolean(repo.browser) && liveFor(repoKey) && Boolean(liveLogin()))
   // Once a design is drawn the designer stays on the ticket, whatever the manager would plan today.
-  const used = (s: Stage) => (review && s === designer) || !s.optional || plan.use[s.id] !== false
+  // So does a stage the ticket was sent back to by name.
+  const used = (s: Stage) => (review && s === designer) || (Boolean(again) && s.id === args.from) || !s.optional || plan.use[s.id] !== false
+  /** What the person in charge said when the ticket was sent back, in their words or the manager's. */
+  const said = again ? process.env.KILN_SAY?.trim() : undefined
+  const backTo = again && args.from ? flow.find((s) => s.id === args.from) : undefined
   const teamLine = optional.map((s) => `${s.role.toLowerCase()} ${used(s) ? 'assigned' : 'skipped'}`).join(', ') || 'whole team assigned'
   const before = again ? /## (?:Unresolved|For you to check)\n([\s\S]*?)(?=\n## |$)/.exec(again.pr.body)?.[1]?.trim() : undefined
   const by = process.env.KILN_STARTED_BY
   const answered = review?.state === 'approved' ? `You approved the design${review.changes ? ` and said: ${inShort(review.changes)}` : ''}. The team builds from it.` : review?.state === 'changes' ? `You asked the designer to change the design: ${inShort(review.changes ?? '')}` : undefined
-  const why = answered ?? (again ? `Second try${by ? `, started by ${by}` : ''}. The first try was handed to you with this open: ${before ? inShort(before) : 'see the pull request.'}` : undefined)
+  const why = answered ?? (again ? `${backTo ? `Sent back to the ${backTo.role.toLowerCase()}` : 'Second try'}${by ? `, started by ${by}` : ''}.${said ? ` Told: ${inShort(said)}` : ''} The first try was handed to you with this open: ${before ? inShort(before) : 'see the pull request.'}` : undefined)
   record({ repo: repoKey, kind: 'planned', issue: issue.number, role: 'Manager', detail: `${teamLine}. ${plan.why}`, why })
   say(`manager: ${teamLine}. ${plan.why}`)
   track(issue.card, 'in-progress', [`The Kiln team started on GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, `${MANAGER_TITLE}'s plan: ${teamLine}. ${plan.why}`])
@@ -648,6 +657,12 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
 
   /** Pull request sections by heading, filled from each stage's output tags. */
   const sections = new Map<string, string>()
+  // Going again, a stage that does not work this time keeps what it wrote in the pull request the first time.
+  for (const heading of again ? flow.flatMap((s) => Object.values(s.prSections ?? {})) : []) {
+    const safe = heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const kept = new RegExp(`<details><summary>${safe}</summary>\\s*([\\s\\S]*?)\\s*</details>`).exec(again!.pr.body)?.[1] ?? new RegExp(`^## ${safe}\\n+([\\s\\S]*?)(?=\\n## |\\n<details>|(?![\\s\\S]))`, 'm').exec(again!.pr.body)?.[1]
+    if (kept?.trim()) sections.set(heading, kept.trim())
+  }
   /** What the team had of the live backend, for the pull request. */
   let liveLine = ''
   const runStage = (s: Stage, round: number, extra: Record<string, string>) => {
@@ -790,6 +805,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     let feedback = again
       ? [
           'A person sent this ticket back to the team for another try. The work from the first try is committed on this branch: keep it and finish it.',
+          ...(said ? [`What the person in charge wants this time. It comes first:\n\n${quote(said)}`] : []),
           `What was left open the first time:\n\n${open ?? 'See the pull request in the notes above.'}`,
           `Comments on the pull request since:\n\n${again.pr.comments || '(None.)'}`,
           'What you may run may have changed since the first try: read the section on running the app. Anything the first try could not see for itself, see now if you can.'
@@ -797,16 +813,23 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       : 'None. This is the first pass.'
     // A second try may only need to check what is there, so no new commit is not a failure.
     let commits = again ? 1 : 0
+    // Sent back to a gate by name: the first time round the developer does not work, and the gates before it are passed over.
+    const startAt = backTo ? gates.findIndex((g) => g.id === backTo.id) : -1
+    const gateNotes = said ? `${NOTES}\n\n### From the person in charge, sending this ticket back\n\n${said}` : NOTES
     rounds: for (let round = 1; round <= MAX_SEND_BACKS + 1; round++) {
-      const dev = await runStage(build, round, { NOTES, FEEDBACK: feedback })
-      const blocked = between(dev.stdout, 'blocked')
-      commits += dev.commits.length
-      if (blocked) return giveUp(`The ${build.role.toLowerCase()} reported:\n\n${quote(blocked)}`, dev.logFilePath)
-      if (commits === 0) return giveUp(`The ${build.role.toLowerCase()} made no commits and gave no reason.`, dev.logFilePath)
-      const DEV_SUMMARY = between(dev.stdout, 'summary') ?? `The ${build.role.toLowerCase()} left no summary. Read the diff.`
+      const straight = round === 1 && startAt >= 0
+      let DEV_SUMMARY = `The ${build.role.toLowerCase()} did not work on it this time: the ticket was sent straight back to you. The work is the diff as it stands.`
+      if (!straight) {
+        const dev = await runStage(build, round, { NOTES, FEEDBACK: feedback })
+        const blocked = between(dev.stdout, 'blocked')
+        commits += dev.commits.length
+        if (blocked) return giveUp(`The ${build.role.toLowerCase()} reported:\n\n${quote(blocked)}`, dev.logFilePath)
+        if (commits === 0) return giveUp(`The ${build.role.toLowerCase()} made no commits and gave no reason.`, dev.logFilePath)
+        DEV_SUMMARY = between(dev.stdout, 'summary') ?? `The ${build.role.toLowerCase()} left no summary. Read the diff.`
+      }
 
-      for (const gate of gates) {
-        const r = await runStage(gate, round, { NOTES, DEV_SUMMARY })
+      for (const gate of straight ? gates.slice(startAt) : gates) {
+        const r = await runStage(gate, round, { NOTES: gateNotes, DEV_SUMMARY })
         const verdict = verdictOf(r.stdout)
         const findings = between(r.stdout, 'findings') ?? `_The ${gate.role.toLowerCase()} left no note._`
         if (verdict === 'none') flags.push(`The ${gate.role.toLowerCase()} gave no clear verdict; the manager let the work through. Read the "${gate.station}" notes with care.`)
