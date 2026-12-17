@@ -218,7 +218,7 @@ Installed Claude Code plugins and skills are not available inside the sandbox, b
 
 The factory needs only GitHub. Features, specs and tickets are GitHub issues, and nothing else is required.
 
-If you plan work in a tracker, the factory can keep a card there in step with the feature built from it. It adds a comment when the team starts and when a pull request opens, and moves the card to review once every pull request for it is merged. It never moves a card to a finished status and never deletes anything.
+If you plan work in a tracker, the factory can keep a card there in step with the feature built from it. It adds a comment when the team starts and when a pull request opens, ticks a plan item when its ticket is merged, and moves the card on once every pull request for it is merged: to review, or to the status you name as `afterMerge` (for example `"afterMerge": "In Testing"`). The board notices a merge by itself and sends the runner to record it, so you do not have to start a run. It never moves a card to a finished status and never deletes anything.
 
 Any tracker works if it has a connector on your Claude account. Choose it under Work tracker on the board's Settings page, which lists your connected connectors, or set it by hand in `kiln.local.json`:
 

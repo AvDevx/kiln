@@ -77,7 +77,7 @@ interface Ticket {
   plan?: string
   /** While it is being worked: what brought it here, oldest first. */
   why?: string[]
-  pr?: { number: number; url: string; checks?: string }
+  pr?: { number: number; url: string; checks?: string; merged?: string }
   /** Run logs that exist on this machine for the ticket. */
   logs?: { label: string; path: string }[]
 }
@@ -207,7 +207,7 @@ function ticketOf(repo: RepoConfig, issue: GqlIssue, pr: GqlPr | undefined, even
   const logs = logsFor(repo, issue.number)
   if (logs.length) ticket.logs = logs
   if (labels.includes(config.labels.priority || 'priority') && issue.state === 'OPEN') ticket.priority = true
-  if (pr) ticket.pr = { number: pr.number, url: pr.url, checks: pr.commits.nodes[0]?.commit.statusCheckRollup?.state }
+  if (pr) ticket.pr = { number: pr.number, url: pr.url, checks: pr.commits.nodes[0]?.commit.statusCheckRollup?.state, ...(pr.mergedAt ? { merged: pr.mergedAt } : {}) }
   if (pr?.state === 'OPEN' && !pr.isDraft) ticket.built = true
   const running = event && event.kind in WORKING
   // Kept on every ticket, built or not: it says which pull requests other work is stacked on.
@@ -845,6 +845,7 @@ async function snapshot(): Promise<string> {
       errors.push(`${key}: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`)
     }
   }
+  catchUpOnMerges(features, events)
   // A ticket waits for its blocker to be built, not merged: once the team has passed the blocker and opened its
   // pull request, the runner builds the next ticket on top of that work. So such a ticket is ready, not blocked.
   const everyTicket = new Map<string, Ticket>(features.flatMap((f) => f.tickets.map((t) => [`${repos[t.repo ?? f.repo]?.github}#${t.number}`, t] as const)))
@@ -937,6 +938,40 @@ function runsNow(): (StartedRun & { tail: string })[] {
         return []
       }
     })
+}
+
+/** When each repo's merges were last sent to the runner: one try per repo every ten minutes. */
+const caughtUp = new Map<string, number>()
+
+/**
+ * A pull request you merged is news the runner has to act on: close the ticket if GitHub did not, and tell the
+ * tracker. Nobody should have to start a run for that, so the board sends the runner to record it.
+ */
+function catchUpOnMerges(features: Feature[], events: FactoryEvent[]): void {
+  const recorded = new Set(events.filter((e) => e.kind === 'merged').map((e) => `${e.repo}#${e.issue}`))
+  const news = new Set<string>()
+  for (const f of features) {
+    for (const t of f.tickets) {
+      const key = t.repo ?? f.repo
+      if (t.stage === 'merged' && t.pr?.merged && Date.now() - Date.parse(t.pr.merged) < 14 * 86_400_000 && !recorded.has(`${key}#${t.number}`)) news.add(key)
+    }
+  }
+  if (!news.size) return
+  const running = runsNow()
+  for (const key of news) {
+    if (!repos[key] || Date.now() - (caughtUp.get(key) ?? 0) < 600_000) continue
+    // Two runs in one repo would fight over it; the run that is going catches up on merges itself next time.
+    if (running.some((r) => r.what.startsWith('every repo') || r.what.startsWith(`${key}:`))) continue
+    caughtUp.set(key, Date.now())
+    mkdirSync(RUNS_DIR, { recursive: true })
+    const stamp = `${new Date().toISOString().replace(/[:.]/g, '-')}-${key}`
+    const log = join(RUNS_DIR, `${stamp}.log`)
+    const out = openSync(log, 'a')
+    const child = spawn(join(HERE, 'node_modules', '.bin', 'tsx'), [join(HERE, 'run.ts'), key, '--sync'], { cwd: HERE, detached: true, stdio: ['ignore', out, out], env: { ...process.env, KILN_STARTED_BY: 'the board, after a merge' } })
+    closeSync(out)
+    child.unref()
+    if (child.pid) writeFileSync(join(RUNS_DIR, `${stamp}.json`), JSON.stringify({ pid: child.pid, at: new Date().toISOString(), what: `${key}: recording what you merged`, log } satisfies StartedRun))
+  }
 }
 
 function startRun(body: Record<string, unknown>): { error: string } | StartedRun {

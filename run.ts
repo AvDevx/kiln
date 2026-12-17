@@ -26,7 +26,7 @@ import { seatbelt } from '@ai-hero/sandcastle/sandboxes/seatbelt'
 import { allRepos, repos, trackerOn, config, MANAGER_TITLE, flow, flowProblems, HANDBACK_LABEL, HERE, MODEL, pack, packDir, promptPath, READY_LABEL, PRIORITY_LABEL, repoOrFail, type RepoConfig, type Stage } from './config.ts'
 import { Desk, planTicket } from './manager.ts'
 import { cardOf, updateTracker, type TrackerGoal } from './tracker.ts'
-import { record } from './state.ts'
+import { readEvents, record } from './state.ts'
 import { borrow, ensureUp, gatewayUp, holdAddress, liveFor, liveLogin, liveNote, restoreAll } from './live.ts'
 
 const AGENT_KEYS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']
@@ -332,10 +332,15 @@ interface MergedPr {
   number: number
   url: string
   headRefName: string
+  mergedAt: string
 }
 
+/** How far back a merge nobody recorded is still worth telling the tracker about. */
+const MERGE_NEWS_DAYS = 14
+
 function syncMerged(repoKey: string, repo: RepoConfig, dryRun: boolean): void {
-  const prs = JSON.parse(sh('gh', ['pr', 'list', '--repo', repo.github, '--state', 'merged', '--base', repo.baseBranch, '--limit', '100', '--json', 'number,url,headRefName'])) as MergedPr[]
+  const prs = JSON.parse(sh('gh', ['pr', 'list', '--repo', repo.github, '--state', 'merged', '--base', repo.baseBranch, '--limit', '100', '--json', 'number,url,headRefName,mergedAt'])) as MergedPr[]
+  const recorded = new Set(readEvents().filter((e) => e.repo === repoKey && e.kind === 'merged').map((e) => e.issue))
   const closedCards = new Map<string, string[]>()
   const closedNow = new Set<number>()
   const note = (card: string | undefined, fact: string) => card && closedCards.set(card, [...(closedCards.get(card) ?? []), fact])
@@ -344,7 +349,17 @@ function syncMerged(repoKey: string, repo: RepoConfig, dryRun: boolean): void {
     if (!match) continue
     const number = Number(match[1])
     const issue = JSON.parse(tryRun('gh', ['api', `repos/${repo.github}/issues/${number}`]) ?? 'null') as ApiIssue | null
-    if (!issue || issue.state !== 'open') continue
+    if (!issue) continue
+    if (issue.state !== 'open') {
+      // GitHub closes a ticket itself when the base branch is the repository's default one. Nothing is left
+      // to close, but the tracker has not heard of the merge: tell it, once.
+      if (recorded.has(number) || Date.now() - Date.parse(pr.mergedAt) > MERGE_NEWS_DAYS * 86_400_000) continue
+      console.log(`  ${dryRun ? 'would note' : 'noting'} #${number} ${issue.title} (merged in ${pr.url}, already closed)`)
+      if (dryRun) continue
+      record({ repo: repoKey, kind: 'merged', issue: number, detail: pr.url })
+      note(cardOf(issue.body), `Ticket #${number} "${issue.title}" was merged into ${repo.baseBranch}: ${pr.url}`)
+      continue
+    }
     console.log(`  ${dryRun ? 'would close' : 'closing'} #${number} ${issue.title} (merged in ${pr.url})`)
     if (dryRun) continue
     sh('gh', ['issue', 'close', String(number), '--repo', repo.github, '--comment', `Merged into \`${repo.baseBranch}\` in ${pr.url}. Closed by the Kiln runner.`])
@@ -379,7 +394,7 @@ function syncMerged(repoKey: string, repo: RepoConfig, dryRun: boolean): void {
     if (stillOpen.length === 0) {
       track(card, 'in-review', [...facts, 'Every GitHub ticket for this card is now merged and closed.', 'A person merged each pull request after reviewing it.'])
     } else {
-      track(card, 'comment', [...facts, `Still open for this card: ${stillOpen.join('; ')}`])
+      track(card, 'part-merged', [...facts, `Still open for this card: ${stillOpen.join('; ')}`])
     }
   }
 }

@@ -72,6 +72,8 @@ export interface Tracker {
   connector: string
   /** Tool names the updater may use. Leave out to allow the connector's whole tool set. */
   tools?: string[]
+  /** The status a card moves to once every ticket is merged, as the tracker names it. Left out: its review status. */
+  afterMerge?: string
 }
 
 export interface FactoryConfig {
