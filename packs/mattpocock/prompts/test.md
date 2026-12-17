@@ -75,6 +75,8 @@ Run the full set and record the result:
 
 {{BROWSER}}
 
+**The design, if there is one.** If the environment variable `KILN_DESIGN` is set, the folder it names holds the UI designer's drawing of this ticket, one picture per frame (`.png`). Look at them before you check the screen. Where what was built differs from the drawing in a way a person would notice (layout, wording, a missing state), say so in your findings; a difference the designer's note allows is not a finding. Change nothing in that folder.
+
 **Pictures of what you saw.** When you check a screen in the browser, save a screenshot of each acceptance criterion at the moment you see it met, or see it fail. Save them as PNG files in the folder in the environment variable `KILN_SHOTS`, named in the order to look at them (`01-short-name.png`), from a window about 1440 wide. The person who reviews this work sees them on the ticket's card. A picture must show the real app running this branch: never draw or edit one, and never let a password, a token or the sign-in account appear in one. If the replies behind a picture were stubbed, say so in its caption. If you took any, add this block to your reply, one line per picture:
 
 <shots>

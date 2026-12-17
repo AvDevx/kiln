@@ -12,7 +12,7 @@
   },
   "prompts": {
     "design.md": { "follows": ["codebase-design", "domain-modeling", "tdd"], "note": "Names the seams the developer will test at, standing in for the step where tdd confirms them with a person." },
-    "ui-design.md": { "follows": ["domain-modeling"], "note": "Not a role in the skills. Designs what a person sees from the app's own components and states, with the glossary's words on screen." },
+    "ui-design.md": { "follows": ["domain-modeling"], "note": "Not a role in the skills. Designs what a person sees from the app's own components and states, with the glossary's words on screen, and draws it as a mock-up from the app's own tokens." },
     "implement.md": { "follows": ["implement", "tdd"], "note": "Red before green, one vertical slice at a time, at the architect's seams. Refactoring is left to review, as tdd says." },
     "review.md": { "follows": ["code-review", "pr"], "note": "Two axes, Standards and Spec, reported separately, with the smell baseline as judgement calls. Also writes Merge Danger." },
     "test.md": { "follows": ["tdd", "pr"], "note": "Not a role in the skills. Built from tdd's rules for a test worth keeping and pr's rule that evidence is executed, not asserted." }

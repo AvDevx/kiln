@@ -97,6 +97,8 @@ What you may run on this machine is set out below. Read it before you plan your 
 
 {{BROWSER}}
 
+**The design, if there is one.** If the environment variable `KILN_DESIGN` is set, the UI designer drew this ticket. The folder it names holds `mockup.html` and a picture of each frame (`.png`). Look at the pictures before you build anything a person sees, and build the screen to match them, using the app's real components and tokens, not the mock-up's markup: it is a drawing, not code to copy. Where the pictures and the designer's note disagree, the note decides. Change nothing in that folder.
+
 ## Committing
 
 - Commit to the current branch, in the repository's commit message style. Mention `#{{ISSUE_NUMBER}}` in the message body.

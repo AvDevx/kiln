@@ -62,9 +62,11 @@ interface Shots {
   shots: { file: string; caption: string }[]
 }
 const SHOTS_DIR = join(HERE, 'state', 'shots')
-function shotsOf(key: string, issue: number): Shots | undefined {
+/** The UI designer's mock-ups are kept the same way as screenshots, in a folder of their own. */
+const DESIGNS_DIR = join(HERE, 'state', 'designs')
+function shotsOf(key: string, issue: number, root = SHOTS_DIR): Shots | undefined {
   try {
-    return JSON.parse(readFileSync(join(SHOTS_DIR, key, String(issue), 'index.json'), 'utf8')) as Shots
+    return JSON.parse(readFileSync(join(root, key, String(issue), 'index.json'), 'utf8')) as Shots
   } catch {
     return undefined
   }
@@ -101,6 +103,8 @@ interface Ticket {
   shots?: Shots
   /** It has a screen and built work, so screenshots can be asked for. */
   showable?: boolean
+  /** The UI designer's mock-up of this ticket, as pictures. */
+  design?: Shots
   /** Run logs that exist on this machine for the ticket. */
   logs?: { label: string; path: string }[]
 }
@@ -336,7 +340,7 @@ async function repoFeatures(key: string, repo: RepoConfig, me: string, events: F
   const cardsOnBelt = new Set<string>()
   for (const f of features.values()) {
     f.tickets.sort((a, b) => a.number - b.number)
-    for (const t of f.tickets) Object.assign(t, { station: stationOf([t]), repo: key, ...(shotsOf(key, t.number) ? { shots: shotsOf(key, t.number) } : {}), ...(repo.browser && t.pr ? { showable: true } : {}) })
+    for (const t of f.tickets) Object.assign(t, { station: stationOf([t]), repo: key, ...(shotsOf(key, t.number) ? { shots: shotsOf(key, t.number) } : {}), ...(shotsOf(key, t.number, DESIGNS_DIR) ? { design: shotsOf(key, t.number, DESIGNS_DIR) } : {}), ...(repo.browser && t.pr ? { showable: true } : {}) })
     f.station = f.tickets.length ? stationOf(f.tickets) : 'tickets'
     if (f.tickets.length === 0) f.note = 'The spec is written; no tickets yet.'
     if (f.card) cardsOnBelt.add(f.card)
@@ -1096,11 +1100,12 @@ createServer(async (req, res) => {
     if (url.pathname === '/') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
       res.end(readFileSync(join(HERE, 'board.html')))
-    } else if (url.pathname.startsWith('/shots/')) {
+    } else if (url.pathname.startsWith('/shots/') || url.pathname.startsWith('/designs/')) {
       // A picture the runner saved: repo, ticket number and a plain file name, nothing that can climb out of the folder.
-      const m = /^\/shots\/([\w.-]+)\/(\d+)\/([\w.-]+\.png)$/.exec(decodeURIComponent(url.pathname))
-      const file = m && repos[m[1]!] ? join(SHOTS_DIR, m[1]!, m[2]!, m[3]!) : ''
-      if (!file || m![3]!.includes('..') || !existsSync(file)) res.writeHead(404, { 'content-type': 'text/plain' }).end('No such picture.')
+      // Only pictures are served. The designer's mock-up page is written by an agent, so the board never serves it.
+      const m = /^\/(shots|designs)\/([\w.-]+)\/(\d+)\/([\w.-]+\.png)$/.exec(decodeURIComponent(url.pathname))
+      const file = m && repos[m[2]!] ? join(m[1] === 'designs' ? DESIGNS_DIR : SHOTS_DIR, m[2]!, m[3]!, m[4]!) : ''
+      if (!file || m![4]!.includes('..') || !existsSync(file)) res.writeHead(404, { 'content-type': 'text/plain' }).end('No such picture.')
       else res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' }).end(readFileSync(file))
     } else if (url.pathname === '/api/ticket' && req.method === 'GET') {
       // What the full view of one ticket adds to the board's own data: the pull request's text and what the team did, in order.

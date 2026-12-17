@@ -16,6 +16,14 @@ Everything below can be done from the board instead of a terminal.
 
 A session started from the board cannot stop to ask your permission, so it works from a fixed list: it can read code, use `gh` for issues, use the tracker, and write glossary and decision files. Anything else is refused and it tells you. These buttons act on GitHub, so the board only accepts them from its own page.
 
+## The design, drawn
+
+On a repo with a browser, the UI designer also draws the ticket. It reads the app's own colours, type, spacing and components, writes one mock-up page built only from those values, with a frame for each state and layout, and saves a picture of each frame. The pictures are kept in `state/designs/<repo>/<ticket>/` beside the mock-up page.
+
+The ticket's full view shows them under "The design", above the screenshots of what was built, so you can compare what was intended with what was made. The card says "Design" when there is one. The developer builds to the pictures and the tester compares the screen with them; where a picture and the designer's note disagree, the note decides.
+
+The board shows the pictures only. It never serves the mock-up page itself, because an agent wrote it. A mock-up is a drawing of what to build, not the app running.
+
 ## Commands
 
 ```bash
@@ -80,7 +88,7 @@ Runs the repo's install and check commands inside the sandbox, with no agent. Ru
 |---|---|---|---|
 | Manager (shown as "Assistant to the manager", set under `titles` in `kiln.config.json`) | 1 | Decides whether a ticket needs the architect, UI designer and tester, sends work back, opens the pull request, hands over to you | Nothing |
 | Architect | 1 | Works out how to build it and leaves an architecture note | Nothing |
-| UI designer | 1 | Works out what a person sees: layout, components, states and wording, written as a note | Nothing |
+| UI designer | 1 | Works out what a person sees: layout, components, states and wording, as a note and a drawn mock-up | Nothing in the repo |
 | Developer | 2 | Builds test-first, following both notes; answers feedback | Code and tests |
 | Reviewer | 1 | Checks the code against the ticket and the repo's standards; gives a verdict | Small fixes |
 | Tester | 1 | Verifies each acceptance criterion and tries to break it; gives a verdict | Tests only |

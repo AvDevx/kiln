@@ -1360,6 +1360,7 @@ function jobTicket(c, manyRepos, moved) {
     el('div', { class: 'foot' },
       t.pr ? el('a', { class: 'pr' + (t.pr.merged ? ' merged' : ''), href: t.pr.url, target: '_blank', rel: 'noopener' }, 'PR #' + t.pr.number) : el('span', { class: 'nopr' }, 'No PR yet'),
       t.pr && copyButton(t.pr.url, 'PR #' + t.pr.number),
+      t.design?.shots.length > 0 && el('span', { class: 'nopr' }, 'Design'),
       t.shots?.shots.length > 0 && el('span', { class: 'nopr' }, t.shots.shots.length + ' picture' + (t.shots.shots.length > 1 ? 's' : '')),
       yours))
   card.addEventListener('click', (e) => { if (!e.target.closest('a, button')) location.hash = open })
@@ -1420,31 +1421,32 @@ function prParts(body) {
 const COULD_NOT_READ = 'The board could not read this. If you updated Kiln since you started the board, stop it and run bun run board again.'
 const MUST_READ = /^(unresolved|for you to check|merge danger)/i
 /** Which picture the viewer shows, and which long lists you opened, kept while the page redraws. */
-let shotAt = 0
+const pos = { shots: 0, designs: 0 }
 const folded = new Set()
-function viewer(repo, t) {
-  const shots = t.shots.shots
-  const src = (s) => '/shots/' + encodeURIComponent(repo) + '/' + t.number + '/' + encodeURIComponent(s.file)
+function viewer(repo, t, kind = 'shots') {
+  const design = kind === 'designs'
+  const shots = (design ? t.design : t.shots).shots
+  const src = (s) => '/' + kind + '/' + encodeURIComponent(repo) + '/' + t.number + '/' + encodeURIComponent(s.file)
   const img = el('img', { alt: '' })
   const n = el('span', { class: 'n' }), cap = el('p', {})
   const thumbs = shots.map((s, i) => el('button', { type: 'button', title: s.caption || s.file, onclick: () => show(i) }, el('img', { src: src(s), alt: 'Picture ' + (i + 1), loading: 'lazy' })))
   function show(i) {
-    shotAt = (i + shots.length) % shots.length
-    const s = shots[shotAt]
+    pos[kind] = (i + shots.length) % shots.length
+    const s = shots[pos[kind]]
     img.src = src(s); img.alt = s.caption || s.file
-    n.textContent = (shotAt + 1) + ' of ' + shots.length
+    n.textContent = (pos[kind] + 1) + ' of ' + shots.length
     cap.textContent = s.caption || s.file
-    thumbs.forEach((b, k) => b.setAttribute('aria-pressed', String(k === shotAt)))
+    thumbs.forEach((b, k) => b.setAttribute('aria-pressed', String(k === pos[kind])))
   }
   img.addEventListener('click', () => window.open(img.src, '_blank'))
-  const box = el('div', { class: 'viewer', tabindex: '0', 'aria-label': 'Screenshots. Left and right arrows change the picture.' },
+  const box = el('div', { class: 'viewer', tabindex: '0', 'aria-label': (design ? 'The design' : 'Screenshots') + '. Left and right arrows change the picture.' },
     el('div', { class: 'stage' }, img),
     el('div', { class: 'cap' }, n, cap,
-      shots.length > 1 && el('button', { class: 'step', type: 'button', onclick: () => show(shotAt - 1) }, 'Previous'),
-      shots.length > 1 && el('button', { class: 'step', type: 'button', onclick: () => show(shotAt + 1) }, 'Next')),
+      shots.length > 1 && el('button', { class: 'step', type: 'button', onclick: () => show(pos[kind] - 1) }, 'Previous'),
+      shots.length > 1 && el('button', { class: 'step', type: 'button', onclick: () => show(pos[kind] + 1) }, 'Next')),
     shots.length > 1 && el('div', { class: 'thumbs' }, thumbs))
-  box.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') show(shotAt - 1); else if (e.key === 'ArrowRight') show(shotAt + 1) })
-  show(Math.min(shotAt, shots.length - 1))
+  box.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') show(pos[kind] - 1); else if (e.key === 'ArrowRight') show(pos[kind] + 1) })
+  show(Math.min(pos[kind], shots.length - 1))
   return box
 }
 /** The one thing this ticket needs from you now, with the button that does it. */
@@ -1563,6 +1565,11 @@ function renderTicket() {
     }),
     t.why?.length > 0 && el('div', { class: 'check' }, el('h2', {}, 'Why it is here'), el('ul', {}, t.why.map((w) => el('li', {}, w)))),
 
+    t.design?.shots.length > 0 && part('The design',
+      viewer(repo, t, 'designs'),
+      el('p', { class: 'note', style: 'margin-top:10px' }, 'Drawn by the ' + (t.design.by ?? 'UI designer').toLowerCase() + ' on ' + WHEN(t.design.at) + ', from the app\'s own colours, type and spacing. It is a drawing of what to build, not the app running.'),
+      t.design.note && el('details', {}, el('summary', {}, 'The tokens and components it is built from'), el('div', { class: 'md' }, markdown(t.design.note)))),
+
     part('On screen',
       t.shots?.shots.length > 0 && viewer(repo, t),
       t.shots && el('p', { class: 'note', style: 'margin-top:10px' }, (t.shots.by ? 'Taken by the ' + t.shots.by.toLowerCase() : 'Taken') + ' on ' + WHEN(t.shots.at) + ', ' + (t.shots.live ? 'against the local backend, with shared data.' : 'with stubbed replies, not the real backend.')),
@@ -1583,7 +1590,7 @@ function renderTicket() {
   ].filter(Boolean))
   fitDesk()
 }
-addEventListener('hashchange', () => { if (onTicket()) { scrollTo(0, 0); shotAt = 0; folded.clear(); $('ticket').scrollTop = 0 } loadTicket() })
+addEventListener('hashchange', () => { if (onTicket()) { scrollTo(0, 0); pos.shots = pos.designs = 0; folded.clear(); $('ticket').scrollTop = 0 } loadTicket() })
 
 let managerName = 'Manager'
 let managerFace = 0

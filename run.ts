@@ -434,6 +434,8 @@ const PLAYWRIGHT = join(HERE, 'state', 'playwright')
 const SCRATCH = join(HERE, 'state', 'scratch')
 /** Screenshots of a ticket's work, by repo and ticket: what the board shows on its card. */
 const SHOTS = join(HERE, 'state', 'shots')
+/** Where the UI designer's mock-ups go, per ticket: the mock-up page, a picture of each frame, and an index the board reads. */
+const DESIGNS = join(HERE, 'state', 'designs')
 const browserEnv = (repo: RepoConfig): Record<string, string> =>
   repo.browser ? { PLAYWRIGHT_BROWSERS_PATH: BROWSERS, KILN_SCRATCH: SCRATCH, NODE_PATH: join(PLAYWRIGHT, 'node_modules'), KILN_PLAYWRIGHT: join(PLAYWRIGHT, 'node_modules', '.bin', 'playwright') } : {}
 
@@ -454,9 +456,9 @@ function ensurePlaywright(): void {
   if (got.status !== 0) console.log(`  its browser could not be downloaded: ${(got.stderr ?? '').trim().split('\n').at(-1) ?? got.error?.message}`)
 }
 /** List the pictures an agent saved, with its captions, for the board to show. Returns how many there are. */
-function saveShots(dir: string, stdout: string, about: { from: string; live: boolean; by: string }, evenIfNone: boolean): number {
+function saveShots(dir: string, stdout: string, about: { from: string; live: boolean; by: string }, evenIfNone: boolean, tag = 'shots'): number {
   // Only pictures that exist are listed, in name order, each with the caption its taker gave.
-  const captions = new Map((between(stdout, 'shots') ?? '').split('\n').map((l) => l.split('|')).filter((p) => p.length >= 2).map((p) => [p[0]!.trim(), p.slice(1).join('|').trim()] as const))
+  const captions = new Map((between(stdout, tag) ?? '').split('\n').map((l) => l.split('|')).filter((p) => p.length >= 2).map((p) => [p[0]!.trim(), p.slice(1).join('|').trim()] as const))
   const shots = existsSync(dir) ? readdirSync(dir).filter((f) => /^[\w.-]+\.png$/.test(f)).sort().map((file) => ({ file, caption: captions.get(file) ?? '' })) : []
   if (shots.length || evenIfNone) writeFileSync(join(dir, 'index.json'), JSON.stringify({ at: new Date().toISOString(), ...about, note: between(stdout, 'note') ?? '', shots }, null, 2))
   else rmSync(dir, { recursive: true, force: true })
@@ -477,6 +479,7 @@ function openSandbox(repo: RepoConfig, branch: string, install: string, baseRef 
   // Node looks upward for a package.json; one here stops it at a folder the sandbox lets it read.
   if (repo.browser && !existsSync(join(SCRATCH, 'package.json'))) writeFileSync(join(SCRATCH, 'package.json'), '{ "private": true }\n')
   if (repo.browser) mkdirSync(SHOTS, { recursive: true })
+  if (repo.browser) mkdirSync(DESIGNS, { recursive: true })
   if (repo.browser) ensurePlaywright()
   for (const m of repo.mounts ?? []) if (m.write) mkdirSync(m.path, { recursive: true })
   const setup = repo.browser ? `export PLAYWRIGHT_BROWSERS_PATH='${BROWSERS}'; ${install}` : install
@@ -487,7 +490,7 @@ function openSandbox(repo: RepoConfig, branch: string, install: string, baseRef 
     sandbox: seatbelt({
       mounts: [
         ...repo.readOnlyFromCheckout.map((p) => ({ hostPath: join(repo.path, p), sandboxPath: join(repo.path, p), readonly: true })),
-        ...(repo.browser ? [{ hostPath: BROWSERS, sandboxPath: BROWSERS }, { hostPath: SCRATCH, sandboxPath: SCRATCH }, { hostPath: SHOTS, sandboxPath: SHOTS }] : []),
+        ...(repo.browser ? [{ hostPath: BROWSERS, sandboxPath: BROWSERS }, { hostPath: SCRATCH, sandboxPath: SCRATCH }, { hostPath: SHOTS, sandboxPath: SHOTS }, { hostPath: DESIGNS, sandboxPath: DESIGNS }] : []),
         ...(repo.browser && existsSync(PLAYWRIGHT) ? [{ hostPath: PLAYWRIGHT, sandboxPath: PLAYWRIGHT, readonly: true }] : []),
         ...(repo.mounts ?? []).filter((m) => existsSync(m.path)).map((m) => ({ hostPath: m.path, sandboxPath: m.path, readonly: !m.write }))
       ],
@@ -690,7 +693,17 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
         rmSync(shotsDir, { recursive: true, force: true })
         mkdirSync(shotsDir, { recursive: true })
       }
-      const result = await sandbox.run({ name, agent: claudeCode(MODEL, { env: { ...agentEnv, ...browserEnv(repo), ...(shotsDir ? { KILN_SHOTS: shotsDir } : {}), ...more } }), promptFile: promptPath(s.prompt), promptArgs, maxIterations: 1 })
+      // The stage that draws the design gets an empty folder to draw into. Later stages get the same folder to read,
+      // once there is a design in it.
+      const designDir = repo.browser ? join(DESIGNS, repoKey, String(issue.number)) : undefined
+      const draws = Boolean(designDir) && text.includes('KILN_DESIGN_OUT')
+      if (draws) {
+        rmSync(designDir!, { recursive: true, force: true })
+        mkdirSync(designDir!, { recursive: true })
+      }
+      const designEnv: Record<string, string> = draws ? { KILN_DESIGN_OUT: designDir! } : designDir && text.includes('KILN_DESIGN') && existsSync(join(designDir, 'index.json')) ? { KILN_DESIGN: designDir } : {}
+      const result = await sandbox.run({ name, agent: claudeCode(MODEL, { env: { ...agentEnv, ...browserEnv(repo), ...(shotsDir ? { KILN_SHOTS: shotsDir } : {}), ...designEnv, ...more } }), promptFile: promptPath(s.prompt), promptArgs, maxIterations: 1 })
+      if (draws && saveShots(designDir!, result.stdout, { from: branch, live: false, by: role }, false, 'frames')) say(`${role} drew the design`)
       // What the dashboard needs to show how the stage went.
       const outcome = s.kind === 'gate' ? verdictOf(result.stdout) : between(result.stdout, 'blocked') ? 'blocked' : 'done'
       const context = /Context window:\s*(\S+)/.exec(existsSync(result.logFilePath ?? '') ? readFileSync(result.logFilePath!, 'utf8').slice(-2000) : '')?.[1]
