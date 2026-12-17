@@ -32,6 +32,24 @@
   /* The sign font sits high in its line box; the top padding puts the letters level with the tabs. */
   h1 { margin: 0; padding-top: 10px; font: 700 34px/1 var(--sign); letter-spacing: 0.01em; color: #fff; }
   .pages { display: flex; gap: 4px; }
+  /* Search: one box for every ticket on the board, wherever it stands. */
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .find { position: relative; flex: 1 1 240px; max-width: 420px; }
+  .find input { width: 100%; box-sizing: border-box; padding: 8px 34px 8px 12px; font: 14px var(--body); color: #e9eff5; background: var(--rivet); border: 1px solid var(--steel); border-radius: 7px; }
+  .find input::placeholder { color: #8194a6; }
+  .find input:focus-visible { outline: 2px solid var(--paint); outline-offset: 1px; }
+  .find kbd { position: absolute; right: 9px; top: 50%; translate: 0 -50%; padding: 1px 6px; font: 12px var(--body); color: #a9bac9; border: 1px solid var(--steel); border-radius: 4px; pointer-events: none; }
+  .find input:focus ~ kbd, .find input:not(:placeholder-shown) ~ kbd { display: none; }
+  #found { position: absolute; left: 0; top: calc(100% + 6px); z-index: 8; width: max(100%, 520px); max-width: calc(100vw - 56px); max-height: min(70vh, 560px); overflow-y: auto; margin: 0; padding: 6px; list-style: none; background: #16202b; border: 1px solid var(--steel); border-radius: 9px; box-shadow: 0 14px 34px rgba(0, 0, 0, .5); }
+  #found li a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 10px; border-radius: 6px; color: #e9eff5; }
+  #found li a:hover { text-decoration: none; }
+  #found li[aria-selected="true"] a, #found li a:hover { background: #243140; }
+  #found .ref { font-size: 12.5px; color: #9cc7ff; } #found .ref i { font-style: normal; color: #a9bac9; }
+  #found .what { grid-column: 1; font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+  #found .of { grid-column: 1; font-size: 12.5px; color: #a9bac9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #found .side { grid-column: 2; grid-row: 1 / span 3; align-self: center; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-size: 12.5px; color: #a9bac9; white-space: nowrap; }
+  #found .none { padding: 10px; color: #a9bac9; font-size: 13.5px; }
+  #found mark { background: transparent; color: var(--paint); font-weight: 700; }
   .pages a { padding: 8px 16px 4px; border-radius: 7px; font: 700 18px/1 var(--sign); color: #a9bac9; }
   .pages a:hover { text-decoration: none; color: #fff; }
   .pages a[aria-current="page"] { background: var(--paint); color: var(--paint-ink); }
@@ -47,6 +65,9 @@
   .strip a:not(.busy) img { opacity: .6; }
   .strip .pic i { position: absolute; right: -2px; bottom: -2px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #0c1218; background: var(--off); }
   .strip a.busy .pic i { background: var(--go); box-shadow: 0 0 8px 1px var(--go); animation: blink 1.6s ease-in-out infinite; }
+  .strip .txt { min-width: 0; flex: 1; }
+  .strip .say { flex: none; padding: 3px 9px 2px; font: 700 13px var(--sign); color: var(--paint); border: 1px solid #5a4a1c; border-radius: 5px; } .strip a:hover .say, .strip a:focus-visible .say { background: var(--paint); color: var(--paint-ink); border-color: var(--paint); }
+  @media (max-width: 1500px) { .strip .say { display: none; } }
   .strip .txt { min-width: 0; } .strip b { display: block; font: 700 16px/1.1 var(--sign); color: #fff; }
   .strip .doing { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .strip a.busy .doing { color: #cdeedd; }
   #page-floor { padding-bottom: 72px; }
@@ -349,11 +370,11 @@
   /* The hot seat: one feature's grilling, as a conversation with a form at the end. */
   .job.open { cursor: pointer; }
   /* Dark cards and a dark ticket view: the same parts, with the inks swapped for ones that read on a dark surface. */
-  .job, .desk-main { --ink: #e9eff5; --faded: #a9bac9; --paper: #243140; --paper-2: #223242; --rule: #3a4b5d; }
+  .job, .desk-main, #found { --ink: #e9eff5; --faded: #a9bac9; --paper: #243140; --paper-2: #223242; --rule: #3a4b5d; }
   .job { margin: 0 0 10px; padding: 10px 12px; background: #243140; border: 1px solid #3a4b5d; border-radius: 6px; box-shadow: 0 4px 10px rgb(0 0 0 / 0.3); transform: none; }
   .job:hover, .job:focus-within { transform: none; border-color: #5c7389; }
   .job[data-tone="done"] { --edge: #8fa3b5; }
-  :is(.job, .desk-main) .stamp.go { color: #6fe0a6; } :is(.job, .desk-main) .stamp.you { color: #ffb961; } :is(.job, .desk-main) .stamp.halt { color: #ff8a80; }
+  :is(.job, .desk-main, #found) .stamp.go { color: #6fe0a6; } :is(.job, .desk-main, #found) .stamp.you { color: #ffb961; } :is(.job, .desk-main, #found) .stamp.halt { color: #ff8a80; }
   .job .refs { display: flex; align-items: baseline; gap: 8px; margin-bottom: 5px; font-size: 12.5px; }
   .job .refs .where { flex: 1; min-width: 0; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .job .refs .where a { color: #9cc7ff; }
@@ -472,6 +493,15 @@
     .tk-log li { grid-template-columns: 1fr; gap: 0; }
   }
   .seat { max-width: 860px; margin: 0 28px 60px; }
+  /* Talking to a team member: who they are on the left, the conversation on the right. */
+  .chat-desk.two { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 0 32px; align-items: start; margin: 0 28px 60px; }
+  .chat-desk.two .seat { margin: 0; max-width: 900px; }
+  .mate-side { position: sticky; top: 84px; }
+  .mate-side .back { display: block; margin-bottom: 14px; color: #9cc7ff; font-size: 13px; }
+  .mate-side .mate { height: auto; }
+  .mate-side .hint { margin: 16px 0 0; font-size: 12.5px; line-height: 1.45; color: #a9bac9; }
+  .chat-desk.two .seat-head .back { display: none; }
+  @media (max-width: 900px) { .chat-desk.two { grid-template-columns: 1fr; gap: 20px; } .mate-side { position: static; max-width: 340px; } }
   .seat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-bottom: 18px; }
   .seat-head h1 { margin: 0; font: 700 30px/1.05 var(--sign); color: #fff; flex: 1 1 320px; overflow-wrap: anywhere; padding-top: 4px; }
   .seat-head .back { color: #9cc7ff; font-size: 13px; flex-basis: 100%; }
@@ -537,6 +567,12 @@
   <nav class="pages" aria-label="Pages">
     <a href="#floor">Floor</a><a href="#team">Team</a><a href="#insights">Insights</a><a href="#runs">Runs</a><a href="#repos">Repos</a><a href="#settings">Settings</a>
   </nav>
+  <div class="find" id="findbox">
+    <label class="sr" for="find">Search every ticket</label>
+    <input type="search" id="find" placeholder="Search tickets: number, words, repo, PR" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="found" aria-autocomplete="list">
+    <kbd aria-hidden="true">/</kbd>
+    <ul id="found" role="listbox" aria-label="Tickets found" hidden></ul>
+  </div>
   <div class="controls">
     <div class="going" id="going" role="status"></div>
     <button type="button" class="btn" id="newrun">Start a run</button>
@@ -567,7 +603,10 @@
 </section>
 
 <section class="page" id="page-grill" hidden>
-  <div class="seat" id="seat"></div>
+  <div class="chat-desk" id="chatdesk">
+    <aside class="mate-side" id="mateside" aria-label="The team member you are talking to" hidden></aside>
+    <div class="seat" id="seat"></div>
+  </div>
 </section>
 
 <section class="page" id="page-team" hidden>
@@ -810,9 +849,10 @@ function renderPages(state) {
 
   // Floor: a thin strip.
   document.getElementById('strip').replaceChildren(...team.map((m, i) =>
-    el('li', {}, el('a', { href: '#team', class: m.doing ? 'busy' : '', title: (m.name ?? m.role) + ': ' + (m.doing ?? 'idle') },
+    el('li', {}, el('a', { href: '#team', class: m.doing ? 'busy' : '', title: 'Chat with ' + (m.name ?? 'the ' + m.role.toLowerCase()) + '. ' + (m.doing ?? 'Idle') + '.', onclick: (e) => { e.preventDefault(); openChat({ role: m.id }) } },
       el('span', { class: 'pic' }, el('img', { src: '/api/face?style=notionists&i=' + i + '&awake=' + (m.doing ? 1 : 0), alt: '' }), el('i', { 'aria-hidden': 'true' })),
-      el('span', { class: 'txt' }, el('b', {}, m.name ?? m.role), el('span', { class: 'doing' }, m.doing ?? 'Idle'))))))
+      el('span', { class: 'txt' }, el('b', {}, m.name ?? m.role), el('span', { class: 'doing' }, m.doing ?? 'Idle')),
+      el('span', { class: 'say' }, 'Chat')))))
   managerFace = Math.max(0, team.findIndex((m) => m.id === 'manager'))
 
   // Team: a party of character cards. Every number is from the real run history.
@@ -867,6 +907,7 @@ function renderPages(state) {
 
   renderInsights(runs, flow, nameOf, colour)
   renderRuns(runs, nameOf)
+  mateSide()
 }
 
 function renderInsights(runs, flow, nameOf, colour) {
@@ -1821,8 +1862,25 @@ function askForm(questions) {
   return [cards, () => readers.map((read) => read())]
 }
 
+/** Beside a chat with a team member: their card from the Team page, as it stands now. */
+let seatAbout = null
+function mateSide() {
+  const side = $('mateside'), about = location.hash.startsWith('#grill/') ? seatAbout : null
+  const team = lastState?.team ?? []
+  const at = about?.kind === 'mate' ? team.findIndex((m) => m.id === about.role) : -1
+  const card = at >= 0 ? document.querySelectorAll('#crew > li > .mate')[at] : null
+  side.hidden = !card
+  $('chatdesk').classList.toggle('two', Boolean(card))
+  if (!card) return
+  const copy = card.cloneNode(true)
+  copy.addEventListener('click', () => { location.hash = '#team'; openRole(team[at], at) })
+  side.replaceChildren(el('a', { class: 'back', href: '#team' }, 'Back to the team'), copy,
+    el('p', { class: 'hint' }, at === team.findIndex((m) => m.id === 'manager') ? 'She runs the board. Tell her to send a ticket back to a team member, start or stop a run, or ask where a ticket is.' : 'Press the card to read or rewrite the instructions they work to.'))
+}
+
 function renderSeat(g) {
   const about = g.about
+  if (!onTicket()) { seatAbout = about ?? null; mateSide() }
   const working = g.status === 'working'
   const last = g.turns.at(-1)
   const questions = !working && last?.who === 'team' ? last.questions : undefined
@@ -1900,6 +1958,72 @@ async function loadSeat(force) {
   if (g.status === 'working') seatTimer = setTimeout(loadSeat, 1500)
 }
 addEventListener('hashchange', () => { seatShown = ''; loadSeat(true) })
+
+// ---- Search: every ticket on the board, by number, words, repo, pull request, tracker card or where it stands ----
+let foundAt = 0
+function findTickets(q) {
+  const words = q.toLowerCase().replace(/#/g, ' ').split(/\s+/).filter(Boolean)
+  if (!words.length || !lastState) return []
+  const rows = lastState.features.flatMap((f) => f.tickets.length
+    ? f.tickets.map((t) => ({ f, t, repo: t.repo ?? f.repo, href: '#ticket/' + encodeURIComponent(t.repo ?? f.repo) + '/' + t.number }))
+    : [{ f, t: null, repo: f.repo, href: f.grill ? '#grill/' + f.grill : f.url }])
+  const scored = []
+  for (const r of rows) {
+    const t = r.t
+    const stage = t ? (STAGES[t.stage] ?? [t.stage])[0] : 'No tickets yet'
+    const hay = [t ? t.title : r.f.title, r.f.title, r.repo, r.f.card, t && '#' + t.number, t?.pr && 'pr ' + t.pr.number, stage, t?.label, t?.role, t?.note].filter(Boolean).join(' \n ').toLowerCase()
+    if (!words.every((w) => hay.includes(w))) continue
+    // An exact ticket or pull request number comes first, then a hit in the title, then anything else.
+    const exact = words.some((w) => t && (String(t.number) === w || String(t.pr?.number) === w))
+    const inTitle = words.every((w) => (t ? t.title : r.f.title).toLowerCase().includes(w))
+    scored.push({ ...r, stage, rank: exact ? 0 : inTitle ? 1 : 2, open: t && (t.stage === 'merged' || t.stage === 'closed') ? 1 : 0 })
+  }
+  return scored.sort((a, b) => a.rank - b.rank || a.open - b.open || (b.t?.number ?? 0) - (a.t?.number ?? 0))
+}
+function lit(text, q) {
+  // The words you typed, picked out in what was found.
+  const words = q.toLowerCase().replace(/#/g, ' ').split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  if (!words.length) return [text]
+  return text.split(new RegExp('(' + words.join('|') + ')', 'ig')).filter(Boolean).map((part) => (words.some((w) => new RegExp('^' + w + '$', 'i').test(part)) ? el('mark', {}, part) : part))
+}
+function showFound() {
+  const box = $('find'), list = $('found'), q = box.value.trim()
+  if (!q) { list.hidden = true; box.setAttribute('aria-expanded', 'false'); box.removeAttribute('aria-activedescendant'); return }
+  const all = findTickets(q), rows = all.slice(0, 30)
+  foundAt = Math.min(foundAt, Math.max(0, rows.length - 1))
+  list.replaceChildren(...(rows.length ? rows.map((r, i) => {
+    const t = r.t, tone = t ? (STAGES[t.stage] ?? [0, 'idle'])[1] : 'idle'
+    return el('li', { role: 'option', id: 'found-' + i, 'aria-selected': String(i === foundAt) }, el('a', { href: r.href, ...(r.href?.startsWith('#') ? {} : { target: '_blank', rel: 'noopener' }), onclick: () => closeFound(true) },
+      el('span', { class: 'ref' }, ...lit(r.repo + (t ? ' #' + t.number : ''), q), r.f.card && el('i', {}, '  Radar ', ...lit(r.f.card, q))),
+      el('span', { class: 'what' }, ...lit(t ? t.title : r.f.title, q)),
+      t && r.f.title !== t.title && el('span', { class: 'of' }, 'Part of: ', ...lit(r.f.title, q)),
+      el('span', { class: 'side' }, el('span', { class: 'stamp ' + tone }, r.stage), t?.pr && el('span', {}, 'PR #', ...lit(String(t.pr.number), q)), t?.role && el('span', {}, 'With ' + t.role))))
+  }) : [el('li', { class: 'none' }, lastState ? 'No ticket on the board matches "' + q + '". Tickets shipped more than a week ago are not kept here.' : 'The board is still loading.')]),
+  ...(all.length > rows.length ? [el('li', { class: 'none' }, 'And ' + (all.length - rows.length) + ' more. Add a word to narrow it down.')] : []))
+  list.hidden = false
+  box.setAttribute('aria-expanded', 'true')
+  rows.length ? box.setAttribute('aria-activedescendant', 'found-' + foundAt) : box.removeAttribute('aria-activedescendant')
+}
+function closeFound(clear) {
+  if (clear) $('find').value = ''
+  $('found').hidden = true
+  $('find').setAttribute('aria-expanded', 'false')
+}
+$('find').addEventListener('input', () => { foundAt = 0; showFound() })
+$('find').addEventListener('focus', showFound)
+$('find').addEventListener('keydown', (e) => {
+  const rows = $('found').querySelectorAll('li[role="option"]')
+  if (e.key === 'Escape') { closeFound(true); $('find').blur() }
+  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && rows.length) {
+    e.preventDefault()
+    foundAt = (foundAt + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length
+    showFound()
+    $('found-' + foundAt)?.scrollIntoView({ block: 'nearest' })
+  } else if (e.key === 'Enter' && rows[foundAt]) { e.preventDefault(); rows[foundAt].querySelector('a').click(); $('find').blur() }
+})
+addEventListener('click', (e) => { if (!$('findbox').contains(e.target)) closeFound(false) })
+// "/" anywhere outside a text box puts you in the search.
+addEventListener('keydown', (e) => { if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '') && !document.querySelector('dialog[open]')) { e.preventDefault(); $('find').focus() } })
 loadSeat(true)
 loadTicket()
 
