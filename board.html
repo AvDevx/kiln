@@ -27,10 +27,11 @@
   :focus-visible { outline: 2px solid var(--paint); outline-offset: 2px; }
 
   /* ---- Header: the shift board ---- */
-  header.top { display: flex; align-items: center; gap: 18px; padding: 22px 28px 16px; flex-wrap: wrap; }
+  /* One bar across the top: where you are on the left, what is running and the buttons that start work on the right. */
+  header.top { position: sticky; top: 0; z-index: 6; display: flex; align-items: center; gap: 10px 22px; padding: 9px 28px; margin-bottom: 16px; flex-wrap: wrap; background: #0c1218; border-bottom: 1px solid var(--steel); }
   /* The sign font sits high in its line box; the top padding puts the letters level with the tabs. */
   h1 { margin: 0; padding-top: 10px; font: 700 34px/1 var(--sign); letter-spacing: 0.01em; color: #fff; }
-  .pages { display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: var(--rivet); border: 1px solid var(--steel); }
+  .pages { display: flex; gap: 4px; }
   .pages a { padding: 8px 16px 4px; border-radius: 7px; font: 700 18px/1 var(--sign); color: #a9bac9; }
   .pages a:hover { text-decoration: none; color: #fff; }
   .pages a[aria-current="page"] { background: var(--paint); color: var(--paint-ink); }
@@ -38,12 +39,19 @@
   .lede { margin: 0 28px 16px; color: #a9bac9; max-width: 80ch; }
 
   /* ---- Floor: a thin strip of the crew ---- */
-  .strip { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 28px 14px; padding: 0; list-style: none; }
-  .strip a { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px; border-radius: 999px; background: var(--rivet); border: 1px solid var(--steel); font-size: 12px; color: #8fa3b5; }
-  .strip a:hover { text-decoration: none; border-color: var(--paint); }
-  .strip a.busy { border-color: var(--go); color: #cdeedd; }
-  .strip img { width: 28px; height: 28px; border-radius: 50%; }
-  .strip b { font: 700 15px/1 var(--sign); color: #dbe4ec; padding-top: 2px; }
+  .strip { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; padding: 0; list-style: none; background: #0c1218; border-top: 1px solid var(--steel); }
+  .strip li { min-width: 0; border-right: 1px solid var(--steel); } .strip li:last-child { border-right: 0; }
+  .strip a { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 14px; color: #a9bac9; font-size: 12.5px; }
+  .strip a:hover { text-decoration: none; background: var(--rivet); } .strip a:focus-visible { outline: 2px solid var(--paint); outline-offset: -2px; }
+  .strip .pic { position: relative; flex: none; } .strip img { display: block; width: 40px; height: 40px; border-radius: 50%; background: var(--floor-2); }
+  .strip a:not(.busy) img { opacity: .6; }
+  .strip .pic i { position: absolute; right: -2px; bottom: -2px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #0c1218; background: var(--off); }
+  .strip a.busy .pic i { background: var(--go); box-shadow: 0 0 8px 1px var(--go); animation: blink 1.6s ease-in-out infinite; }
+  .strip .txt { min-width: 0; } .strip b { display: block; font: 700 16px/1.1 var(--sign); color: #fff; }
+  .strip .doing { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .strip a.busy .doing { color: #cdeedd; }
+  #page-floor { padding-bottom: 72px; }
+  @media (max-width: 900px) { .strip { position: static; grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } #page-floor { padding-bottom: 0; } }
+  @media (prefers-reduced-motion: reduce) { .strip a.busy .pic i { animation: none; } }
 
   /* ---- Team ---- */
 
@@ -306,17 +314,26 @@
   .btn.main { background: var(--paint); border-color: var(--paint); color: var(--paint-ink); }
   .btn.danger { color: #ff9c93; border-color: #7a3b36; }
   .btn:focus-visible, .choice:focus-within, .ask textarea:focus-visible, .say textarea:focus-visible { outline: 2px solid var(--paint); outline-offset: 2px; }
-  .next { margin: 0 28px 14px; padding: 14px 18px; background: #f3ead6; color: #1c2733; border-left: 6px solid #e0a12b; border-radius: 4px; box-shadow: 0 2px 0 rgba(0, 0, 0, .35); max-width: 980px; }
+  .next { margin: 0 28px 14px; padding: 12px 16px; background: var(--rivet); border: 1px solid var(--steel); border-radius: 10px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 14px; align-items: start; }
   .next:empty { display: none; }
-  .next .from { margin: 0 0 4px; font-size: 12.5px; font-weight: 700; color: #7a5a12; }
-  .next .now { margin: 0; font-size: 17px; line-height: 1.4; font-weight: 600; max-width: 70ch; }
-  .next .go { display: inline-block; margin-top: 10px; }
-  .next details { margin-top: 10px; font-size: 13.5px; }
-  .next summary { cursor: pointer; color: #4a5a68; }
-  .next ol { margin: 6px 0 0; padding-left: 20px; max-width: 75ch; }
-  .next li + li { margin-top: 4px; }
-  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 28px 12px; }
-  .controls .going { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: 6px; color: #a9bac9; font-size: 13px; }
+  .next > img { width: 44px; height: 44px; border-radius: 50%; background: var(--paint); }
+  .next .from { margin: 0; font-size: 12.5px; font-weight: 600; color: #a9bac9; }
+  .next .now { margin: 2px 0 0; font-size: 15.5px; line-height: 1.45; color: #fff; max-width: 105ch; }
+  .next .fold-list { all: unset; cursor: pointer; font: 600 13px var(--body); color: #dbe4ec; padding: 8px 12px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--steel-hi); white-space: nowrap; }
+  .next .fold-list:hover { background: var(--steel); } .next .fold-list:focus-visible { outline: 2px solid var(--paint); outline-offset: 2px; }
+  .next ol { grid-column: 1 / -1; list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 0 28px; }
+  .next li { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 5px 0; border-top: 1px solid var(--steel); font-size: 13.5px; }
+  .next .rest { grid-column: 1 / -1; margin: 6px 0 0; font-size: 12.5px; color: #a9bac9; }
+  .next li .n { flex: none; width: 16px; font: 700 17px/1 var(--sign); color: #a9bac9; }
+  .next li .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #dbe4ec; }
+  .next li .do { all: unset; cursor: pointer; flex: none; font: 700 12.5px var(--body); padding: 6px 11px; border-radius: 5px; white-space: nowrap; color: #e9eff5; box-shadow: inset 0 0 0 1.5px #8fa3b5; }
+  .next li .do.first { background: var(--paint); color: var(--paint-ink); box-shadow: none; }
+  .next li .do:hover { filter: brightness(1.15); text-decoration: none; } .next li .do:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  @media (max-width: 700px) { .next { grid-template-columns: auto minmax(0, 1fr); } .next .fold-list { grid-column: 1 / -1; justify-self: start; margin-top: 8px; } }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+  .controls .going { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-right: 8px; color: #a9bac9; font-size: 13px; }
+  .going .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--off); }
+  .going .dot.on { background: var(--go); box-shadow: 0 0 8px 1px var(--go); }
   .small-form { padding: 16px; display: grid; gap: 14px; }
   .small-form label { display: block; font-size: 13px; font-weight: 600; }
   .small-form label small { display: block; font-weight: 400; font-size: 12px; color: #8fa3b5; margin: 2px 0 5px; }
@@ -331,6 +348,26 @@
 
   /* The hot seat: one feature's grilling, as a conversation with a form at the end. */
   .job.open { cursor: pointer; }
+  /* Dark cards and a dark ticket view: the same parts, with the inks swapped for ones that read on a dark surface. */
+  .job, .desk-main { --ink: #e9eff5; --faded: #a9bac9; --paper: #243140; --paper-2: #223242; --rule: #3a4b5d; }
+  .job { margin: 0 0 10px; padding: 10px 12px; background: #243140; border: 1px solid #3a4b5d; border-radius: 6px; box-shadow: 0 4px 10px rgb(0 0 0 / 0.3); transform: none; }
+  .job:hover, .job:focus-within { transform: none; border-color: #5c7389; }
+  .job[data-tone="done"] { --edge: #8fa3b5; }
+  :is(.job, .desk-main) .stamp.go { color: #6fe0a6; } :is(.job, .desk-main) .stamp.you { color: #ffb961; } :is(.job, .desk-main) .stamp.halt { color: #ff8a80; }
+  .job .refs { display: flex; align-items: baseline; gap: 8px; margin-bottom: 5px; font-size: 12.5px; }
+  .job .refs .where { flex: 1; min-width: 0; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .job .refs .where a { color: #9cc7ff; }
+  .job .refs .radar { flex: none; font: 700 15px/1 var(--sign); color: #dbe4ec; letter-spacing: 0.02em; }
+  .job h3 { font-size: 18px; }
+  .job .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 9px; font-size: 12px; }
+  .job .foot .act { margin-top: 0; }
+  /* Green while the pull request is open, purple once it is merged, as GitHub colours them. */
+  .job .pr { font-weight: 700; color: #a6ecc6; background: #173a29; padding: 2px 8px; border-radius: 3px; } .job .pr:hover { background: #1f4f38; text-decoration: none; }
+  .job .pr.merged { color: #d9ccff; background: #33285c; } .job .pr.merged:hover { background: #43367a; }
+  .job .nopr { color: #a9bac9; }
+  .job .mine { margin-left: auto; background: var(--paint); color: var(--paint-ink); font-weight: 700; padding: 2px 8px; border-radius: 3px; }
+  .desk-main .check { background: #223242; }
+  .todo { --ink: #1c2530; } .todo.quiet { --ink: #e9eff5; background: #223242; }
   /* One ticket, full screen: the feature's tickets on the left, the ticket in the middle, its chat on the right.
      Each column scrolls on its own, so what to do next stays in view while you read. */
   .desk { display: grid; grid-template-columns: 272px minmax(0, 1fr) 400px; border-top: 1px solid var(--steel); }
@@ -351,7 +388,7 @@
   .slice .state { display: block; margin-top: 4px; font-size: 12px; }
   .desk-rail .spec { display: inline-block; margin-top: 10px; color: #9cc7ff; font-size: 13px; }
 
-  .desk-main { padding: 22px 30px 60px; background: var(--paper); color: var(--ink); }
+  .desk-main { padding: 22px 30px 60px; background: var(--floor); color: var(--ink); }
   .desk-main > * { max-width: 1040px; }
   .desk-main .tags { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
   .desk-main h1 { margin: 0 0 8px; font: 700 38px/1.03 var(--sign); color: var(--ink); overflow-wrap: anywhere; max-width: 28ch; }
@@ -366,7 +403,19 @@
   .todo .do:hover { filter: brightness(1.25); } .todo .do.alt:hover { background: rgba(0, 0, 0, .08); filter: none; }
   .todo .do:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
   .todo.quiet { background: var(--paper-2); color: var(--ink); box-shadow: none; }
-  .check { margin: 14px 0 0; padding: 12px 16px 4px; border-left: 5px solid var(--you); background: #fbf3df; border-radius: 0 6px 6px 0; }
+  .check { margin: 14px 0 0; padding: 14px 18px 6px; border: 1px solid var(--steel); border-radius: 8px; }
+  .check-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; }
+  .tally-ticks { font-size: 13px; font-weight: 600; color: #c5d2de; }
+  .check .ticks { list-style: none; padding-left: 0; }
+  .check .ticks > li { position: relative; padding: 9px 0 9px 32px; border-top: 1px solid var(--steel); margin: 0; }
+  .check .ticks > li > input { position: absolute; left: 0; top: 10px; width: 20px; height: 20px; margin: 0; accent-color: var(--paint); cursor: pointer; }
+  .check .ticks > li.ticked { color: #a9bac9; }
+  .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: -6px 0 16px; font-size: 13px; color: #a9bac9; }
+  .crumbs b { color: #fff; } .crumbs .pos { margin-left: auto; }
+  .crumbs .next-ticket { padding: 7px 12px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--steel-hi); color: #fff; font-weight: 600; } .crumbs .next-ticket:hover { background: var(--steel); text-decoration: none; }
+  .facts { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0 0 12px; }
+  .facts dt { font-size: 12px; color: #a9bac9; } .facts dd { margin: 1px 0 0; font-size: 15px; font-weight: 700; color: #fff; } .facts dd a { color: #9cc7ff; }
+  .facts dd .link.copy { font-weight: 400; color: #a9bac9; }
   .check h2 { margin: 0 0 4px; font: 700 19px/1.1 var(--sign); color: var(--ink); }
   /* A long list is cut to its opening, so the pictures stay near the top; one button shows the rest. */
   .check .cut { max-height: 190px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
@@ -374,11 +423,6 @@
   .check.all .cut { -webkit-mask-image: none; mask-image: none; }
   .check .more-btn { all: unset; cursor: pointer; display: inline-block; margin: 4px 0 10px; font: 700 13px var(--body); text-decoration: underline; text-underline-offset: 2px; }
   .check .more-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-  /* Text written for the dark panels, read here on paper. */
-  .desk-main .md :is(h3, h4, h5) { color: var(--ink); }
-  .desk-main .md code { background: rgba(28, 37, 48, .09); color: inherit; }
-  .desk-main .md pre { background: #fff; border-color: var(--rule); color: var(--ink); }
-  .desk-main .md a { color: #0b57a4; } .desk-main .md hr, .desk-main .md th, .desk-main .md td { border-color: var(--rule); }
   .check .md:not(.cut), .check.all .md, .tk-part .md { max-height: none; padding: 0; color: var(--ink); font-size: 14.5px; line-height: 1.5; }
   /* The pictures: one large on a dark stage, the rest as a strip to pick from. */
   .viewer { margin: 10px 0 0; background: var(--rivet); border-radius: 8px; padding: 14px; }
@@ -389,12 +433,12 @@
   .viewer .cap p { margin: 0; flex: 1; max-width: 80ch; overflow-wrap: anywhere; }
   .viewer .step { all: unset; cursor: pointer; padding: 5px 12px; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--steel-hi); color: #d5e0ea; font: 600 13px var(--body); white-space: nowrap; }
   .viewer .step:hover { background: var(--steel); } .viewer .step:focus-visible { outline: 2px solid var(--paint); outline-offset: 2px; }
-  .viewer .strip { display: flex; gap: 8px; margin-top: 12px; overflow-x: auto; padding-bottom: 2px; }
-  .viewer .strip button { all: unset; cursor: pointer; flex: 0 0 auto; width: 116px; height: 76px; border-radius: 4px; overflow: hidden; opacity: .55; box-shadow: inset 0 0 0 1px var(--steel); background: #0d141b; }
-  .viewer .strip button[aria-pressed="true"] { opacity: 1; outline: 2px solid var(--paint); outline-offset: 1px; }
-  .viewer .strip button:hover { opacity: .9; } .viewer .strip button:focus-visible { outline: 2px solid #fff; }
-  .viewer .strip img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
-  .tk-part { margin-top: 22px; padding: 16px 0 0; border-top: 1px solid var(--rule); font-size: 14.5px; line-height: 1.5; }
+  .viewer .thumbs { display: flex; gap: 8px; margin-top: 12px; overflow-x: auto; padding-bottom: 2px; }
+  .viewer .thumbs button { all: unset; cursor: pointer; flex: 0 0 auto; width: 116px; height: 76px; border-radius: 4px; overflow: hidden; opacity: .55; box-shadow: inset 0 0 0 1px var(--steel); background: #0d141b; }
+  .viewer .thumbs button[aria-pressed="true"] { opacity: 1; outline: 2px solid var(--paint); outline-offset: 1px; }
+  .viewer .thumbs button:hover { opacity: .9; } .viewer .thumbs button:focus-visible { outline: 2px solid #fff; }
+  .viewer .thumbs img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+  .tk-part { margin-top: 18px; padding: 16px 20px; background: var(--rivet); border: 1px solid var(--steel); border-radius: 8px; font-size: 14.5px; line-height: 1.5; }
   .tk-part h2 { margin: 0 0 8px; font: 700 21px/1.1 var(--sign); color: var(--ink); }
   .tk-part p { margin: 0 0 8px; max-width: 75ch; overflow-wrap: anywhere; }
   .tk-part .note { font-size: 13px; } .tk-part .why { font-size: 13.5px; max-width: 75ch; }
@@ -402,9 +446,9 @@
   .tk-log { list-style: none; margin: 10px 0 0; padding: 0; }
   .tk-log li { display: grid; grid-template-columns: 112px 1fr; gap: 12px; padding: 7px 0; border-top: 1px dashed var(--rule); }
   .tk-log time { color: var(--faded); font-size: 12.5px; padding-top: 2px; font-variant-numeric: tabular-nums; }
-  .tk-log p { margin: 2px 0 0; color: #3a4552; font-size: 13.5px; }
+  .tk-log p { margin: 2px 0 0; color: #c5d2de; font-size: 13.5px; }
   .tk-part details summary { cursor: pointer; font-weight: 600; }
-  .tk-part .tk-log details summary { font-weight: 400; color: #3a4552; font-size: 13.5px; } .tk-log .md { font-size: 13.5px; }
+  .tk-part .tk-log details summary { font-weight: 400; color: #c5d2de; font-size: 13.5px; } .tk-log .md { font-size: 13.5px; }
 
   .desk-chat { background: var(--floor); border-left: 1px solid var(--steel); padding: 16px 16px 0; }
   /* The message box stays at the foot of the chat column while the conversation scrolls above it. */
@@ -490,18 +534,17 @@
   <nav class="pages" aria-label="Pages">
     <a href="#floor">Floor</a><a href="#team">Team</a><a href="#insights">Insights</a><a href="#runs">Runs</a><a href="#repos">Repos</a><a href="#settings">Settings</a>
   </nav>
+  <div class="controls">
+    <div class="going" id="going" role="status"></div>
+    <button type="button" class="btn" id="newrun">Start a run</button>
+    <button type="button" class="btn" id="runall">Run everything</button>
+    <button type="button" class="btn main" id="newfeature">New feature</button>
+  </div>
 </header>
 <div id="errors" role="alert"></div>
 
 <section class="page" id="page-floor">
-  <ul class="strip" id="strip" aria-label="The team"></ul>
   <section class="next" id="next" aria-live="polite"></section>
-  <div class="controls">
-    <button type="button" class="btn main" id="newfeature">New feature</button>
-    <button type="button" class="btn" id="newrun">Start a run</button>
-    <button type="button" class="btn" id="runall">Run everything</button>
-    <div class="going" id="going" role="status"></div>
-  </div>
   <div class="scroller">
     <div class="line">
       <div class="belt" aria-hidden="true"></div>
@@ -509,13 +552,14 @@
       <main class="stations" id="board"></main>
     </div>
   </div>
+  <ul class="strip" id="strip" aria-label="The team"></ul>
 </section>
 
 <section class="page" id="page-ticket" hidden>
   <div class="desk" id="desk">
     <nav class="desk-rail" id="ticketrail" aria-label="Tickets of this feature"></nav>
     <div class="desk-main" id="ticket"></div>
-    <aside class="desk-chat" aria-label="Chat about this ticket"><h2>Chat about this ticket</h2><div class="seat tk-seat" id="ticketseat"></div></aside>
+    <aside class="desk-chat" aria-label="Chat about this ticket"><h2>Ask about this ticket</h2><div class="seat tk-seat" id="ticketseat"></div></aside>
   </div>
 </section>
 
@@ -764,7 +808,9 @@ function renderPages(state) {
   // Floor: a thin strip.
   document.getElementById('strip').replaceChildren(...team.map((m, i) =>
     el('li', {}, el('a', { href: '#team', class: m.doing ? 'busy' : '', title: (m.name ?? m.role) + ': ' + (m.doing ?? 'idle') },
-      el('img', { src: '/api/face?style=notionists&i=' + i + '&awake=' + (m.doing ? 1 : 0), alt: '' }), el('b', {}, m.name ?? m.role), m.doing ?? 'idle'))))
+      el('span', { class: 'pic' }, el('img', { src: '/api/face?style=notionists&i=' + i + '&awake=' + (m.doing ? 1 : 0), alt: '' }), el('i', { 'aria-hidden': 'true' })),
+      el('span', { class: 'txt' }, el('b', {}, m.name ?? m.role), el('span', { class: 'doing' }, m.doing ?? 'Idle'))))))
+  managerFace = Math.max(0, team.findIndex((m) => m.id === 'manager'))
 
   // Team: a party of character cards. Every number is from the real run history.
   const PER_LEVEL = 3
@@ -1270,38 +1316,52 @@ function toneOf(c) {
 
 // One card per ticket. A feature with no tickets yet (still being grilled, or
 // a spec not yet split) gets a single card of its own.
+// Architecture, UI design and the build itself are one column on the floor: they are one stretch of work on a
+// ticket, and the card's stamp says which of the three it is in.
+const BUILD_STEPS = ['design', 'ui', 'build']
+const columnOf = (station) => (BUILD_STEPS.includes(station) ? 'build' : station)
+function columnsOf(stations) {
+  const out = []
+  for (const st of stations) {
+    if (!BUILD_STEPS.includes(st.id)) out.push(st)
+    else if (!out.some((x) => x.id === 'build')) out.push({ id: 'build', title: 'Building', about: 'Architecture, UI design and the build, in the sandbox', empty: 'Bench is clear' })
+  }
+  return out
+}
 function cardsOf(features) {
   return features.flatMap((f) => f.tickets.length
-    ? f.tickets.map((t) => ({ id: f.id + '/' + (t.repo ?? '') + '#' + t.number, station: t.station ?? f.station, f, t }))
-    : [{ id: f.id, station: f.station, f }])
+    ? f.tickets.map((t) => ({ id: f.id + '/' + (t.repo ?? '') + '#' + t.number, station: columnOf(t.station ?? f.station), f, t }))
+    : [{ id: f.id, station: columnOf(f.station), f }])
 }
 
 function jobTicket(c, manyRepos, moved) {
   const { f, t } = c
-  const head = el('div', { class: 'tags' },
-    f.card && el('span', { class: 'card-ref' }, f.card),
-    manyRepos && el('span', { class: 'in-repo' }, t?.repo ?? f.repo),
+  const tone = toneOf(c)
+  // Every card names its repo, its issue, its tracker card and its pull request, in the same places.
+  const refs = el('div', { class: 'refs' },
+    el('span', { class: 'where' }, t?.repo ?? f.repo, t && ' ', t && el('a', { href: t.url, target: '_blank', rel: 'noopener', title: 'Open the issue on GitHub' }, '#' + t.number)),
     t?.priority && el('span', { class: 'first' }, 'Priority'),
-    t && el('span', { class: 'count' }, '#' + t.number))
-  if (!t) return el('article', { class: 'job' + (moved ? ' arrive' : ''), 'data-tone': toneOf(c) },
-    head, el('h3', {}, f.grill ? el('a', { href: '#grill/' + f.grill }, f.title) : f.url ? link(f.url, f.title) : f.title), f.note && el('p', { class: 'note' }, f.note),
-    f.grill && el('a', { class: 'act', href: '#grill/' + f.grill }, f.note?.startsWith('Your move') ? 'Answer' : 'Open'))
-  const [name, tone] = STAGES[t.stage] ?? [t.stage, 'idle']
+    f.card && el('span', { class: 'radar' }, f.card))
+  const yours = (tone === 'you' || tone === 'halt') && el('span', { class: 'mine' }, 'You')
+  if (!t) return el('article', { class: 'job' + (moved ? ' arrive' : ''), 'data-tone': tone },
+    refs, el('h3', {}, f.grill ? el('a', { href: '#grill/' + f.grill }, f.title) : f.url ? link(f.url, f.title) : f.title), f.note && el('p', { class: 'note' }, f.note),
+    el('div', { class: 'foot' }, f.grill ? el('a', { class: 'act', href: '#grill/' + f.grill }, f.note?.startsWith('Your move') ? 'Answer' : 'Open') : el('span', { class: 'nopr' }, 'No tickets yet'), f.note?.startsWith('Your move') && yours))
+  const [name, stampTone] = STAGES[t.stage] ?? [t.stage, 'idle']
   const label = t.stage === 'working' && t.label ? t.label : name
   const open = '#ticket/' + encodeURIComponent(t.repo ?? f.repo) + '/' + t.number
-  // The card says where the ticket is and who has it. Everything else is one click away, in the ticket's own view.
-  const card = el('article', { class: 'job open' + (moved ? ' arrive' : ''), 'data-tone': toneOf(c) },
-    c.station === 'merged' && el('span', { class: 'shipped', 'aria-hidden': 'true' }, 'Shipped'),
-    head,
+  const card = el('article', { class: 'job open' + (moved ? ' arrive' : ''), 'data-tone': tone },
+    refs,
     el('h3', {}, el('a', { href: open }, t.title)),
     el('div', { class: 't-row' },
-      el('span', { class: 'stamp ' + tone }, RUNNING.includes(t.stage) && el('span', { class: 'gear', 'aria-hidden': 'true' }, '⚙'), label),
-      t.pr && link(t.pr.url, 'PR #' + t.pr.number, 'link'),
-      t.pr && copyButton(t.pr.url, 'PR #' + t.pr.number),
+      el('span', { class: 'stamp ' + stampTone }, RUNNING.includes(t.stage) && el('span', { class: 'gear', 'aria-hidden': 'true' }, '⚙'), label),
+      t.role && el('span', { class: 'note', style: 'margin:0' }, 'With ' + t.role + (t.round > 1 ? ', round ' + t.round : '')),
       t.pr && t.stage === 'pr-open' && t.pr.checks && el('span', { class: 'note', style: 'margin:0' }, CHECKS[t.pr.checks] ?? t.pr.checks.toLowerCase())),
-    t.role && el('p', { class: 'note holder' }, 'With ' + t.role + (t.round > 1 ? ', round ' + t.round + ' after a send-back' : '')),
     t.note && el('p', { class: 'note' }, t.note),
-    t.shots?.shots.length > 0 && el('p', { class: 'note' }, t.shots.shots.length + ' screenshot' + (t.shots.shots.length > 1 ? 's' : '')))
+    el('div', { class: 'foot' },
+      t.pr ? el('a', { class: 'pr' + (t.pr.merged ? ' merged' : ''), href: t.pr.url, target: '_blank', rel: 'noopener' }, 'PR #' + t.pr.number) : el('span', { class: 'nopr' }, 'No PR yet'),
+      t.pr && copyButton(t.pr.url, 'PR #' + t.pr.number),
+      t.shots?.shots.length > 0 && el('span', { class: 'nopr' }, t.shots.shots.length + ' picture' + (t.shots.shots.length > 1 ? 's' : '')),
+      yours))
   card.addEventListener('click', (e) => { if (!e.target.closest('a, button')) location.hash = open })
   return card
 }
@@ -1382,7 +1442,7 @@ function viewer(repo, t) {
     el('div', { class: 'cap' }, n, cap,
       shots.length > 1 && el('button', { class: 'step', type: 'button', onclick: () => show(shotAt - 1) }, 'Previous'),
       shots.length > 1 && el('button', { class: 'step', type: 'button', onclick: () => show(shotAt + 1) }, 'Next')),
-    shots.length > 1 && el('div', { class: 'strip' }, thumbs))
+    shots.length > 1 && el('div', { class: 'thumbs' }, thumbs))
   box.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') show(shotAt - 1); else if (e.key === 'ArrowRight') show(shotAt + 1) })
   show(Math.min(shotAt, shots.length - 1))
   return box
@@ -1398,7 +1458,7 @@ function todoOf(t, f, history) {
   const under = (t.waits ?? []).map(built).filter(Boolean)
   if (t.stage === 'pr-open') return block(false, 'Yours to review and merge',
     [under.length ? 'It is built on ' + under.map((x) => 'PR #' + x.pr.number).join(' and ') + ', so review that first.' : '', CHECKS[pr?.checks] ? 'Its ' + CHECKS[pr.checks] + '.' : '', t.shots ? '' : t.showable ? 'Nobody has photographed it yet.' : ''].filter(Boolean).join(' '),
-    openPr, copy, show)
+    openPr, copy, pr && el('button', { class: 'do alt', type: 'button', onclick: () => tryAgain(t) }, 'Send back to the team'), show)
   if (t.stage === 'needs-you') {
     const last = history.findLast?.((e) => e.kind === 'handback')
     return block(false, 'The team could not finish this. It needs you.', last?.detail ? inShortText(last.detail) : t.note,
@@ -1441,18 +1501,24 @@ function renderTicket() {
   const must = parts.filter((p) => MUST_READ.test(p.title) && p.text)
   const rest = parts.filter((p) => !MUST_READ.test(p.title) && p.text)
   const done = f.tickets.filter((x) => DONE.includes(x.stage)).length
+  const fact = (label, value) => el('div', {}, el('dt', {}, label), el('dd', {}, value))
+  // The queue of things that need you, in the manager's order: decisions and hand-backs, then pull requests by number.
+  const queue = lastState.features.flatMap((x) => x.tickets.map((y) => ({ ...y, repo: y.repo ?? x.repo }))).filter((y) => ['needs-you', 'stopped', 'pr-open'].includes(y.stage))
+    .sort((a, b) => Number(a.stage === 'pr-open') - Number(b.stage === 'pr-open') || (a.pr?.number ?? a.number) - (b.pr?.number ?? b.number))
+  const at = queue.findIndex((y) => y.repo === repo && y.number === number)
+  const nextUp = queue.length > (at >= 0 ? 1 : 0) ? queue[(at + 1) % queue.length] : null
 
   // Left: every ticket of the feature, each with its pull request, so the whole feature is one click wide.
   $('ticketrail').replaceChildren(...[
     back(),
     el('h2', {}, f.title),
-    el('p', { class: 'sum' }, (f.card ? f.card + ' · ' : '') + done + ' of ' + f.tickets.length + ' merged'),
+    el('p', { class: 'sum' }, (f.card ? 'Radar ' + f.card + '. ' : '') + done + ' of ' + f.tickets.length + ' merged.' + (f.tickets.length > 1 && done < f.tickets.length ? ' Merge them top to bottom.' : '')),
     el('div', { class: 'bar', role: 'presentation' }, el('i', { style: 'width:' + Math.round((100 * done) / f.tickets.length) + '%' })),
     el('ul', { class: 'slices' }, f.tickets.map((x) => {
       const [n] = STAGES[x.stage] ?? [x.stage]
       const here = x === t
       return el('li', {}, el('a', { class: 'slice', href: '#ticket/' + encodeURIComponent(x.repo ?? f.repo) + '/' + x.number, 'data-tone': toneOf({ t: x, station: x.station }), ...(here ? { 'aria-current': 'page' } : {}) },
-        el('span', { class: 'where' }, el('span', {}, (x.repo ?? f.repo) + ' #' + x.number), x.pr && el('span', {}, 'PR #' + x.pr.number)),
+        el('span', { class: 'where' }, el('span', {}, (x.repo ?? f.repo) + ', issue #' + x.number), x.pr && el('span', {}, 'PR #' + x.pr.number)),
         el('span', { class: 'what' }, x.title),
         el('span', { class: 'state' }, x.stage === 'working' && x.label ? x.label : n, x.role ? ', with ' + x.role : '')))
     })),
@@ -1461,21 +1527,37 @@ function renderTicket() {
 
   // Middle: what to do first, then the proof, then how the team got here.
   $('ticket').replaceChildren(...[
-    el('div', { class: 'tags' },
-      f.card && el('span', { class: 'card-ref' }, f.card),
-      el('span', { class: 'in-repo' }, repo),
-      t.priority && el('span', { class: 'first' }, 'Priority'),
-      el('span', { class: 'count' }, '#' + t.number)),
+    el('div', { class: 'crumbs' },
+      el('a', { href: '#floor' }, 'Floor'), el('span', { 'aria-hidden': 'true' }, '/'), el('span', {}, f.title), el('span', { 'aria-hidden': 'true' }, '/'), el('b', {}, repo + ' #' + t.number),
+      el('span', { class: 'pos' }, queue.length ? (at >= 0 ? (at + 1) + ' of ' + queue.length + ' that need you' : queue.length + ' need you') : 'Nothing else needs you'),
+      nextUp && el('a', { class: 'next-ticket', href: '#ticket/' + encodeURIComponent(nextUp.repo) + '/' + nextUp.number }, at >= 0 ? 'Next ticket' : 'First in the queue')),
+    el('dl', { class: 'facts' },
+      fact('Repo', repo),
+      fact('Issue', link(t.url, '#' + t.number)),
+      fact('PR', t.pr ? [link(t.pr.url, '#' + t.pr.number), ' ', copyButton(t.pr.url, 'PR #' + t.pr.number)] : 'None yet'),
+      fact('Radar', f.card ?? 'None'),
+      t.pr?.checks && fact('Checks', ((c) => c[0].toUpperCase() + c.slice(1))((CHECKS[t.pr.checks] ?? t.pr.checks.toLowerCase()).replace('checks ', ''))),
+      fact('Now', el('span', { class: 'stamp ' + tone }, t.stage === 'working' && t.label ? t.label : name))),
     el('h1', {}, t.title),
-    el('div', { class: 't-row' },
-      el('span', { class: 'stamp ' + tone }, t.stage === 'working' && t.label ? t.label : name),
-      link(t.url, 'Ticket on GitHub', 'link'),
-      t.pr && link(t.pr.url, 'PR #' + t.pr.number, 'link'),
-      t.pr && copyButton(t.pr.url, 'PR #' + t.pr.number)),
     todoOf(t, f, history),
     ...must.map((p) => {
       const long = p.text.length > 600
-      const box = el('div', { class: 'check' + (folded.has(p.title) || !long ? ' all' : '') }, el('h2', {}, p.title), el('div', { class: 'md cut' }, markdown(p.text)))
+      const body = el('div', { class: 'md cut' }, markdown(p.text))
+      // Each top-level item of a list becomes something to tick off; the ticks are kept on this computer.
+      const items = [...body.querySelectorAll(':scope > ol > li, :scope > ul > li')]
+      const key = (i) => 'kiln.tick.' + repo + '#' + number + '.' + p.title + '.' + i
+      const tally = el('span', { class: 'tally-ticks' })
+      const count = () => { tally.textContent = items.length ? items.filter((_, i) => localStorage.getItem(key(i))).length + ' of ' + items.length + ' checked' : '' }
+      items.forEach((li, i) => {
+        li.parentElement.classList.add('ticks')
+        const tick = el('input', { type: 'checkbox', 'aria-label': 'Checked' })
+        tick.checked = Boolean(localStorage.getItem(key(i)))
+        li.classList.toggle('ticked', tick.checked)
+        tick.addEventListener('change', () => { tick.checked ? localStorage.setItem(key(i), '1') : localStorage.removeItem(key(i)); li.classList.toggle('ticked', tick.checked); count() })
+        li.prepend(tick)
+      })
+      count()
+      const box = el('div', { class: 'check' + (folded.has(p.title) || !long ? ' all' : '') }, el('div', { class: 'check-head' }, el('h2', {}, p.title), tally), body)
       if (long) box.append(el('button', { class: 'more-btn', type: 'button', onclick: (e) => { const open = box.classList.toggle('all'); open ? folded.add(p.title) : folded.delete(p.title); e.target.textContent = open ? 'Show less' : 'Read all of it' } }, folded.has(p.title) ? 'Show less' : 'Read all of it'))
       return box
     }),
@@ -1487,13 +1569,13 @@ function renderTicket() {
       t.shots?.note && el('details', {}, el('summary', {}, 'What the pictures do and do not show'), el('div', { class: 'md' }, markdown(t.shots.note))),
       !t.shots && el('p', { class: 'note' }, t.showable ? 'No pictures yet. Show me the screen, above, has the factory run this ticket and photograph what changed.' : 'This ticket has no pull request with a screen to show.')),
 
-    part('What the team decided',
+    part('How the team got here',
       t.plan && el('p', {}, el('strong', {}, managerName + "'s plan: "), t.plan),
       history.length > 0 && el('ol', { class: 'tk-log' }, history.map((e) => { const [what, why] = decisionOf(e); return el('li', {}, el('time', {}, WHEN(e.ts)), el('div', {}, el('strong', {}, what), why && (why.length > 320 ? el('details', {}, el('summary', {}, why.slice(0, 160).replace(/\s+\S*$/, '') + '… (read all)'), el('div', { class: 'md' }, markdown(why))) : el('p', {}, inline(why))))) })),
       !t.plan && !history.length && el('p', { class: 'note' }, !ticketMore ? 'Loading…' : ticketMore.failed ? COULD_NOT_READ : 'The team has not started on this ticket on this machine.'),
       (t.plan || history.length > 0) && ticketMore?.failed && el('p', { class: 'note' }, COULD_NOT_READ)),
 
-    part('The rest of the pull request',
+    part('The rest, when you want it',
       rest.length > 0 ? rest.map((p) => el('details', {}, el('summary', {}, p.title), el('div', { class: 'md' }, markdown(p.text)))) : el('p', { class: 'note' }, !ticketMore ? 'Loading…' : ticketMore.failed ? COULD_NOT_READ : pr ? 'Nothing more than what is shown above.' : 'No pull request yet.')),
 
     part('Run logs',
@@ -1504,38 +1586,51 @@ function renderTicket() {
 addEventListener('hashchange', () => { if (onTicket()) { scrollTo(0, 0); shotAt = 0; folded.clear(); $('ticket').scrollTop = 0 } loadTicket() })
 
 let managerName = 'Manager'
-function nextButton(step, main) {
-  if (!step.label) return null
-  if (step.act) return el('button', { type: 'button', class: 'btn' + (main ? ' main go' : ''), onclick: () => $(step.act).click() }, step.label)
-  const outside = !step.href.startsWith('#')
-  return el('a', { class: main ? 'btn main go' : 'link', href: step.href, ...(outside ? { target: '_blank', rel: 'noopener' } : {}) }, step.label)
-}
-
-function renderNext(steps) {
-  const [now, ...then] = steps ?? []
+let managerFace = 0
+const MOST = 6
+function renderNext(steps, state) {
+  const [now] = steps ?? []
   if (!now) return $('next').replaceChildren()
-  // Keep the list open if the person opened it: the page redraws every few seconds.
-  const wasOpen = $('next').querySelector('details')?.open
-  $('next').replaceChildren(
-    el('p', { class: 'from' }, managerName + ': your next step'),
-    el('p', { class: 'now' }, now.text),
-    nextButton(now, true),
-    then.length > 0 && el('details', wasOpen ? { open: '' } : {}, el('summary', {}, 'After that (' + then.length + ')'),
-      el('ol', {}, then.map((s) => el('li', {}, s.text, ' ', nextButton(s, false))))))
+  const tickets = state.features.flatMap((f) => f.tickets)
+  // Everything that waits on the person: the manager's steps, then the other pull requests open for review.
+  const named = new Set((steps ?? []).map((st) => st.href))
+  const rows = (steps ?? []).filter((st) => st.label).concat(tickets.filter((t) => t.stage === 'pr-open' && t.pr && !named.has(t.pr.url)).sort((a, b) => a.pr.number - b.pr.number)
+    .map((t) => ({ text: 'Review and merge PR #' + t.pr.number + ', "' + t.title + '".', href: t.pr.url, label: 'Open PR #' + t.pr.number })))
+  const busy = tickets.filter((t) => RUNNING.includes(t.stage)).length
+  const fresh = tickets.filter((t) => t.pr?.merged && Date.now() - new Date(t.pr.merged) < 86_400_000).length
+  const report = !now.label ? now.text : [
+    rows.length === 1 ? 'One thing is waiting on you.' : rows.length + ' things are waiting on you.',
+    'First: ' + now.text,
+    busy ? 'The team is working on ' + busy + ' ticket' + (busy === 1 ? '' : 's') + '.' : 'Nothing is running.',
+    fresh ? fresh + ' pull request' + (fresh === 1 ? ' was' : 's were') + ' merged in the last day.' : ''
+  ].filter(Boolean).join(' ')
+  const open = localStorage.getItem('kiln.reportList') !== 'closed'
+  const button = (st, first) => st.act
+    ? el('button', { type: 'button', class: 'do' + (first ? ' first' : ''), onclick: () => $(st.act).click() }, st.label)
+    : el('a', { class: 'do' + (first ? ' first' : ''), href: st.href, ...(st.href.startsWith('#') ? {} : { target: '_blank', rel: 'noopener' }) }, st.label)
+  $('next').replaceChildren(...[
+    el('img', { src: '/api/face?style=notionists&i=' + managerFace + '&awake=1', alt: '' }),
+    el('div', {}, el('p', { class: 'from' }, managerName + "'s report"), el('p', { class: 'now' }, report)),
+    rows.length > 0 && el('button', { type: 'button', class: 'fold-list', 'aria-expanded': String(open), onclick: () => { localStorage.setItem('kiln.reportList', open ? 'closed' : 'open'); renderNext(steps, state) } }, open ? 'Hide the list' : 'Show the ' + rows.length + ' for you'),
+    // The list stays short: the first six, and a line for the rest, which are all on the board below.
+    open && rows.length > 0 && el('ol', {}, rows.slice(0, MOST).map((st, i) => el('li', {}, el('span', { class: 'n', 'aria-hidden': 'true' }, String(i + 1)), el('span', { class: 't', title: st.text }, st.text), button(st, i === 0)))),
+    open && rows.length > MOST && el('p', { class: 'rest' }, 'And ' + (rows.length - MOST) + ' more, in the same order. Each has a You tag on its card below.')
+  ].filter(Boolean))
 }
 
 function render(state) {
   managerName = (state.team ?? []).find((m) => m.id === 'manager')?.name ?? state.managerTitle ?? 'Manager'
-  renderNext(state.next)
+  renderNext(state.next, state)
   const manyRepos = state.repos.length > 1
   const cards = cardsOf(state.features)
   const place = new Map(cards.map((c) => [c.id, c.station]))
-  document.getElementById('board').replaceChildren(...state.stations.map(({ id, title: name, about: who, empty: clear }, i) => {
-    document.documentElement.style.setProperty('--stations', state.stations.length)
+  const stations = columnsOf(state.stations)
+  document.getElementById('board').replaceChildren(...stations.map(({ id, title: name, about: who, empty: clear }, i) => {
+    document.documentElement.style.setProperty('--stations', stations.length)
     const here = cards.filter((c) => c.station === id)
     const lamp = id === 'merged' ? '' : lampOf(here)
     // Only the last column folds: it is where finished work piles up.
-    const folds = id === 'merged' && i === state.stations.length - 1
+    const folds = id === 'merged' && i === stations.length - 1
     const shut = folds && localStorage.getItem('kiln-merged-folded') === '1'
     if (folds) document.getElementById('board').classList.toggle('folded', shut)
     const fold = folds && el('button', { class: 'fold', type: 'button', 'aria-expanded': String(!shut), title: (shut ? 'Show ' : 'Hide ') + name, 'aria-label': (shut ? 'Show ' : 'Hide ') + name + ' (' + here.length + ')',
@@ -1635,7 +1730,7 @@ async function buildFirst(t) {
 function renderRunsNow(state) {
   const runs = state.runsNow ?? []
   $('going').replaceChildren(...runs.flatMap((run) => [
-    el('span', {}, 'Running: ' + run.what),
+    el('span', { class: 'dot on', 'aria-hidden': 'true' }), el('span', {}, 'Running: ' + run.what),
     el('button', { type: 'button', class: 'btn', onclick: () => { $('outtitle').textContent = 'Run output: ' + run.what; $('outtext').textContent = run.tail || 'Nothing printed yet.'; $('outbox').showModal(); $('outtext').scrollTop = $('outtext').scrollHeight } }, 'Show output'),
     el('button', { type: 'button', class: 'btn danger', onclick: async () => {
       if (!confirm('Stop this run? Agents at work are cut off. Branches they made stay as they are.')) return
@@ -1643,6 +1738,7 @@ function renderRunsNow(state) {
       if (!ok) alert(out.error)
       refresh()
     } }, 'Stop')]))
+  if (!runs.length) $('going').replaceChildren(el('span', { class: 'dot', 'aria-hidden': 'true' }), el('span', {}, 'Nothing running'))
   $('newrun').disabled = runs.some((run) => run.what.startsWith('every repo'))
   $('runall').disabled = runs.length > 0
 }
