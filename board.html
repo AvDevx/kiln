@@ -424,6 +424,11 @@
   .todo .do:hover { filter: brightness(1.25); } .todo .do.alt:hover { background: rgba(0, 0, 0, .08); filter: none; }
   .todo .do:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
   .todo.quiet { background: var(--paper-2); color: var(--ink); box-shadow: none; }
+  /* On the quiet block the ground is dark, so its buttons are light on dark. */
+  .todo.quiet .do { background: var(--paint); color: var(--paint-ink); }
+  .todo.quiet .do.alt { background: transparent; color: #e9eff5; box-shadow: inset 0 0 0 1.5px #6b7f93; }
+  .todo.quiet .do.alt:hover { background: rgba(255, 255, 255, .08); }
+  .todo.quiet .do:focus-visible { outline-color: var(--paint); }
   .todo .design-ask { margin-top: 12px; }
   .todo .design-ask textarea { display: block; width: 100%; max-width: 72ch; box-sizing: border-box; padding: 10px 12px; font: 14.5px/1.45 var(--body); color: #1c2530; background: #fffdf5; border: 1.5px solid var(--paint-ink); border-radius: 5px; resize: vertical; }
   .todo .design-ask textarea:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
