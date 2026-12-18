@@ -107,3 +107,26 @@ The one clickable design of a whole feature: every screen and state it adds. The
 ## Screen ticket
 
 A ticket that builds or changes something a person sees. It waits for its feature's design to be approved, and is then built to it. The feature's other tickets do not wait.
+
+## Proof
+
+What a pull request carries so that "ready" means something: a result for every acceptance criterion, the repo's checks as the runner ran them itself after the last commit, and what to look at first. A pull request whose proof is not complete is opened as a draft that says what is missing.
+
+## Result
+
+The team's word on one acceptance criterion: met, not met, or not checked, with how it was checked. A criterion nobody marked has no result, which is not the same as not checked.
+
+**Usage**
+What the sessions used, counted in tokens as each session reported it. The team's work, the manager, work prepared ahead, chats and the designer in the studio are counted on lines of their own.
+
+**Estimate**
+Usage priced at list price. It is not a bill: on a subscription nothing is charged per token.
+
+**Daily limit**
+An estimate for one day, set by the person. Once reached, nothing new starts; work in hand finishes its stage.
+
+**Ticket limit**
+An estimate for one ticket, set by the person. A ticket that passes it stops and is handed to the person with what it used.
+
+**Pause**
+Claude's own limit was reached. Nothing failed: the ticket is started again by itself when the limit lifts, and it is not a send-back.

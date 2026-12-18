@@ -48,6 +48,8 @@ export type Heard =
   /** A piece of writing, complete: it replaces the words heard since the last one. */
   | { type: 'said'; text: string }
   | { type: 'tool'; name: string; input: Record<string, unknown> }
+  /** What the turn used, as the session reported it when the turn ended. */
+  | { type: 'used'; usage: { in: number; out: number; cacheRead: number; cacheWrite: number }; model?: string }
 
 export interface OpenSession {
   /** Send one message and hear the answer as it comes. Resolves when the turn has ended, with what went wrong if anything did. */
@@ -118,7 +120,13 @@ const real: Sessions = {
               if (part.type === 'text' && part.text?.trim()) turn?.hear({ type: 'said', text: part.text.trim() })
               else if (part.type === 'tool_use' && part.name) turn?.hear({ type: 'tool', name: part.name, input: part.input ?? {} })
             }
-          } else if (m.type === 'result') end(m.is_error ? { error: ('result' in m && m.result) || 'The session ended with an error.' } : {})
+          } else if (m.type === 'result') {
+            const u = (m as unknown as { usage?: Record<string, number | undefined> }).usage
+            // The model that did most of the writing, where the session says which models ran.
+            const model = Object.entries((m as unknown as { modelUsage?: Record<string, { outputTokens?: number }> }).modelUsage ?? {}).sort((a, b) => (b[1].outputTokens ?? 0) - (a[1].outputTokens ?? 0))[0]?.[0]
+            if (u) turn?.hear({ type: 'used', usage: { in: u.input_tokens ?? 0, out: u.output_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0 }, ...(model ? { model } : {}) })
+            end(m.is_error ? { error: ('result' in m && m.result) || 'The session ended with an error.' } : {})
+          }
         }
         closed = true
         end({ error: errors.trim().split('\n').at(-1) || 'The session ended before it answered.' })

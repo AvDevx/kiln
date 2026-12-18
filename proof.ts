@@ -1,0 +1,156 @@
+// The proof a pull request carries: a result for every acceptance criterion, the checks as the runner ran them,
+// and what a person should look at first. Nothing here calls Claude or GitHub: it is worked out from the ticket,
+// from what the gates wrote, and from the commits.
+
+export type Result = 'met' | 'not met' | 'not checked'
+
+export interface Criterion {
+  text: string
+  /** Left out when no gate gave one. */
+  result?: Result
+  /** How it was checked: the test, the command or the picture. For "not checked", why not. */
+  how?: string
+  /** Whose word it is. */
+  by?: string
+}
+
+export interface CheckRun {
+  command: string
+  ok: boolean
+  /** The end of what it printed, when it failed. */
+  tail?: string
+}
+
+export interface Changed {
+  file: string
+  added: number
+  removed: number
+}
+
+export interface Proof {
+  criteria: Criterion[]
+  /** The repo's checks as the runner ran them after the last commit, with no agent. Left out: it has none set up. */
+  checks?: CheckRun[]
+  changed: Changed[]
+  /** Files changed outside the area the ticket named. Left out: the ticket named no file or folder. */
+  outside?: string[]
+  /** The part the reviewer would look at hardest, in the reviewer's words. */
+  riskiest?: string
+  /** What stops the pull request from being opened as ready. Empty: the proof is complete. */
+  missing: string[]
+}
+
+/** The acceptance criteria a ticket lists: its checklist items, from under an "Acceptance" heading when it has one. */
+export function criteriaOf(body: string): string[] {
+  const items = (text: string) => [...text.matchAll(/^\s*[-*] \[[ xX]\] +(.+?)\s*$/gm)].map((m) => m[1]!)
+  const under = /^#{1,6} .*acceptance.*$([\s\S]*?)(?=^#{1,6} |(?![\s\S]))/im.exec(body)?.[1]
+  const found = under ? items(under) : []
+  return found.length ? found : items(body)
+}
+
+/** The numbered list a gate is given, so its results can be matched back by number. */
+export const numbered = (criteria: string[]) => criteria.map((c, i) => `${i + 1}. ${c}`).join('\n')
+
+const RESULTS: [RegExp, Result][] = [
+  [/^(not[ -]met|failed|fails|missing|partial)/i, 'not met'],
+  [/^(not[ -]checked|not[ -]verifiable|unchecked|could not)/i, 'not checked'],
+  [/^(met|verified|pass(ed|es)?)\b/i, 'met']
+]
+
+/**
+ * Read a gate's results: one line per criterion, "number | result | how". A line that names no criterion of the
+ * ticket, or no result, is left out: the criterion then has no result, and the proof says so.
+ */
+export function resultsFrom(text: string | undefined, criteria: string[], by: string): Map<number, Criterion> {
+  const out = new Map<number, Criterion>()
+  for (const line of (text ?? '').split('\n')) {
+    const m = /^\s*(?:[-*] )?#?(\d+)[.)]?\s*\|\s*([^|]+?)\s*(?:\|\s*(.*?))?\s*$/.exec(line)
+    const n = m ? Number(m[1]) - 1 : -1
+    const result = m && RESULTS.find(([re]) => re.test(m[2]!.replace(/[*_`]/g, '').trim()))?.[1]
+    if (!m || !criteria[n] || !result) continue
+    out.set(n, { text: criteria[n]!, result, ...(m[3] ? { how: m[3] } : {}), by })
+  }
+  return out
+}
+
+/** One result per criterion from several gates' words: a failure from anyone stands, then the later gate's word. */
+export function mergeResults(criteria: string[], gates: Map<number, Criterion>[]): Criterion[] {
+  return criteria.map((text, i) => {
+    const said = gates.flatMap((g) => (g.get(i) ? [g.get(i)!] : []))
+    return said.find((s) => s.result === 'not met') ?? said.at(-1) ?? { text }
+  })
+}
+
+/** The files and folders a ticket names, as written between backticks. */
+export function areaOf(body: string): string[] {
+  const named = [...body.matchAll(/`([^`\s]+)`/g)].map((m) => m[1]!.replace(/^\.\//, '').replace(/[:#]\d+.*$/, ''))
+  return [...new Set(named.filter((p) => /^[\w@.-]+(\/[\w@.[\]-]+)+\/?$/.test(p) || /^[\w@.-]+\/$/.test(p) || /^[\w@-][\w@.-]*\.[a-z]{1,5}$/.test(p)))]
+}
+
+/**
+ * The changed files outside the area the ticket named. A file is inside when the ticket names it, names a folder
+ * above it, or names a file in the same folder; a test is inside wherever it sits. Undefined when the ticket names
+ * nothing, since there is then no area to be outside of.
+ */
+export function outsideArea(changed: string[], area: string[]): string[] | undefined {
+  if (!area.length) return undefined
+  const folders = area.map((p) => (/\.[a-z0-9]{1,5}$/i.test(p) ? p.split('/').slice(0, -1).join('/') : p.replace(/\/$/, '')))
+  const inside = (file: string) => area.includes(file) || folders.some((f) => f === '' ? !file.includes('/') : file === f || file.startsWith(`${f}/`)) || /(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[a-z]+$/i.test(file)
+  return changed.filter((f) => !inside(f))
+}
+
+/** Read `git diff --numstat`. */
+export function changedFrom(numstat: string): Changed[] {
+  return numstat.split('\n').flatMap((line) => {
+    const m = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(line)
+    return m ? [{ file: m[3]!, added: Number(m[1]) || 0, removed: Number(m[2]) || 0 }] : []
+  })
+}
+
+/** What stops a pull request from being opened as ready. The rule the runner keeps, like the gates. */
+export function missingFrom(p: Omit<Proof, 'missing'>): string[] {
+  const missing: string[] = []
+  const none = p.criteria.filter((c) => !c.result)
+  const failed = p.criteria.filter((c) => c.result === 'not met')
+  if (none.length) missing.push(`No result for ${none.length} of the ticket's ${p.criteria.length} acceptance criteria: ${none.map((c) => `"${short(c.text)}"`).join('; ')}`)
+  if (failed.length) missing.push(`Not met: ${failed.map((c) => `"${short(c.text)}"`).join('; ')}`)
+  for (const c of p.checks ?? []) if (!c.ok) missing.push(`The check \`${c.command}\` failed when the runner ran it after the last commit`)
+  return missing
+}
+
+const short = (text: string, most = 90) => (text.length > most ? `${text.slice(0, most - 1).trimEnd()}…` : text)
+const cell = (text: string) => text.replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ')
+
+/** The top of the pull request: where a person's review time should go. */
+export function lookFirst(p: Proof, more: { unchecked: string[]; boardLink?: string }): string[] {
+  const added = p.changed.reduce((n, c) => n + c.added, 0)
+  const removed = p.changed.reduce((n, c) => n + c.removed, 0)
+  const biggest = [...p.changed].sort((a, b) => b.added + b.removed - (a.added + a.removed)).slice(0, 5)
+  const notChecked = [...p.criteria.filter((c) => c.result === 'not checked').map((c) => `"${short(c.text)}"${c.how ? ` (${c.how})` : ''}`), ...more.unchecked]
+  return [
+    '## Look at this first',
+    '',
+    `- **What changed:** ${p.changed.length} file${p.changed.length === 1 ? '' : 's'}, ${added} line${added === 1 ? '' : 's'} added and ${removed} removed. Most of it: ${biggest.map((c) => `\`${c.file}\``).join(', ') || 'nothing'}.`,
+    `- **Checks:** ${!p.checks ? 'this repo has no checks set up, so none were run.' : `${p.checks.map((c) => `\`${c.command}\` ${c.ok ? 'passed' : '**failed**'}`).join(', ')}. The runner ran them itself after the last commit, with no agent.`}`,
+    `- **Not checked:** ${notChecked.length ? notChecked.join('; ') : p.criteria.length ? 'nothing: every criterion has a result.' : 'the ticket lists no acceptance criteria as a checklist, so none could be marked.'}`,
+    `- **Riskiest part:** ${p.riskiest ? cell(p.riskiest) : 'the reviewer named none.'}`,
+    `- **Outside the ticket's area:** ${p.outside === undefined ? 'the ticket names no file or folder, so this could not be worked out.' : p.outside.length ? p.outside.map((f) => `\`${f}\``).join(', ') : 'nothing. Every changed file is one the ticket names, beside one, or a test.'}`,
+    ...(more.boardLink ? [`- **Every step the team took:** ${more.boardLink} (opens on the machine that ran it only)`] : []),
+    ''
+  ]
+}
+
+/** Each acceptance criterion with its result and how it was checked. */
+export function criteriaTable(p: Proof): string[] {
+  if (!p.criteria.length) return []
+  const mark = (c: Criterion) => (c.result === 'met' ? '✅ Met' : c.result === 'not met' ? '❌ Not met' : c.result === 'not checked' ? '⚠️ Not checked' : '❔ No result')
+  return [
+    '## Acceptance criteria',
+    '',
+    '| | Criterion | Result | How it was checked |',
+    '|---|---|---|---|',
+    ...p.criteria.map((c, i) => `| ${i + 1} | ${cell(c.text)} | ${mark(c)} | ${cell(c.how ?? (c.result ? '' : 'Nobody on the team gave a result for this one.'))}${c.by ? ` _(${c.by.toLowerCase()})_` : ''} |`),
+    '',
+    ...(p.checks ?? []).filter((c) => !c.ok && c.tail).flatMap((c) => [`<details><summary>What <code>${c.command}</code> printed when it failed</summary>`, '', '```', c.tail!.slice(-3000), '```', '', '</details>', ''])
+  ]
+}

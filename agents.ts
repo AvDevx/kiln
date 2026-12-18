@@ -49,12 +49,32 @@ export interface Agents {
 // The real ones: Sandcastle, and the claude command line tool with your own login.
 // ---------------------------------------------------------------------------
 
+let asked: (usage: { in: number; out: number; cacheRead: number; cacheWrite: number }) => void = () => {}
+/** Be told what each short question to Claude used. */
+export function onAsked(tell: typeof asked): void {
+  asked = tell
+}
+/** Tell whoever listens what a question used. The stand-in calls this too. */
+export const tellAsked = (usage: Parameters<typeof asked>[0]) => asked(usage)
+
+/** The answer out of the claude command's JSON result, with its usage passed on. Output that is not that JSON is the answer as it stands. */
+export function answerOf(out: string): string {
+  try {
+    const r = JSON.parse(out) as { result?: unknown; usage?: Record<string, number> }
+    if (typeof r.result !== 'string') return out
+    if (r.usage) asked({ in: r.usage.input_tokens ?? 0, out: r.usage.output_tokens ?? 0, cacheRead: r.usage.cache_read_input_tokens ?? 0, cacheWrite: r.usage.cache_creation_input_tokens ?? 0 })
+    return r.result
+  } catch {
+    return out
+  }
+}
+
 const real: Agents = {
   ask(prompt) {
     return new Promise((resolve) => {
       // Run from an empty folder with no tools allowed: the manager only reads
       // the text it is given.
-      const child = spawn('claude', ['-p', prompt, '--model', 'sonnet', '--allowedTools', ''], { cwd: tmpdir(), stdio: ['ignore', 'pipe', 'ignore'] })
+      const child = spawn('claude', ['-p', prompt, '--model', 'sonnet', '--allowedTools', '', '--output-format', 'json'], { cwd: tmpdir(), stdio: ['ignore', 'pipe', 'ignore'] })
       let out = ''
       child.stdout.on('data', (d) => (out += String(d)))
       const timer = setTimeout(() => child.kill(), 120_000)
@@ -64,7 +84,7 @@ const real: Agents = {
       })
       child.on('exit', (code) => {
         clearTimeout(timer)
-        resolve(code === 0 ? out : undefined)
+        resolve(code === 0 ? answerOf(out) : undefined)
       })
     })
   },

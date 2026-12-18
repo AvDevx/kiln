@@ -496,6 +496,15 @@
   .studio-crumb { margin: 0 0 4px; font-size: 13px; } .studio-crumb a { color: #9cc7ff; }
   .studio-view .design-live { flex: 1; display: flex; flex-direction: column; min-height: 0; } .studio-view .design-frame { flex: 1; height: auto; min-height: 360px; }
   @media (max-width: 900px) { .studio { grid-template-columns: 1fr; height: auto; } .studio-chat { border-right: 0; border-bottom: 1px solid var(--steel); max-height: 50vh; } .studio-view .design-frame { min-height: 70vh; } }
+  .proof-sum { margin: 0 0 10px; font-weight: 700; } .proof-sum.met { color: #7ee0a1; } .proof-sum.bad { color: #ffb4a8; } .proof-sum .note { font-weight: 400; }
+  .proof-missing { margin: 0 0 12px; padding-left: 20px; color: #ffb4a8; }
+  .proof-table { width: 100%; border-collapse: collapse; margin: 0 0 6px; } .proof-table th { text-align: left; font-size: 13px; font-weight: 600; color: var(--dim, #9aa7b6); padding: 6px 10px 6px 0; border-bottom: 1px solid var(--steel); }
+  .proof-table td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--steel); vertical-align: top; overflow-wrap: anywhere; } .proof-table td:nth-child(2) { white-space: nowrap; }
+  .proof-mark { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 13px; font-weight: 600; border: 1px solid currentColor; } .proof-mark.met { color: #7ee0a1; } .proof-mark.bad { color: #ffb4a8; } .proof-mark.warn { color: #ffd479; } .proof-mark.none { color: #b9c2cc; }
+  .tk-part h3 { margin: 16px 0 8px; font-size: 15px; } .proof-checks, .proof-first { margin: 0; padding-left: 0; list-style: none; } .proof-checks li, .proof-first li { margin: 0 0 6px; } .proof-checks pre { margin: 6px 0 0; padding: 8px 10px; background: #0b1016; border-radius: 6px; overflow: auto; font-size: 12px; max-height: 220px; }
+  .usage-line { margin: 8px 0 0; padding: 0 12px; font-size: 13.5px; color: #b9c6d4; } .usage-line b { color: #fff; } .usage-line a, .usage-hold a { color: #9cc7ff; }
+  .usage-hold { margin: 8px 0 0; padding: 10px 12px; border: 1px solid #ffd479; border-radius: 8px; color: #ffe2a6; background: rgba(255, 212, 121, .08); }
+  .panel h3 { margin: 18px 0 8px; font-size: 15px; } td.num, th.num { text-align: right; }
   .design-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--steel); border-radius: 8px; background: rgba(255,255,255,.03); } .design-strip > span:first-of-type { flex: 1 1 320px; } .design-strip .row { margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
   .design-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 10px 0 8px; } .design-bar b { color: #fff; } .design-grow { flex: 1; }
   .design-versions { display: inline-flex; gap: 4px; } .design-versions button { padding: 4px 9px; border: 1px solid var(--steel); border-radius: 5px; background: none; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
@@ -690,6 +699,7 @@
 <section class="page" id="page-floor">
   <section class="next" id="next" aria-live="polite"></section>
       <div class="mgr" id="mgr"></div>
+      <div id="usage"></div>
   <div class="scroller">
     <div class="line">
       <div class="belt" aria-hidden="true"></div>
@@ -1100,7 +1110,7 @@ function renderInsights(runs, flow, nameOf, colour) {
     el('p', {}, 'Tickets the team could not finish. The reason is usually in how the ticket was written.'),
     trouble.length ? el('ul', { class: 'plain' }, trouble.map((r) => el('li', {}, pill(r), ' ', el('a', { href: '#runs' }, '#' + r.issue), ' ', r.title ?? '', el('br'), el('small', {}, r.note ?? 'No reason recorded.')))) : el('p', {}, 'None so far.'))
 
-  box.replaceChildren(tiles, time, sendBacks, calls, bad)
+  box.replaceChildren(tiles, usagePanel(lastState?.usage), time, sendBacks, calls, bad)
 }
 
 function renderRuns(runs, nameOf) {
@@ -1299,6 +1309,8 @@ async function loadSettings(data) {
     input('developers', 'Developers', 'How many tickets are built at once. 1 to 4.', data.team.developers, { number: true, min: 1, max: 4 }),
     input('sendBacks', 'Send-backs allowed', 'Times a check may send work back before the ticket is handed to you.', data.team.sendBacks, { number: true, min: 0, max: 5 }),
     input('ticketsPerRun', 'Tickets per run', 'The most tickets one run picks up.', data.team.ticketsPerRun, { number: true, min: 1, max: 20 }),
+    input('limitDaily', 'Limit for a day, in dollars', 'At list price, across the team, the manager and chats. When reached, nothing new starts and work in hand finishes its stage. Empty means no limit.', data.limits?.daily ?? '', { placeholder: 'None' }),
+    input('limitTicket', 'Limit for one ticket, in dollars', 'At list price. A ticket that passes it stops and is handed to you with what it used. Empty means no limit.', data.limits?.ticket ?? '', { placeholder: 'None' }),
     input('model', 'Model', 'Used by every agent, for example sonnet or opus.', data.model),
     input('ready', 'Label: ready for an agent', 'Tickets with this label are picked up.', data.labels.ready),
     input('handBack', 'Label: handed back to you', 'Put on tickets the team could not finish.', data.labels.handBack),
@@ -1320,7 +1332,7 @@ async function loadSettings(data) {
     }
     say('Saving…')
     const res = await fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
-      team: { developers: f.developers, sendBacks: f.sendBacks, ticketsPerRun: f.ticketsPerRun }, model: f.model, labels: { ready: f.ready, handBack: f.handBack }, managerTitle: f.managerTitle, tracker: f.tracker, names }) })
+      team: { developers: f.developers, sendBacks: f.sendBacks, ticketsPerRun: f.ticketsPerRun }, limits: { daily: f.limitDaily, ticket: f.limitTicket }, model: f.model, labels: { ready: f.ready, handBack: f.handBack }, managerTitle: f.managerTitle, tracker: f.tracker, names }) })
     const out = await res.json()
     if (!res.ok) return say(out.error, 'bad')
     await loadSettings(out)
@@ -1734,6 +1746,28 @@ const pos = { shots: 0, designs: 0 }
 const folded = new Set()
 // The clickable design. An agent wrote the page, so the frame gives it its own scripts and nothing of the board.
 let designAt = {}
+/** The proof the pull request carries: a result for each criterion, the checks as the runner ran them, and where to look first. */
+function proofPart(part, e) {
+  const p = e?.proof
+  if (!p) return null
+  const mark = (c) => (c.result === 'met' ? ['met', 'Met'] : c.result === 'not met' ? ['bad', 'Not met'] : c.result === 'not checked' ? ['warn', 'Not checked'] : ['none', 'No result'])
+  const added = p.changed.reduce((n, c) => n + c.added, 0), removed = p.changed.reduce((n, c) => n + c.removed, 0)
+  return part('The proof',
+    el('p', { class: 'proof-sum ' + (p.missing.length ? 'bad' : 'met') }, p.missing.length ? 'Not complete, so the pull request is a draft.' : 'Complete: a result for every criterion' + (p.checks ? ', and the checks pass.' : '. This repo has no checks set up.'), el('span', { class: 'note' }, ' Worked out by the runner on ' + WHEN(e.ts) + '.')),
+    p.missing.length > 0 && el('ul', { class: 'proof-missing' }, p.missing.map((m) => el('li', {}, m))),
+    p.criteria.length > 0 ? el('table', { class: 'proof-table' },
+      el('thead', {}, el('tr', {}, el('th', {}, 'What the ticket asks'), el('th', {}, 'Result'), el('th', {}, 'How it was checked'))),
+      el('tbody', {}, p.criteria.map((c) => el('tr', {}, el('td', {}, c.text), el('td', {}, el('span', { class: 'proof-mark ' + mark(c)[0] }, mark(c)[1])), el('td', {}, c.how ?? (c.result ? '' : 'Nobody on the team gave a result for this one.'), c.by && el('span', { class: 'note' }, ' (' + c.by.toLowerCase() + ')'))))))
+      : el('p', { class: 'note' }, 'The ticket lists no acceptance criteria as a checklist, so none could be marked.'),
+    el('h3', {}, 'Checks, run by the runner itself after the last commit'),
+    p.checks ? el('ul', { class: 'proof-checks' }, p.checks.map((c) => el('li', {}, el('span', { class: 'proof-mark ' + (c.ok ? 'met' : 'bad') }, c.ok ? 'Passed' : 'Failed'), ' ', el('code', {}, c.command), !c.ok && c.tail && el('pre', {}, c.tail))))
+      : el('p', { class: 'note' }, 'This repo has no checks set up, so none were run. Add them on the Repos page.'),
+    el('h3', {}, 'Look at this first'),
+    el('ul', { class: 'proof-first' },
+      el('li', {}, el('b', {}, 'What changed: '), p.changed.length + (p.changed.length === 1 ? ' file, ' : ' files, ') + added + ' added and ' + removed + ' removed.'),
+      el('li', {}, el('b', {}, 'Riskiest part: '), p.riskiest ?? 'The reviewer named none.'),
+      el('li', {}, el('b', {}, 'Outside the ticket\'s area: '), p.outside === undefined ? 'The ticket names no file or folder, so this could not be worked out.' : p.outside.length ? p.outside.join(', ') : 'Nothing. Every changed file is one the ticket names, beside one, or a test.')))
+}
 const featureOf = (repo, t) => lastState?.features.find((f) => f.tickets.some((x) => (x.repo ?? f.repo) === repo && x.number === t.number))
 function clickable(repo, t) {
   const { versions, checked } = t.design.design
@@ -1926,6 +1960,9 @@ function renderTicket() {
     }),
     t.why?.length > 0 && el('div', { class: 'check' }, el('h2', {}, 'Why it is here'), el('ul', {}, t.why.map((w) => el('li', {}, w)))),
 
+    proofPart(part, history.findLast((e) => e.kind === 'proof')),
+    usedPart(part, ticketMore?.used, lastState?.usage?.limits.ticket),
+
     history.some((e) => e.kind === 'report') && part('The report',
       el('p', { class: 'note', style: 'margin:0 0 10px' }, 'Written on ' + WHEN(history.findLast((e) => e.kind === 'report').ts) + ' by the ' + (history.findLast((e) => e.kind === 'report').role ?? 'tester').toLowerCase() + '. No code was changed, so there is no pull request.'),
       el('div', { style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, history.findLast((e) => e.kind === 'report').detail ?? '')),
@@ -1970,6 +2007,48 @@ const MOST = 6
 // How much the manager does unasked, and what she did. What is newer than the last look is counted and marked.
 const MODE_WORDS = { asked: ['Only when asked', 'She never acts on her own.'], watch: ['Watch', 'She tries a failed ticket again once when the failure was not the work, restarts a stuck agent once, and tells you when something needs you.'], build: ['Keep building', 'As Watch, and she starts the next ready ticket whenever nothing is running, up to the daily limit.'] }
 let didOpen = false
+// ---- What the factory uses: tokens first, the estimate beside them ----
+const TOK = (n) => (n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n)) + ' tokens'
+const USD = (n) => '$' + (n >= 100 ? Math.round(n) : n.toFixed(2))
+const LIST = 'at list price, not your bill'
+function renderUsage(state) {
+  const u = state.usage
+  if (!u) return $('usage').replaceChildren()
+  const t = u.today
+  const parts = [['the team', t.team], [managerName, t.manager], ['prepared ahead', t.prepare], ['chats', t.chat], ['the designer in the studio', t.design]].filter(([, l]) => l.sessions)
+  const limit = u.limits.daily ? ' Today\'s limit is ' + USD(u.limits.daily) + '.' : ' No daily limit is set.'
+  $('usage').replaceChildren(...[
+    u.hold && el('p', { class: 'usage-hold', role: 'alert' }, u.hold, ' ', !u.paused && el('a', { href: '#settings' }, 'Change the limit')),
+    el('p', { class: 'usage-line' }, el('b', {}, 'Used today: '),
+      t.all.sessions ? TOK(t.all.tokens) + ', about ' + USD(t.all.dollars) + ' ' + LIST + '.' : 'nothing yet.',
+      parts.length > 1 && ' ' + parts.map(([who, l]) => who + ' ' + USD(l.dollars)).join(', ') + '.',
+      limit, ' ', el('a', { href: '#insights' }, 'More'))
+  ].filter(Boolean))
+}
+function usagePanel(u) {
+  if (!u || !u.roles.length) return el('section', { class: 'panel' }, el('h2', {}, 'Usage'), el('p', { class: 'lede' }, 'No session has reported its usage yet. It shows here after the next run.'))
+  const row = (name, l) => el('tr', {}, el('td', {}, name), el('td', { class: 'num' }, String(l.sessions)), el('td', { class: 'num' }, TOK(l.tokens)), el('td', { class: 'num' }, USD(l.dollars)))
+  const head = (first) => el('thead', {}, el('tr', {}, el('th', {}, first), el('th', { class: 'num' }, 'Sessions'), el('th', { class: 'num' }, 'Tokens'), el('th', { class: 'num' }, 'Estimate')))
+  const all = u.sendBacks.dollars + u.firstRounds.dollars
+  return el('section', { class: 'panel' }, el('h2', {}, 'Usage'),
+    el('p', { class: 'lede' }, 'Tokens are what the sessions reported. The estimate is ' + LIST + ': on a subscription nothing is charged per token, and nothing reports how much of your plan is left.'),
+    el('h3', {}, 'By role, since the log began'),
+    el('table', { class: 'stages' }, head('Who'), el('tbody', {}, u.roles.map((r) => row(r.role, r.line)))),
+    el('h3', {}, 'What being sent back costs'),
+    el('p', {}, u.sendBacks.sessions ? 'Rounds after the first used ' + TOK(u.sendBacks.tokens) + ', about ' + USD(u.sendBacks.dollars) + ': ' + Math.round((u.sendBacks.dollars / all) * 100) + '% of what the team used.' : 'Nothing yet: no work has been sent back since usage was recorded.'),
+    el('h3', {}, 'By day'),
+    el('table', { class: 'stages' }, el('thead', {}, el('tr', {}, el('th', {}, 'Day'), el('th', { class: 'num' }, 'Team'), el('th', { class: 'num' }, 'Overhead'), el('th', { class: 'num' }, 'Tokens'), el('th', { class: 'num' }, 'Estimate'))),
+      el('tbody', {}, u.days.map((d) => el('tr', {}, el('td', {}, d.day), el('td', { class: 'num' }, USD(d.team.dollars)), el('td', { class: 'num' }, USD(d.overhead.dollars)), el('td', { class: 'num' }, TOK(d.all.tokens)), el('td', { class: 'num' }, USD(d.all.dollars)))))))
+}
+/** What one ticket used, stage by stage. */
+function usedPart(part, used, limit) {
+  if (!used?.all.sessions) return null
+  return part('What it used',
+    el('p', { style: 'margin:0 0 10px' }, el('b', {}, TOK(used.all.tokens)), ', about ' + USD(used.all.dollars) + ' ' + LIST + ', over ' + used.all.sessions + (used.all.sessions === 1 ? ' session.' : ' sessions.') + (limit ? ' The limit for one ticket is ' + USD(limit) + '.' : '')),
+    el('table', { class: 'proof-table' }, el('thead', {}, el('tr', {}, el('th', {}, 'Who'), el('th', {}, 'Tokens'), el('th', {}, 'Estimate'))),
+      el('tbody', {}, used.stages.map((s) => el('tr', {}, el('td', {}, s.role + (s.round > 1 ? ', round ' + s.round : '')), el('td', {}, TOK(s.line.tokens)), el('td', {}, USD(s.line.dollars)))))))
+}
+
 function renderManager(state) {
   const m = state.manager
   if (!m) return $('mgr').replaceChildren()
@@ -1996,6 +2075,7 @@ function renderManager(state) {
 
 function renderNext(steps, state) {
   renderManager(state)
+  renderUsage(state)
   const [now] = steps ?? []
   if (!now) return $('next').replaceChildren()
   const tickets = state.features.flatMap((f) => f.tickets)

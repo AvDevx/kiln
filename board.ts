@@ -20,9 +20,10 @@ import { faceSvg, tileOf } from './faces.ts'
 import { clearOldSteps, masked, designReview, eventsSize, isAlive, lastStep, readEvents, readSteps, record, saveDesignReview, saying, STATE_FILES, type FactoryEvent } from './state.ts'
 import { statusOf, type Facts, type Status } from './status.ts'
 import { docsWaiting, inspectFolder, jobFor, openDocsPr, setUp } from './onboard.ts'
+import { dailyStop, figures, pausedUntil, ticketFigures } from './cost.ts'
 import { designHold, featureDesigns, featureDir, featureReview, linkedTickets } from './studio.ts'
 import { github as gh, type GqlIssue, type GqlPr } from './github.ts'
-import { answerAsk, answerFeatureDesign, onFeatureVersion, onStudioVersion, useBoard, closeGrill, editProposal, getGrill, listGrills, loadGrills, onGrillChange, openChat, publishProposal, replyGrill, startGrill, stopGrill } from './grill.ts'
+import { answerAsk, answerFeatureDesign, onFeatureVersion, onUsed, onStudioVersion, useBoard, closeGrill, editProposal, getGrill, listGrills, loadGrills, onGrillChange, openChat, publishProposal, replyGrill, startGrill, stopGrill } from './grill.ts'
 import { choreBlocking, chores, setChore } from './proposal.ts'
 import { canStart, dequeue, enqueue, queued, toFront, type Queued } from './queue.ts'
 import type { Board } from './controls.ts'
@@ -86,6 +87,8 @@ function shotsOf(key: string, issue: number, root = SHOTS_DIR): Shots | undefine
 }
 
 interface Ticket {
+  /** What its sessions have used so far: tokens, and the estimate at list price. */
+  used?: { tokens: number; dollars: number }
   number: number
   title: string
   url: string
@@ -742,6 +745,7 @@ function settings(): object {
     live: { gateway: live?.gateway ?? '', use: (live?.use ?? []).join(' '), rules: live?.rules ?? '', needs: (live?.needs ?? []).map((n) => `${n.name} | ${n.url} | ${n.path}`).join('\n'), repos: live?.repos ?? [], user: liveLogin()?.KILN_LIVE_USER ?? '', loginSet: Boolean(liveLogin()) },
     file: 'kiln.config.json',
     team: config.team,
+    limits: config.limits ?? {},
     model: config.model,
     labels: config.labels,
     managerTitle: config.titles?.manager ?? '',
@@ -804,7 +808,12 @@ async function saveSettings(body: Record<string, unknown>): Promise<string | und
   const pickedConnector = String(body.tracker ?? '').trim()
   if (pickedConnector && pickedConnector !== tracker()?.connector && !(await connectorList()).some((c) => c.connector === pickedConnector && c.connected)) return `"${pickedConnector}" is not a connected connector on your Claude account. Connect it first (claude.ai > Settings > Connectors).`
   const raw = JSON.parse(readFileSync(CONFIG_FILE, 'utf8')) as Record<string, unknown>
-  const next = { team: { developers, sendBacks, ticketsPerRun }, model, labels: { ready, handBack, priority: config.labels.priority || 'priority' }, names, titles: title ? { manager: title } : {} }
+  // The two limits, in dollars at list price. Empty or 0 means none.
+  const lim = (body.limits ?? config.limits ?? {}) as Record<string, unknown>
+  const dollars = (v: unknown) => (v === undefined || v === '' || Number(v) === 0 ? 0 : Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) <= 100_000 ? Math.round(Number(v) * 100) / 100 : undefined)
+  if (dollars(lim.daily) === undefined || dollars(lim.ticket) === undefined) return 'A limit is an amount in dollars, or empty for none.'
+  const limits = { ...(dollars(lim.daily) ? { daily: dollars(lim.daily)! } : {}), ...(dollars(lim.ticket) ? { ticket: dollars(lim.ticket)! } : {}) }
+  const next = { limits, team: { developers, sendBacks, ticketsPerRun }, model, labels: { ready, handBack, priority: config.labels.priority || 'priority' }, names, titles: title ? { manager: title } : {} }
   Object.assign(raw, next)
   writeFileSync(CONFIG_FILE, `${JSON.stringify(raw, null, 2)}\n`)
   Object.assign(config, next)
@@ -1193,7 +1202,12 @@ async function snapshot(): Promise<string> {
   giveStatuses(all, features)
   const team = roster(events, features, runsNow().length > 0)
   giveSteps(team, features)
-  const body = JSON.stringify({ manager: managerNow(all), happening: happening(all, team), lastEvent: all.length, next: nextSteps(features, busyNow), runsNow: runsNow(), ticketsPerRun: config.team.ticketsPerRun, generatedAt: new Date().toISOString(), me, forYou: chores(), queue: queued().map((q) => ({ id: q.id, what: q.what, at: q.at })), repos: Object.keys(repos), features, team, managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
+  // What each ticket has used so far, for its card and its page.
+  for (const f of features) for (const t of f.tickets) {
+    const used = ticketFigures(all, t.repo ?? f.repo, t.number, config.model).all
+    if (used.sessions) t.used = { tokens: used.tokens, dollars: Math.round(used.dollars * 100) / 100 }
+  }
+  const body = JSON.stringify({ usage: { ...figures(all, config.model), limits: config.limits ?? {}, hold: holdNow(all), paused: pausedUntil(all) }, manager: managerNow(all), happening: happening(all, team), lastEvent: all.length, next: nextSteps(features, busyNow), runsNow: runsNow(), ticketsPerRun: config.team.ticketsPerRun, generatedAt: new Date().toISOString(), me, forYou: chores(), queue: queued().map((q) => ({ id: q.id, what: q.what, at: q.at })), repos: Object.keys(repos), features, team, managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
   // Turned away for asking too often: keep what was last read on screen and leave GitHub alone for a minute.
   if (errors.some((e) => /limiting requests/.test(e))) {
     quietUntil = Date.now() + 60_000
@@ -1340,6 +1354,9 @@ function startRun(body: Record<string, unknown>, turn = false): { error: string 
   const say = again ? String(body.say ?? '').trim().slice(0, 4000) : ''
   const by = typeof body.by === 'string' && body.by ? body.by.slice(0, 60) : undefined
   const show = body.show === true && Boolean(issue)
+  // Today's limit, or Claude's own: nothing new starts, and the board says why. A restart after a pause is let through at its time.
+  const hold = holdNow(readEvents())
+  if (hold) return { error: hold }
   if (show && !repos[repo]?.browser) return { error: `${repo} is not set up with a browser, so there is no screen to show.` }
   const everything = body.everything === true && !repo && !issue
   const args = everything ? ['--everything'] : [...(repo ? [repo] : []), ...(max ? ['--max', String(max)] : []), ...(issue ? ['--issue', String(issue)] : []), ...(again ? ['--again'] : []), ...(back ? ['--from', back.id] : []), ...(show ? ['--show'] : []), ...(!show && body.retry === true ? ['--retry'] : [])]
@@ -1476,6 +1493,14 @@ const managerBoard: Board = {
 useBoard(managerBoard)
 // A version made in the studio is written into the designer's note, so the developer and the tester read what
 // changed, and into the log.
+// What every conversation uses is kept, so the manager's own cost and the chats' are lines of their own.
+onUsed((what, g, usage, model) => record({ repo: g.repo ?? (g.about && 'repo' in g.about ? g.about.repo : undefined) ?? Object.keys(repos)[0] ?? '', kind: 'used', what, by: what === 'manager' ? 'manager' : 'agent', usage, ...(model ? { model } : {}), detail: g.card }))
+/** Why nothing new may start right now, if anything stops it. */
+function holdNow(events: FactoryEvent[]): string | undefined {
+  const until = pausedUntil(events)
+  if (until) return `Claude's own limit was reached, so the factory is paused. It starts again by itself at ${new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. Nothing failed.`
+  return dailyStop(events, config.limits ?? {}, config.model)
+}
 onFeatureVersion((id, version) => {
   const review = featureReview(id)
   record({ repo: linkedTickets(id)[0]?.repo ?? getGrill(id)?.repo ?? Object.keys(repos)[0] ?? '', kind: 'action', by: 'person', detail: version === 1 ? `the designer drew the design for "${review?.title}"` : `made version ${version} of the design for "${review?.title}" with the designer` })
@@ -1622,7 +1647,8 @@ async function lookAround(): Promise<void> {
       idle: runsNow().length === 0 && queued().length === 0,
       ready: [...new Set(tickets.filter(({ t }) => t.stage === 'queued').map((x) => x.repo))],
       waiting: tickets.filter(({ t }) => t.stage === 'needs-you').map(({ t, repo }) => ({ key: `${repo}#${t.number}`, since: events.findLast((e) => e.repo === repo && e.issue === t.number)?.ts ?? new Date().toISOString(), text: `#${t.number} "${t.title}" (${t.label ?? 'needs you'})` })),
-      remindAfterMs: REMIND_AFTER_MS
+      remindAfterMs: REMIND_AFTER_MS,
+      ...(holdNow(events) ? { hold: holdNow(events)! } : {})
     })
     if (JSON.stringify(m) !== before) remember()
     const by = `${named('manager', 0) ?? 'the manager'}, unasked`
@@ -1690,7 +1716,7 @@ createServer(async (req, res) => {
       const repo = repos[key]
       if (!own(req) || !repo || !Number.isInteger(number) || number < 1) return void res.writeHead(404, { 'content-type': 'application/json' }).end('{"error":"No such ticket."}')
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-      res.end(JSON.stringify({ pr: await prText(repo.github, number), history: readEvents().filter((e) => e.repo === key && e.issue === number && e.kind !== 'stage' && e.kind !== 'shipping' && !LIVE_ONLY.has(e.kind)).map((e) => ({ ts: e.ts, kind: e.kind, role: e.role, round: e.round, verdict: e.verdict, why: e.why, detail: e.detail, ms: e.ms })) }))
+      res.end(JSON.stringify({ pr: await prText(repo.github, number), history: readEvents().filter((e) => e.repo === key && e.issue === number && e.kind !== 'stage' && e.kind !== 'shipping' && !LIVE_ONLY.has(e.kind)).map((e) => ({ ts: e.ts, kind: e.kind, role: e.role, round: e.round, verdict: e.verdict, why: e.why, detail: e.detail, ms: e.ms, ...(e.proof ? { proof: e.proof } : {}) })), used: ticketFigures(readEvents(), key, number, config.model) }))
     } else if (url.pathname === '/api/events' && req.method === 'GET') {
       // One open connection per page. Each time the log grows the page is told, with the number of the last event.
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })

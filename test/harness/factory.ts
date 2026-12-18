@@ -88,7 +88,7 @@ export interface Factory {
   cleanup(): void
 }
 
-export function makeFactory(setup: { issues: FakeIssue[]; stages?: AgentScript['stages']; manager?: string }): Factory {
+export function makeFactory(setup: { issues: FakeIssue[]; stages?: AgentScript['stages']; manager?: string; checks?: string[]; limits?: { daily?: number; ticket?: number }; managerUsage?: AgentScript['managerUsage'] }): Factory {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kiln-test-')))
   const home = join(dir, 'home')
   const repoPath = join(dir, 'repo')
@@ -122,8 +122,8 @@ export function makeFactory(setup: { issues: FakeIssue[]; stages?: AgentScript['
   // Kiln's home: the config, an agent credential that opens nothing, and no tracker.
   mkdirSync(home, { recursive: true })
   mkdirSync(join(dir, 'tmp'))
-  json(join(home, 'kiln.config.json'), CONFIG)
-  json(join(home, 'kiln.local.json'), { tracker: null, repos: { [REPO_KEY]: { github: REPO, path: repoPath, baseBranch: BASE } } })
+  json(join(home, 'kiln.config.json'), setup.limits ? { ...CONFIG, limits: setup.limits } : CONFIG)
+  json(join(home, 'kiln.local.json'), { tracker: null, repos: { [REPO_KEY]: { github: REPO, path: repoPath, baseBranch: BASE, ...(setup.checks ? { checks: setup.checks } : {}) } } })
   writeFileSync(join(home, '.env'), 'CLAUDE_CODE_OAUTH_TOKEN=not-a-real-token-for-tests\n')
 
   // The repo: one commit on the base branch, pushed to a bare repo that stands in for GitHub's copy.
@@ -144,7 +144,7 @@ export function makeFactory(setup: { issues: FakeIssue[]; stages?: AgentScript['
   }
 
   json(join(dir, 'github.json'), { login: ME, repos: { [REPO]: { issues: setup.issues, pulls: [] } }, writes: [] } satisfies FakeGitHubState)
-  json(join(dir, 'agents.json'), { manager: setup.manager, stages: setup.stages ?? {} } satisfies AgentScript)
+  json(join(dir, 'agents.json'), { manager: setup.manager, stages: setup.stages ?? {}, ...(setup.managerUsage ? { managerUsage: setup.managerUsage } : {}) } satisfies AgentScript)
 
   const github = () => read<FakeGitHubState>(join(dir, 'github.json'), { login: ME, repos: {}, writes: [] })
   return {

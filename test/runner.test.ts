@@ -374,3 +374,109 @@ test('a feature whose design you skipped is built with no design at all', () => 
   expect(factory.repo().pulls).toHaveLength(1)
   expect(factory.agents().runs.some((r) => r.stage === 'ui')).toBe(false)
 })
+
+// ---- Proof: what a pull request must carry before it is opened as ready ----
+
+const CRITERIA = 'Add a delivery charge to `src/basket.ts`.\n\n## Acceptance criteria\n\n- [ ] The basket shows a delivery row\n- [ ] Orders of 50 or more have free delivery\n'
+const withCriteria = (n: number) => ({ ...readyTicket(n), body: CRITERIA })
+const proofOf = (f: Factory, issue = 1) => f.events().findLast((e) => e.issue === issue && e.kind === 'proof')?.proof
+
+test('with a result for every criterion and checks that pass when the runner runs them, the pull request is ready and says so at the top', () => {
+  factory = makeFactory({ issues: [withCriteria(1)], checks: ['true'], stages: { ...everyonePasses(), review: { verdict: 'pass', findings: 'Reads well.', criteria: '1 | met | basket.ts:14', riskiest: 'The rounding.' }, test: { verdict: 'pass', findings: 'Held.', criteria: '1 | met | bun test "delivery row"\n2 | not checked | needs an order of 50' } } })
+
+  factory.run()
+
+  const pull = factory.repo().pulls[0]!
+  expect(pull.draft).toBe(false)
+  expect(factory.agents().checked).toBe(1)
+  expect(proofOf(factory)).toMatchObject({ missing: [], checks: [{ command: 'true', ok: true }], riskiest: 'The rounding.', criteria: [{ result: 'met', by: 'Tester' }, { result: 'not checked', how: 'needs an order of 50' }] })
+  expect(pull.body).toContain('## Look at this first')
+  expect(pull.body).toContain('`true` passed. The runner ran them itself after the last commit, with no agent.')
+  expect(pull.body).toContain('| 1 | The basket shows a delivery row | ✅ Met | bun test "delivery row" _(tester)_ |')
+  expect(pull.body).toContain('**Riskiest part:** The rounding.')
+  // The scripted developer's file is not one the ticket named, nor beside one.
+  expect(pull.body).toContain("**Outside the ticket's area:** `build-1.txt`")
+})
+
+test('a criterion nobody gave a result for makes the pull request a draft that says which one', () => {
+  factory = makeFactory({ issues: [withCriteria(1)], stages: { ...everyonePasses(), test: { verdict: 'pass', findings: 'Held.', criteria: '1 | met | ran it' } } })
+
+  factory.run()
+
+  const { pulls, issues } = factory.repo()
+  expect(pulls[0]!.draft).toBe(true)
+  expect(pulls[0]!.body).toContain('No result for 1 of the ticket\'s 2 acceptance criteria: "Orders of 50 or more have free delivery"')
+  expect(pulls[0]!.body).toContain('❔ No result')
+  expect(issues[0]!.labels).toContain(HAND_BACK)
+})
+
+test('checks that fail when the runner runs them make a draft, whatever the agents said', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], checks: ['true', 'echo two tests failed; false'], stages: everyonePasses() })
+
+  factory.run()
+
+  const pull = factory.repo().pulls[0]!
+  expect(pull.draft).toBe(true)
+  expect(pull.body).toContain('The check `echo two tests failed; false` failed when the runner ran it after the last commit')
+  expect(pull.body).toContain('two tests failed')
+  expect(proofOf(factory)!.checks).toMatchObject([{ ok: true }, { ok: false, tail: 'two tests failed' }])
+  // What the runner's checks printed is not left in the work.
+  expect(factory.pushedBranches()).toContain('agent/issue-1')
+})
+
+// ---- Cost: what was used is recorded, and the limits stop work ----
+
+const BIG = { in: 1_000_000, out: 0 }
+const everyoneUses = () => Object.fromEntries(Object.entries(everyonePasses()).map(([stage, step]) => [stage, { ...(step as object), usage: BIG }]))
+
+test('each session’s usage is kept with its stage, and the manager’s own on a line of its own', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: everyoneUses(), managerUsage: { in: 2000, out: 100, cacheRead: 0, cacheWrite: 0 } })
+
+  factory.run()
+
+  const events = factory.events()
+  expect(events.filter((e) => e.kind === 'staged' && e.issue === 1).every((e) => e.usage?.in === 1_000_000)).toBe(true)
+  expect(events.find((e) => e.kind === 'used')).toMatchObject({ what: 'manager', usage: { in: 2000, out: 100 } })
+})
+
+test('past the daily limit nothing new starts: the ticket in hand is finished and the next is left, with the reason', () => {
+  factory = makeFactory({ issues: [readyTicket(1), readyTicket(2)], stages: everyoneUses(), limits: { daily: 3 } })
+
+  const run = factory.run()
+
+  expect(factory.repo().pulls.map((p) => p.head)).toEqual(['agent/issue-1'])
+  expect(run.output).toContain("leave #2: Today's limit is reached")
+  expect(factory.events().findLast((e) => e.issue === 2)).toMatchObject({ kind: 'skipped' })
+  expect(factory.agents().runs.some((r) => r.branch === 'agent/issue-2')).toBe(false)
+})
+
+test('a ticket that passes the per-ticket limit stops before its next session and is handed to the person with what it used', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: everyoneUses(), limits: { ticket: 5 } })
+
+  factory.run()
+
+  const { issues, pulls } = factory.repo()
+  expect(pulls).toHaveLength(0)
+  expect(issues[0]!.labels).toContain(HAND_BACK)
+  expect(issues[0]!.comments.at(-1)!.body).toContain('This ticket passed its limit: about $6.00 used at list price')
+  const last = factory.events().findLast((e) => e.issue === 1)!
+  expect(last).toMatchObject({ kind: 'handback' })
+  // Three sessions at $2 each reach $6; the fourth never starts.
+  expect(factory.agents().runs).toHaveLength(3)
+})
+
+test('Claude’s own limit is a pause with the time it lifts: not a failure, and the ticket is not handed back', () => {
+  factory = makeFactory({ issues: [readyTicket(1), readyTicket(2)], stages: { ...everyonePasses(), build: { fail: 'Claude AI usage limit reached|1900000000' } } })
+
+  const run = factory.run()
+
+  const events = factory.events()
+  expect(events.find((e) => e.kind === 'paused')).toMatchObject({ issue: 1, until: new Date(1900000000_000).toISOString() })
+  expect(events.some((e) => e.kind === 'failed' || e.kind === 'handback')).toBe(false)
+  expect(run.code).toBe(0)
+  const { issues } = factory.repo()
+  expect(issues[0]!.labels).toContain(READY)
+  // Nothing else is started while it holds.
+  expect(factory.agents().runs.some((r) => r.branch === 'agent/issue-2')).toBe(false)
+  expect(run.output).toContain("leave #2: Claude's own limit was reached")
+})

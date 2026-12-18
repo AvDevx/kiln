@@ -5,7 +5,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Agents } from '../agents.ts'
+import { tellAsked, type Agents } from '../agents.ts'
 
 /** What a scripted agent does in one session. Each text is printed in the output tag the role prompts ask for. */
 export interface Step {
@@ -18,6 +18,10 @@ export interface Step {
   /** A gate's verdict. */
   verdict?: 'pass' | 'changes' | 'unchecked'
   findings?: string
+  /** A gate's result for each acceptance criterion, a line each: "1 | met | how". */
+  criteria?: string
+  /** The reviewer's riskiest part. */
+  riskiest?: string
   /** Say it cannot go on, and why. */
   blocked?: string
   /** Tool calls the agent makes before it answers, as the runner hears of them while it works. */
@@ -26,11 +30,15 @@ export interface Step {
   pace?: number
   /** The session itself fails: the run rejects with this message. */
   fail?: string
+  /** What the session reports it used, as the real one does when it ends. */
+  usage?: { in: number; out: number; cacheRead?: number; cacheWrite?: number }
   /** The designer writes this clickable page into the folder it was given. */
   design?: string
 }
 
 export interface AgentScript {
+  /** What each question to the manager reports it used. */
+  managerUsage?: { in: number; out: number; cacheRead: number; cacheWrite: number }
   /** The manager's answer to every question, as it would print it. Left out: it asks for the whole team. */
   manager?: string
   /** By stage id. A list is one step per time the stage runs; the last one is repeated. */
@@ -44,6 +52,8 @@ export interface AgentLog {
   /** `installed`: the repo's packages were installed for it. `reused`: it took over a working copy kept from before. */
   sandboxes: { branch: string; baseBranch?: string; installed: boolean; reused: boolean }[]
   /** Every agent session that was run, in order. */
+  /** How many times the runner ran the repo's checks itself, with no agent. */
+  checked?: number
   /** `design`: the design folder the session was given to read. `featureNote`: it was told of its feature's approved design. */
   runs: { name: string; stage: string; branch: string; resumed?: string; design?: string; featureNote?: boolean }[]
 }
@@ -62,6 +72,7 @@ export function fakeAgents(scriptFile: string, logFile: string): Agents {
     async ask() {
       log.asked++
       save()
+      if (script.managerUsage) tellAsked(script.managerUsage)
       return script.manager ?? '{"check": false, "why": "The scripted manager put the whole team on it."}'
     },
 
@@ -80,6 +91,14 @@ export function fakeAgents(scriptFile: string, logFile: string): Agents {
       // As Sandcastle does: a working copy left on disk for the branch is used as it was left.
       const reused = existsSync(worktreePath)
       if (!reused) git(exists ? ['worktree', 'add', '--quiet', worktreePath, branch] : ['worktree', 'add', '--quiet', '-b', branch, worktreePath, options.baseBranch ?? 'HEAD'])
+      // The runner's own run of the checks is a plain command in the working copy, with no agent: run it for real.
+      const hook = options.hooks?.sandbox?.onSandboxReady?.[0]?.command ?? ''
+      if (hook.includes('KILN-STEP')) {
+        execFileSync('sh', ['-c', hook], { cwd: worktreePath, stdio: 'ignore' })
+        log.checked = (log.checked ?? 0) + 1
+        save()
+        return { worktreePath, async run() { throw new Error('No agent runs in the sandbox that runs the checks.') }, async close() {} }
+      }
       log.sandboxes.push({ branch, baseBranch: options.baseBranch, installed: Boolean(options.hooks?.sandbox?.onSandboxReady?.length), reused })
       save()
 
@@ -113,7 +132,8 @@ export function fakeAgents(scriptFile: string, logFile: string): Agents {
             git(['commit', '--quiet', '-m', `${name}: scripted work`], worktreePath)
             commits.push({ sha: git(['rev-parse', 'HEAD'], worktreePath) })
           }
-          const stdout = [...tag('note', step.note), ...tag('summary', step.summary), ...tag('verdict', step.verdict), ...tag('findings', step.findings), ...tag('blocked', step.blocked)].join('\n')
+          if (step.usage && run.logging?.type === 'file') run.logging.onAgentStreamEvent?.({ type: 'raw', line: JSON.stringify({ type: 'result', usage: { input_tokens: step.usage.in, output_tokens: step.usage.out, cache_read_input_tokens: step.usage.cacheRead ?? 0, cache_creation_input_tokens: step.usage.cacheWrite ?? 0 } }), iteration: 1, timestamp: new Date() } as never)
+          const stdout = [...tag('note', step.note), ...tag('summary', step.summary), ...tag('verdict', step.verdict), ...tag('findings', step.findings), ...tag('criteria', step.criteria), ...tag('riskiest', step.riskiest), ...tag('blocked', step.blocked)].join('\n')
           return { stdout, commits, sessionId: `session-of-${name}` }
         },
         async close() {

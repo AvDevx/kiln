@@ -112,6 +112,23 @@ Findings, each quoting the ticket line. Then each acceptance criterion with met,
 **Totals:** findings per axis and the worst one within each axis. Do not pick a winner across axes.
 </findings>
 
+After your findings, two more blocks, which the factory reads to build the top of the pull request.
+
+The ticket's acceptance criteria, numbered by the factory:
+
+{{CRITERIA}}
+
+One line for each, by its number: `met`, `not met` or `not checked`, then what in the diff shows it. Mark `met` only what you can point to. A criterion you leave out is shown as having no result.
+
+<criteria>
+1 | met | src/basket.ts:14 adds the delivery line
+</criteria>
+
+And the one part of this change a person should look at hardest, in a sentence or two: where a mistake would cost most, or where you are least sure. Name the file.
+
+<riskiest>
+src/basket.ts: the rounding in total() changes for every order, and only two amounts are tested.
+</riskiest>
 <merge-danger>
 **Door:** one-way or two-way. A change that is cheap to roll back is a two-way door; destructive or hard-to-reverse changes are one-way.
 

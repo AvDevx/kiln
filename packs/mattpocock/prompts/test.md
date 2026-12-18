@@ -120,6 +120,16 @@ With `unchecked`, open your findings with the list of what a person must check, 
 **Checks:** each command and its result.
 </findings>
 
+After your findings, one more block, which the factory reads line by line to mark each criterion on the pull request. The ticket's acceptance criteria, numbered by the factory:
+
+{{CRITERIA}}
+
+One line for each, by its number: the result (`met`, `not met` or `not checked`), then how you checked it: the test and the command, or the picture. For `not checked`, say why you could not. A criterion you leave out is shown to the person as having no result, and the pull request is then not opened as ready.
+
+<criteria>
+1 | met | test/basket.test.ts "adds delivery", `bun test`
+2 | not checked | needs a real card reader
+</criteria>
 Then output:
 
 <promise>COMPLETE</promise>

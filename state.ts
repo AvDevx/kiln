@@ -7,6 +7,8 @@ import { KILN_HOME } from './home.ts'
 
 const FILE = join(KILN_HOME, 'state', 'events.jsonl')
 
+import type { Proof } from './proof.ts'
+
 export type EventKind =
   | 'grilling' // a grilling session is open for a card
   | 'grilled' // that session ended
@@ -17,6 +19,9 @@ export type EventKind =
   | 'pr' // pull request opened; detail is its URL
   | 'assigned' // the manager decided who does a ticket that was labelled for a person; verdict is 'team' or 'person', detail is why
   | 'report' // a check-only ticket was checked and no code changed; detail is the written report
+  | 'used' // usage outside a ticket's stages: what says whose (manager, prepare, chat, design)
+  | 'paused' // the plan's own limit was hit; until is when it lifts. Not a failure, and not a send-back
+  | 'proof' // what the pull request's evidence came to: each criterion's result, the checks as the runner ran them
   | 'design' // the UI designer drew the ticket and it waits for a person to approve it
   | 'handback' // the team gave up; detail is the reason
   | 'merged' // the ticket's pull request was merged and the ticket closed
@@ -47,6 +52,12 @@ export interface FactoryEvent {
   act?: boolean
   /** For 'failed' and 'fallback': the error in full. */
   error?: string
+  /** For 'paused': when the plan's limit lifts. */
+  until?: string
+  /** For 'staged' and 'used': the model that ran, when it is known. */
+  model?: string
+  /** For 'proof': the evidence itself. */
+  proof?: Proof
   /** For 'staged': the tokens the session used, as it reported them. */
   usage?: { in: number; out: number; cacheRead: number; cacheWrite: number }
   repo: string

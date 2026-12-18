@@ -19,6 +19,8 @@
 
 import { execFileSync, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { areaOf, changedFrom, criteriaOf, criteriaTable, lookFirst, mergeResults, missingFrom, numbered, outsideArea, resultsFrom, type CheckRun, type Criterion, type Proof } from './proof.ts'
+import { dailyStop, pausedUntil, planLimit, ticketStop } from './cost.ts'
 import { DESIGN_MAX, designHold, featureDesignFor, takeVersion, versionsIn } from './studio.ts'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -28,7 +30,7 @@ import { allRepos, repos, trackerOn, config, MANAGER_TITLE, flow, flowProblems, 
 import { KILN_HOME } from './home.ts'
 import { assignTicket, Desk, planTicket, type TicketPlan } from './manager.ts'
 import { createHash } from 'node:crypto'
-import { agents } from './agents.ts'
+import { agents, onAsked } from './agents.ts'
 import { cardOf, updateTracker, type TrackerGoal } from './tracker.ts'
 import { beginRun, designReview, readEvents, readSteps, record, recordStep, saidEnough, saveDesignReview, saySoFar, type FactoryEvent } from './state.ts'
 import { borrow, ensureUp, gatewayUp, holdAddress, liveFor, liveLogin, liveNote, restoreAll } from './live.ts'
@@ -40,6 +42,12 @@ const AGENT_KEYS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']
 /** How many tickets are worked on at once: one per developer. */
 const PARALLEL = config.team.developers
 const MAX_SEND_BACKS = config.team.sendBacks
+const LIMITS = config.limits ?? {}
+/** A ticket that passed its limit: it stops where it is and goes to the person. Not a failure of the work. */
+class OverLimit extends Error {}
+/** Whose question to Claude is being asked: the manager's on a ticket being built, or one prepared ahead of a click. */
+let askingAs: 'manager' | 'prepare' = 'manager'
+onAsked((usage) => record({ repo: args.repoKey ?? Object.keys(repos)[0] ?? '', kind: 'used', what: askingAs, by: 'manager', usage, model: 'sonnet' }))
 
 // ---------------------------------------------------------------------------
 // Arguments
@@ -227,6 +235,7 @@ async function prepareAhead(repoKey: string, repo: RepoConfig, me: string): Prom
     }
     if (!plannedAhead(repoKey, issue)) {
       console.log(`  preparing #${issue.number} ${issue.title}: the manager's plan`)
+      askingAs = 'prepare'
       const plan = await askForPlan(repoKey, repo, issue, ticketContext(repo, issue).parentSpec)
       // A plan she could not be reached for is not kept: she is asked again when the ticket is built.
       if (!plan.unreached) {
@@ -565,6 +574,8 @@ function syncMerged(repoKey: string, repo: RepoConfig, dryRun: boolean): void {
 
 /** What the install prints is kept in the working copy while it runs, so the board can show it as it goes. Never committed. */
 const INSTALL_FILES = ['.kiln-install.log', '.kiln-install.code']
+/** Where the runner's own run of the checks writes what they printed. Never committed. */
+const CHECKS_LOG = '.kiln-checks.log'
 /** Run the install so that its output is also written to a file, and it still fails when the install fails. */
 const showing = (install: string) => (install.trim() ? `{ { ${install} ; } ; echo $? > ${INSTALL_FILES[1]} ; } 2>&1 | tee ${INSTALL_FILES[0]} ; [ "$(cat ${INSTALL_FILES[1]})" = 0 ]` : install)
 
@@ -575,7 +586,7 @@ function ensureIgnored(repo: RepoConfig): void {
   const file = exclude.startsWith('/') ? exclude : join(repo.path, exclude)
   const current = existsSync(file) ? readFileSync(file, 'utf8') : ''
   // Also what the repo's install writes into the working copy and must not be committed.
-  const missing = ['.sandcastle/', ...INSTALL_FILES, ...(repo.exclude ?? [])].filter((entry) => !current.split('\n').some((l) => l.trim().replace(/\/$/, '') === entry.replace(/\/$/, '')))
+  const missing = ['.sandcastle/', ...INSTALL_FILES, CHECKS_LOG, ...(repo.exclude ?? [])].filter((entry) => !current.split('\n').some((l) => l.trim().replace(/\/$/, '') === entry.replace(/\/$/, '')))
   if (missing.length) {
     mkdirSync(dirname(file), { recursive: true })
     appendFileSync(file, `${current.endsWith('\n') || current === '' ? '' : '\n'}${missing.join('\n')}\n`)
@@ -646,9 +657,10 @@ function browserNote(repo: RepoConfig): string {
   return existsSync(file) ? readFileSync(file, 'utf8').trim() : 'A headless browser is available through Playwright (Chromium). Never sign in or reach a real backend: stub every server call.'
 }
 
-async function openSandbox(repo: RepoConfig, branch: string, install: string, baseRef = `origin/${repo.baseBranch}`, keeping = false) {
+async function openSandbox(repo: RepoConfig, branch: string, install: string, baseRef = `origin/${repo.baseBranch}`, keeping = false, only?: string) {
   // A working copy kept from before has its packages already: nothing is copied or installed again.
-  const ready = keeping && kept(repo, branch)?.install === install
+  // With `only`, the working copy is used as it stands and that one command is run in it: nothing is installed.
+  const ready = Boolean(only) || (keeping && kept(repo, branch)?.install === install)
   if (repo.browser) mkdirSync(BROWSERS, { recursive: true })
   if (repo.browser) mkdirSync(SCRATCH, { recursive: true })
   // Node looks upward for a package.json; one here stops it at a folder the sandbox lets it read.
@@ -677,10 +689,37 @@ async function openSandbox(repo: RepoConfig, branch: string, install: string, ba
     }),
     copyToWorktree: ready ? [] : [...repo.copyToWorktree],
     timeouts: { copyToWorktreeMs: 300_000 },
-    ...(ready ? {} : { hooks: { sandbox: { onSandboxReady: [{ command: setup, timeoutMs: 900_000 }] } } })
+    ...(only ? { hooks: { sandbox: { onSandboxReady: [{ command: only, timeoutMs: 900_000 }] } } } : ready ? {} : { hooks: { sandbox: { onSandboxReady: [{ command: setup, timeoutMs: 900_000 }] } } })
   }, keeping)
-  if (keeping) keep(repo, branch, { install, at: new Date().toISOString(), resting: false })
+  if (keeping && !only) keep(repo, branch, { install, at: new Date().toISOString(), resting: false })
   return sandbox
+}
+
+/**
+ * The repo's checks, run by the runner itself on the ticket's working copy after the last commit: no agent is
+ * asked, so "the checks pass" does not rest on an agent's word. They run inside the sandbox, because the code they
+ * run was written by an agent. Undefined when the repo has no checks set up.
+ */
+async function runChecks(repo: RepoConfig, branch: string, baseRef: string): Promise<CheckRun[] | undefined> {
+  if (!repo.checks.length) return undefined
+  const script = repo.checks.map((c, i) => `echo "KILN-STEP ${i} BEGIN"; ( ${c} ); echo "KILN-STEP ${i} EXIT $?"`).join('; ')
+  let log = ''
+  try {
+    const sandbox = await openSandbox(repo, branch, '', baseRef, true, `( ${script} ) > ${CHECKS_LOG} 2>&1; true`)
+    try {
+      log = readFileSync(join(sandbox.worktreePath, CHECKS_LOG), 'utf8')
+      rmSync(join(sandbox.worktreePath, CHECKS_LOG), { force: true })
+    } finally {
+      await sandbox.close()
+    }
+  } catch (e) {
+    return repo.checks.map((command) => ({ command, ok: false, tail: `The runner could not run it: ${e instanceof Error ? e.message : String(e)}`.slice(0, 2000) }))
+  }
+  return repo.checks.map((command, i) => {
+    const ok = new RegExp(`KILN-STEP ${i} EXIT 0\\b`).test(log)
+    const body = log.split(`KILN-STEP ${i} BEGIN\n`)[1]?.split(`KILN-STEP ${i} EXIT `)[0] ?? ''
+    return { command, ok, ...(ok ? {} : { tail: body.trim().split('\n').slice(-25).join('\n') || 'It never ran.' }) }
+  })
 }
 
 // Starts the sandbox on a throwaway branch and runs the repo's install and
@@ -788,6 +827,10 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   const logBase = join(repo.path, '.sandcastle', 'logs', branch.replaceAll('/', '-'))
   const say = (message: string) => console.log(`  [#${issue.number}] ${message}`)
   const { parentSpec, comments } = ticketContext(repo, issue)
+  /** What the ticket asks for, item by item: each gets a result on the pull request. */
+  const criteria = criteriaOf(issue.body ?? '')
+  const marked = new Map<string, { role: string; results: Map<number, Criterion> }>()
+  let riskiest: string | undefined
   const baseArgs = {
     ISSUE_NUMBER: String(issue.number),
     ISSUE_TITLE: issue.title,
@@ -795,6 +838,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     PARENT_SPEC: parentSpec,
     ISSUE_COMMENTS: comments,
     CHECK_COMMANDS: repo.checks.map((c) => `- \`${c}\``).join('\n'),
+    CRITERIA: criteria.length ? numbered(criteria) : '(The ticket lists no acceptance criteria as a checklist. Leave the block empty.)',
     CHECK_COMMANDS_INLINE: repo.checks.map((c) => `\`${c}\``).join(', '),
     BROWSER: browserNote(repo),
     BASE_REF: baseRef,
@@ -826,6 +870,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   // A plan made ahead of the click is used as it is, so long as the ticket still reads the same.
   const early = plannedAhead(repoKey, issue)
   if (early) say('using the plan the manager made ahead')
+  askingAs = 'manager'
   const plan = early ?? (await slow(repoKey, 'planning', 'The manager is deciding who works on this ticket.', issue.number, () => askForPlan(repoKey, repo, issue, parentSpec)))
   if (plan.unreached) record({ repo: repoKey, kind: 'fallback', issue: issue.number, by: 'runner', detail: 'The manager could not be reached to plan this ticket.', did: 'The whole team was put on the ticket.', act: false })
   // Once a design is drawn the designer stays on the ticket, whatever the manager would plan today.
@@ -864,6 +909,9 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   /** What the team had of the live backend, for the pull request. */
   let liveLine = ''
   const runStage = (s: Stage, round: number, extra: Record<string, string>) => {
+    // Past the limit for one ticket, no new session starts on it.
+    const over = ticketStop(readEvents(), repoKey, issue.number, LIMITS, MODEL)
+    if (over) throw new OverLimit(over)
     // The live backend is for any stage that runs the work, and only with a sign-in to use. A repo with a browser
     // sees it on screen; one without calls its own service, which Kiln runs from this ticket's commits.
     const wanted = liveFor(repoKey) && Boolean(repo.browser || repo.service) && existsSync(promptPath(repo.browser ? 'browser-live.md' : 'backend-live.md')) && readFileSync(promptPath(s.prompt), 'utf8').includes('{{BROWSER}}')
@@ -1093,6 +1141,9 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
         const r = await runStage(gate, round, { NOTES: gateNotes, DEV_SUMMARY })
         const verdict = verdictOf(r.stdout)
         const findings = between(r.stdout, 'findings') ?? `_The ${gate.role.toLowerCase()} left no note._`
+        // Each gate's word on each criterion, as of its latest round.
+        marked.set(gate.id, { role: gate.role, results: resultsFrom(between(r.stdout, 'criteria'), criteria, gate.role) })
+        riskiest = between(r.stdout, 'riskiest')?.trim() || riskiest
         if (verdict === 'none') flags.push(`The ${gate.role.toLowerCase()} gave no clear verdict; the manager let the work through. Read the "${gate.station}" notes with care.`)
         // Nothing failed, the gate just could not run part of it. The developer has nothing to fix, so sending it
         // back would only spend the send-backs: let it through and put the list in front of a person.
@@ -1103,7 +1154,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
           unresolved = `The ${gate.role.toLowerCase()} still wants changes after ${MAX_SEND_BACKS} send-backs:\n\n${findings}`
           break rounds
         }
-        sendBacks.push(`Round ${round}: the ${gate.role.toLowerCase()} sent it back.`)
+        sendBacks.push(`Round ${round}: the ${gate.role.toLowerCase()} sent it back: ${(findings.replace(/[#*_>`]/g, '').split('\n').map((l) => l.trim()).find((l) => l.length > 12) ?? 'see its findings').slice(0, 220)}`)
         say(`manager: the ${gate.role.toLowerCase()} asked for changes, sending back to ${builder} (${round} of ${MAX_SEND_BACKS})`)
         feedback = `From the ${gate.role.toLowerCase()}:\n\n${findings}`
         continue rounds
@@ -1132,6 +1183,16 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     return 'checked: report written, no code changed'
   }
 
+  // The proof: the checks as the runner runs them now, a result for each criterion, and what changed.
+  const base = on?.stackOn ? `origin/${on.stackOn.branch}` : `origin/${repo.baseBranch}`
+  const checks = repo.checks.length ? await slow(repoKey, 'checks', 'The runner is running the checks itself, after the last commit.', issue.number, () => runChecks(repo, branch, base)) : undefined
+  const changed = changedFrom(tryRun('git', ['diff', '--numstat', `${base}...${branch}`], repo.path) ?? '')
+  const evidence = { criteria: mergeResults(criteria, [...marked.values()].map((m) => m.results)), ...(checks ? { checks } : {}), changed, ...(outsideArea(changed.map((c) => c.file), areaOf(issue.body ?? '')) ? { outside: outsideArea(changed.map((c) => c.file), areaOf(issue.body ?? ''))! } : {}), ...(riskiest ? { riskiest } : {}) }
+  const proof: Proof = { ...evidence, missing: missingFrom(evidence) }
+  record({ repo: repoKey, kind: 'proof', issue: issue.number, by: 'runner', proof, detail: proof.missing.length ? `The proof is not complete: ${proof.missing.join('. ')}.` : 'The proof is complete.' })
+  // No proof, no ready pull request: the same kind of rule as the gates.
+  if (proof.missing.length && !unresolved) unresolved = `The team passed this ticket, but the proof is not complete, so it is a draft:\n\n${proof.missing.map((m) => `- ${m}`).join('\n')}`
+
   record({ repo: repoKey, kind: 'shipping', issue: issue.number, role: 'Manager' })
   say(unresolved ? 'manager: out of send-backs, opening a draft pull request for a person' : 'manager: passed, opening the pull request')
 
@@ -1149,6 +1210,8 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     })
   const body = [
     unresolved ? `> **Not ready to merge.** ${unresolved.split('\n')[0]} The details are under "Unresolved" below.\n` : '',
+    ...lookFirst(proof, { unchecked: [...unchecked.keys()].map((role) => `part of what the ${role.toLowerCase()} was to run: see "For you to check"`), boardLink: `http://127.0.0.1:${process.env.KILN_BOARD_PORT ?? 4180}/#ticket/${encodeURIComponent(repoKey)}/${issue.number}` }),
+    ...criteriaTable(proof),
     ...section(build),
     ...(unresolved ? ['## Unresolved', '', unresolved, ''] : []),
     ...(unchecked.size ? ['## For you to check', '', 'Nothing failed, but the team could not run these. Check them before you merge.', '', ...[...unchecked].flatMap(([role, note]) => [`### From the ${role.toLowerCase()}`, '', note, '']), ''] : []),
@@ -1463,7 +1526,15 @@ function take(): Issue | undefined {
 }
 async function developer(worker: number): Promise<void> {
   for (;;) {
-    const issue = take()
+    // The plan's own limit, or today's: nothing new starts. Work in hand has finished its stage by now.
+    const held = pausedUntil(readEvents()) ? `Claude's own limit was reached. The factory starts again by itself at ${new Date(pausedUntil(readEvents())!).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.` : dailyStop(readEvents(), LIMITS, MODEL)
+    if (held && queue.length) {
+      for (const i of queue.splice(0)) {
+        console.log(`  leave #${i.number}: ${held}`)
+        record({ repo: args.repoKey, kind: 'skipped', issue: i.number, by: 'runner', detail: held })
+      }
+    }
+    const issue = held ? undefined : take()
     if (!issue) {
       // Nothing now, but a ticket still being built may free another.
       if (active === 0) return
@@ -1475,8 +1546,23 @@ async function developer(worker: number): Promise<void> {
     try {
       console.log(`  [#${issue.number}] result: ${await workTicket(args.repoKey, repo, issue, agentEnv, worker, second?.again)}`)
     } catch (error) {
-      failures++
       const message = error instanceof Error ? error.message : String(error)
+      const limit = planLimit(`${message}\n${error instanceof Error ? (error.stack ?? '') : ''}`)
+      if (error instanceof OverLimit) {
+        // Over the limit for one ticket: it goes to the person with what it used and where it stopped.
+        handBack(repo, issue, message)
+        record({ repo: args.repoKey, kind: 'handback', issue: issue.number, role: 'Manager', by: 'runner', detail: message })
+        console.log(`  [#${issue.number}] stopped: ${message}`)
+        continue
+      }
+      if (limit) {
+        // The plan's own limit is a pause, not a failure: the ticket keeps its work and its send-backs.
+        const when = new Date(limit.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+        record({ repo: args.repoKey, kind: 'paused', issue: issue.number, by: 'runner', until: limit.until, detail: `Claude's own limit was reached. ${limit.guessed ? `It gave no time, so the factory tries again at ${when}` : `It lifts at ${when}, and the factory starts again by itself then`}. Nothing failed.`, error: message.slice(0, 2000) })
+        console.log(`  [#${issue.number}] paused until ${when}: Claude's own limit was reached`)
+        continue
+      }
+      failures++
       record({ repo: args.repoKey, kind: 'failed', issue: issue.number, by: 'runner', detail: message, act: true, ...(error instanceof Error && error.stack ? { error: error.stack } : {}) })
       console.error(`  [#${issue.number}] failed: ${message}`)
       console.error(`  [#${issue.number}] The branch ${branchFor(issue.number)} may exist locally; inspect it, then delete it to let the factory retry.`)

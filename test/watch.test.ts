@@ -88,3 +88,24 @@ test('in "keep building" she starts the next ready ticket when nothing is going,
   // In "watch" she never starts work on her own.
   expect(decide([], awake('watch'), idle)).toEqual([])
 })
+
+test('a ticket paused by Claude’s own limit is started again by itself when the limit lifts, in every mode, and it is not a repair', () => {
+  for (const mode of ['asked', 'watch'] as const) {
+    const m = awake(mode)
+    const paused = ev('paused', { issue: 12, until: '2026-12-18T13:00:00.000Z' })
+    expect(decide([paused], m, now({ idle: true }))).toEqual([])
+    // Not yet at its time; then at its time but with a run going; then free.
+    expect(decide([paused], m, now({ idle: true, at: new Date('2026-12-18T12:59:00.000Z') }))).toEqual([])
+    expect(decide([paused], m, now({ idle: false, at: new Date('2026-12-18T13:01:00.000Z') }))).toEqual([])
+    expect(decide([paused], m, now({ idle: true, at: new Date('2026-12-18T13:01:00.000Z') }))).toEqual([{ do: 'retry', repo: 'app', issue: 12, why: "Started #12 again: Claude's own limit has lifted. Nothing had failed." }])
+    // Once.
+    expect(decide([paused], m, now({ idle: true, at: new Date('2026-12-18T13:02:00.000Z') }))).toEqual([])
+    expect(m.repairs).toEqual({})
+  }
+})
+
+test('in keep building she starts nothing while a limit holds', () => {
+  const m = awake('build')
+  expect(decide([], m, now({ idle: true, ready: ['app'], hold: "Today's limit is reached." }))).toEqual([])
+  expect(decide([], m, now({ idle: true, ready: ['app'] })).map((s) => s.do)).toEqual(['start'])
+})

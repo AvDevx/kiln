@@ -28,6 +28,8 @@ export interface Memory {
   reminded: string[]
   /** How many runs she started on her own, and on which day. */
   starts: { day: string; n: number }
+  /** Tickets stopped by Claude's own limit, and when it lifts: each is started again then, by itself. */
+  paused?: Record<string, string>
 }
 
 export const freshMemory = (): Memory => ({ mode: 'watch', dailyStarts: 10, repairs: {}, needs: {}, reminded: [], starts: { day: '', n: 0 } })
@@ -57,6 +59,8 @@ export interface Now {
   waiting: { key: string; since: string; text: string }[]
   /** How long something may wait on the person before she reminds them. */
   remindAfterMs: number
+  /** Why nothing new may start now: today's limit is reached, or Claude's own. Left out: nothing stops it. */
+  hold?: string
 }
 
 /** A failure that says nothing about the work: the install, the network or the sandbox let the run down. */
@@ -79,6 +83,16 @@ export function decide(events: FactoryEvent[], memory: Memory, now: Now): Step[]
   if (memory.seen === undefined) memory.seen = last
   const news = events.filter((e) => (e.n ?? 0) > memory.seen!)
   memory.seen = last
+  // Claude's own limit is a pause, in every mode: the ticket is started again by itself when the limit lifts.
+  // It is not a repair, and a ticket may be paused more than once.
+  memory.paused ??= {}
+  for (const e of news) if (e.kind === 'paused' && e.issue !== undefined && e.until) memory.paused[`${e.repo}#${e.issue}`] = e.until
+  for (const [key, until] of Object.entries(memory.paused)) {
+    if (Date.parse(until) > now.at.getTime() || !now.idle) continue
+    delete memory.paused[key]
+    const [repo, issue] = [key.slice(0, key.lastIndexOf('#')), Number(key.slice(key.lastIndexOf('#') + 1))]
+    steps.push({ do: 'retry', repo, issue, why: `Started #${issue} again: Claude's own limit has lifted. Nothing had failed.` })
+  }
   if (memory.mode === 'asked') return steps
 
   for (const e of news) {
@@ -130,7 +144,7 @@ export function decide(events: FactoryEvent[], memory: Memory, now: Now): Step[]
   memory.reminded = memory.reminded.filter((k) => still.has(k))
 
   // Keep building: with nothing going, start the next ready ticket, up to the day's limit.
-  if (memory.mode === 'build' && now.idle && now.ready.length && !steps.some((s) => s.do === 'retry' || s.do === 'restart')) {
+  if (memory.mode === 'build' && now.idle && now.ready.length && !now.hold && !steps.some((s) => s.do === 'retry' || s.do === 'restart')) {
     const day = now.at.toISOString().slice(0, 10)
     if (memory.starts.day !== day) memory.starts = { day, n: 0 }
     if (memory.starts.n < memory.dailyStarts) {

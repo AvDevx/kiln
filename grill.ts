@@ -231,6 +231,12 @@ export function onStudioVersion(tell: typeof studioMade): void {
   studioMade = tell
 }
 
+let usedBy: (what: 'manager' | 'design' | 'chat', g: Grill, usage: { in: number; out: number; cacheRead: number; cacheWrite: number }, model?: string) => void = () => {}
+/** Be told what each turn of a conversation used. */
+export function onUsed(tell: typeof usedBy): void {
+  usedBy = tell
+}
+
 let featureMade: (id: string, version: number) => void = () => {}
 /** Be told when the designer made a new version of a feature's design. */
 export function onFeatureVersion(tell: typeof featureMade): void {
@@ -354,6 +360,7 @@ function turn(g: Grill, text: string, first: boolean): void {
   const mine = session
   void mine.send(!first ? text : g.about ? `${start.prompt}\n\nThe user's first message:\n\n${text}` : start.prompt, (e) => {
     if (e.type === 'session') g.session = e.id
+    else if (e.type === 'used') usedBy(isManager(g.about) ? 'manager' : isStudio(g.about) ? 'design' : 'chat', g, e.usage, e.model)
     else if (e.type === 'words') {
       writing += e.text
       g.activity = 'Writing'
