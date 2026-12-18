@@ -368,7 +368,19 @@
   @media (max-width: 700px) { .next { grid-template-columns: auto minmax(0, 1fr); } .next .fold-list { grid-column: 1 / -1; justify-self: start; margin-top: 8px; } }
   .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
   .controls .going { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-right: 8px; color: #a9bac9; font-size: 13px; }
-  .going .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--off); }
+  /* The top bar stays on one line whenever it can: what is running is cut short with "…" (the whole of it shows on
+     hover) before anything wraps. It wraps only when even the short form does not fit. */
+  header.top .controls { flex: 1000 1 0; margin-left: auto; min-width: min-content; flex-wrap: nowrap; justify-content: flex-end; }
+  .controls .going { flex: 1 1 0; min-width: min-content; flex-wrap: nowrap; justify-content: flex-end; }
+  /* The words take no room of their own when the bar is measured, so they never force a second line; the script gives each its longest and shortest width. */
+  .going .what { flex: 1 1 0; }
+  .going button.what { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; } .going button.what:hover span { text-decoration: underline; color: #fff; } .going button.what:focus-visible { outline: 2px solid var(--paint); outline-offset: 3px; border-radius: 3px; }
+  .btn.icon { padding: 6px 10px; font-size: 16px; line-height: 1.1; } .btn.icon.turning { opacity: .5; }
+  .row.run-all { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--steel); } .row.run-all small { color: #8fa3b5; }
+  .going .what > span { display: block; width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .controls .btn, header.top h1, nav.pages { flex: none; white-space: nowrap; }
+  header.top .find { flex: 1 1 130px; max-width: 300px; }
+  .going .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--off); }
   .going .dot.on { background: var(--go); box-shadow: 0 0 8px 1px var(--go); }
   .small-form { padding: 16px; display: grid; gap: 14px; }
   .small-form label { display: block; font-size: 13px; font-weight: 600; }
@@ -407,7 +419,7 @@
   .job .agent img { flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--floor); box-shadow: 0 0 0 2px var(--go); }
   .job .agent img.quiet { box-shadow: 0 0 0 2px var(--paint); } .job .agent img.stuck { box-shadow: 0 0 0 2px var(--halt); }
   .job .agent b { display: block; font: 700 16px/1.1 var(--sign); color: #fff; }
-  .job .livestep { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 0; padding: 6px 8px; border-radius: 4px; background: #17212b; font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color: #cfe0ee; overflow-wrap: anywhere; }
+  .job .livestep { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 0; padding: 6px 8px; border-radius: 4px; background: #17212b; font: 13px/1.4 var(--body); color: #cfe0ee; overflow-wrap: anywhere; }
   .job .livestep span { min-width: 0; }
   .job .livestep i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--go); translate: 0 -1px; animation: blink 1.2s ease-in-out infinite; }
   .job .livestep.still { color: #8fa3b5; } .job .livestep.still i { background: var(--off); animation: none; }
@@ -502,8 +514,9 @@
   .proof-table td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--steel); vertical-align: top; overflow-wrap: anywhere; } .proof-table td:nth-child(2) { white-space: nowrap; }
   .proof-mark { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 13px; font-weight: 600; border: 1px solid currentColor; } .proof-mark.met { color: #7ee0a1; } .proof-mark.bad { color: #ffb4a8; } .proof-mark.warn { color: #ffd479; } .proof-mark.none { color: #b9c2cc; }
   .tk-part h3 { margin: 16px 0 8px; font-size: 15px; } .proof-checks, .proof-first { margin: 0; padding-left: 0; list-style: none; } .proof-checks li, .proof-first li { margin: 0 0 6px; } .proof-checks pre { margin: 6px 0 0; padding: 8px 10px; background: #0b1016; border-radius: 6px; overflow: auto; font-size: 12px; max-height: 220px; }
-  .usage-line { margin: 8px 0 0; padding: 0 12px; font-size: 13.5px; color: #b9c6d4; } .usage-line b { color: #fff; } .usage-line a, .usage-hold a { color: #9cc7ff; }
-  .usage-hold { margin: 8px 0 0; padding: 10px 12px; border: 1px solid #ffd479; border-radius: 8px; color: #ffe2a6; background: rgba(255, 212, 121, .08); }
+  #usage { margin: -4px 28px 14px; } #usage:empty { display: none; }
+  .usage-line { margin: 0; font-size: 13.5px; color: #b9c6d4; } .usage-line b { color: #fff; } .usage-line a, .usage-hold a { color: #9cc7ff; }
+  .usage-hold { margin: 0 0 8px; padding: 10px 12px; border: 1px solid #ffd479; border-radius: 8px; color: #ffe2a6; background: rgba(255, 212, 121, .08); }
   .panel h3 { margin: 18px 0 8px; font-size: 15px; } td.num, th.num { text-align: right; }
   .design-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--steel); border-radius: 8px; background: rgba(255,255,255,.03); } .design-strip > span:first-of-type { flex: 1 1 320px; } .design-strip .row { margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
   .design-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 10px 0 8px; } .design-bar b { color: #fff; } .design-grow { flex: 1; }
@@ -689,8 +702,7 @@
   <div class="controls">
     <div class="going" id="going" role="status"></div>
     <button type="button" class="btn" id="newrun">Start a run</button>
-    <button type="button" class="btn" id="fresh" title="Read GitHub again now. The board does this by itself once a minute.">Refresh</button>
-    <button type="button" class="btn" id="runall">Run everything</button>
+    <button type="button" class="btn icon" id="fresh" aria-label="Refresh" title="Read GitHub again now. The board does this by itself once a minute.">↻</button>
     <button type="button" class="btn main" id="newfeature">New feature</button>
   </div>
 </header>
@@ -780,6 +792,7 @@
     <label>How many tickets at most?<small>Per repo. Tickets with the priority label go first.</small><input type="number" id="runmax" min="1" max="50" step="1"></label>
     <label style="font-weight:400"><input type="checkbox" id="runretry"> Also start again on tickets a stopped run left empty</label>
     <div class="row"><small id="runerr" role="alert"></small><button type="submit" class="btn main">Start the run</button></div>
+    <div class="row run-all"><small>Or let the team work through every repo until nothing is left.</small><button type="button" class="btn" id="runall">Run everything</button></div>
   </form>
 </dialog>
 <dialog id="outbox">
@@ -1722,7 +1735,7 @@ function stepsPart(t, repo) {
     const box = el('details', { class: 'tk-steps' + (now ? ' now' : '') },
       el('summary', {}, (who?.m.name ?? st.role ?? 'Agent') + ', ' + st.station.toLowerCase() + (st.round > 1 ? ', round ' + st.round : '') + ': ',
         el('span', { class: 'note' }, st.steps.length + (st.steps.length === 1 ? ' step' : ' steps') + (now ? ', working now' : '') + ', started ' + WHEN(st.start))),
-      st.steps.length ? el('ol', {}, st.steps.map((s) => el('li', {}, el('time', {}, new Date(s.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })), el('code', {}, s.text)))) : el('p', { class: 'note' }, now ? 'No step yet.' : 'No steps were kept for this stage.'),
+      st.steps.length ? el('ol', {}, st.steps.map((s) => el('li', {}, el('time', {}, new Date(s.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })), el('span', { class: 'step-words', title: s.raw ?? '' }, s.text)))) : el('p', { class: 'note' }, now ? 'No step yet.' : 'No steps were kept for this stage.'),
       now && ticketSteps.saying && el('div', { class: 'saying' }, el('p', { class: 'note' }, 'Writing now. This is shown while it happens and not kept.'), el('pre', {}, ticketSteps.saying)))
     box.open = stepsOpen.get(key) ?? Boolean(now)
     box.addEventListener('toggle', () => stepsOpen.set(key, box.open))
@@ -2190,6 +2203,7 @@ $('runall').addEventListener('click', async () => {
   if (!confirm('Run everything? The team works through every repo, pass after pass, until nothing is left: ready tickets, the ones they free, and one more try for each ticket handed back. It can take hours and opens pull requests as it goes.')) return
   const [ok, out] = await send('/api/run', { everything: true })
   if (!ok) alert(out.error)
+  if ($('runbox').open) $('runbox').close()
   refresh()
 })
 $('runform').addEventListener('submit', async (event) => {
@@ -2231,22 +2245,47 @@ async function buildFirst(t) {
   if (!ok) alert(out.error)
   refresh()
 }
+/** Words in the top bar that may be cut short: the whole of them shows on hover. */
+const saysWhat = (text, open) => open ? el('button', { type: 'button', class: 'what', title: text + '. Press to see what it has printed.', onclick: open }, el('span', {}, text)) : el('span', { class: 'what', title: text }, el('span', {}, text))
+/** Each may grow to its full length and shrink to a few words, so the bar stays on one line while it can. */
+function fitWhats() {
+  let spare = 0
+  for (const w of $('going').querySelectorAll('.what')) {
+    // The words' own length, whatever room they have now.
+    const range = document.createRange()
+    range.selectNodeContents(w.firstChild)
+    const full = Math.ceil(range.getBoundingClientRect().width) + 2
+    w.style.maxWidth = full + 'px'
+    w.style.minWidth = Math.min(full, 110) + 'px'
+    spare += full - Math.min(full, 110)
+  }
+  // The controls take the room their words need and no more, so the search box keeps the rest.
+  const controls = $('going').parentElement
+  controls.style.maxWidth = ''
+  controls.style.flex = 'none'
+  controls.style.width = 'min-content'
+  const least = controls.offsetWidth
+  controls.style.flex = ''
+  controls.style.width = ''
+  controls.style.maxWidth = least + spare + 'px'
+}
+
 function renderRunsNow(state) {
   const runs = state.runsNow ?? []
   $('going').replaceChildren(...runs.flatMap((run) => [
-    el('span', { class: 'dot on', 'aria-hidden': 'true' }), el('span', {}, 'Running: ' + run.what),
-    el('button', { type: 'button', class: 'btn', onclick: () => { $('outtitle').textContent = 'Run output: ' + run.what; $('outtext').textContent = run.tail || 'Nothing printed yet.'; $('outbox').showModal(); $('outtext').scrollTop = $('outtext').scrollHeight } }, 'Show output'),
+    el('span', { class: 'dot on', 'aria-hidden': 'true' }), saysWhat('Running: ' + run.what, () => { $('outtitle').textContent = 'Run output: ' + run.what; $('outtext').textContent = run.tail || 'Nothing printed yet.'; $('outbox').showModal(); $('outtext').scrollTop = $('outtext').scrollHeight }),
     el('button', { type: 'button', class: 'btn danger', onclick: async () => {
       if (!confirm('Stop this run? Agents at work are cut off. Branches they made stay as they are.')) return
       const [ok, out] = await send('/api/run/stop', { pid: run.pid })
       if (!ok) alert(out.error)
       refresh()
     } }, 'Stop')]))
-  if (!runs.length) $('going').replaceChildren(el('span', { class: 'dot', 'aria-hidden': 'true' }), el('span', {}, 'Nothing running'))
+  if (!runs.length) $('going').replaceChildren(el('span', { class: 'dot', 'aria-hidden': 'true' }), saysWhat('Nothing running'))
   // What was asked for during a run waits its turn here, in order, and can be taken out again.
   $('going').append(...(state.queue ?? []).flatMap((q, i) => [
-    el('span', { class: 'dot', 'aria-hidden': 'true' }), el('span', {}, (i === 0 ? 'Next: ' : 'Then: ') + q.what),
+    el('span', { class: 'dot', 'aria-hidden': 'true' }), saysWhat((i === 0 ? 'Next: ' : 'Then: ') + q.what),
     el('button', { type: 'button', class: 'btn', onclick: async () => { const [ok, out] = await send('/api/run', { unqueue: q.id }); if (!ok) alert(out.error); refresh() } }, 'Take out')]))
+  fitWhats()
 }
 
 // ---- The hot seat: one feature's grilling ----
@@ -2706,7 +2745,7 @@ const pushed = new EventSource('/api/events')
 pushed.addEventListener('change', () => { look(); if (onTicket()) loadSteps() })
 // A chat that is open on this page has something new: a word, a step, or the end of a turn.
 pushed.addEventListener('chat', (e) => { const id = JSON.parse(e.data).id; if (id === seatId()) loadSeat(); if (id === DOCK) loadDock() })
-$('fresh').addEventListener('click', async () => { $('fresh').disabled = true; $('fresh').textContent = 'Reading'; await refresh(true); $('fresh').disabled = false; $('fresh').textContent = 'Refresh' })
+$('fresh').addEventListener('click', async () => { $('fresh').disabled = true; $('fresh').classList.add('turning'); await refresh(true); $('fresh').disabled = false; $('fresh').classList.remove('turning') })
 // After a break (a closed lid, a board restart) the browser reconnects by itself and says the last number it saw.
 pushed.addEventListener('open', look)
 setInterval(look, 30000)

@@ -111,7 +111,10 @@ export interface StageStep {
   ts: string
   /** The tool, as the agent named it: Read, Edit, Bash. */
   tool: string
+  /** What the agent is doing, in plain words. This is what the board shows. */
   text: string
+  /** The tool call as the agent made it, kept for anyone who wants the detail. */
+  raw?: string
 }
 
 const STEPS = join(KILN_HOME, 'state', 'steps')
@@ -140,10 +143,10 @@ export function masked(text: string): string {
   return out.length > STEP_LENGTH ? `${out.slice(0, STEP_LENGTH)}…` : out
 }
 
-export function recordStep(repo: string, issue: number, stage: string, round: number, tool: string, text: string): void {
+export function recordStep(repo: string, issue: number, stage: string, round: number, tool: string, text: string, raw?: string): void {
   const file = stepFile(repo, issue, stage, round)
   mkdirSync(dirname(file), { recursive: true })
-  const step: StageStep = { ts: new Date().toISOString(), tool, text: masked(text) }
+  const step: StageStep = { ts: new Date().toISOString(), tool, text: masked(text), ...(raw ? { raw: masked(raw) } : {}) }
   appendFileSync(file, JSON.stringify(step) + '\n')
 }
 

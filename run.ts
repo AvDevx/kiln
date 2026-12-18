@@ -21,6 +21,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { areaOf, changedFrom, criteriaOf, criteriaTable, lookFirst, mergeResults, missingFrom, numbered, outsideArea, resultsFrom, type CheckRun, type Criterion, type Proof } from './proof.ts'
 import { dailyStop, pausedUntil, planLimit, ticketStop } from './cost.ts'
+import { plainStep, plainStepsIn } from './steps.ts'
 import { DESIGN_MAX, designHold, featureDesignFor, takeVersion, versionsIn } from './studio.ts'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -975,11 +976,22 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       let usage: FactoryEvent['usage']
       let said = ''
       let saidAt = 0
+      /** Tool calls read from the raw output and not yet matched to their step. */
+      const told: { tool: string; text: string }[] = []
       // Each tool call is kept as a step, so the board can show what the agent is doing while it does it.
       const heard = (ev: { type: string; name?: string; formattedArgs?: string; line?: string; message?: string }) => {
         try {
-          if (ev.type === 'toolCall') recordStep(repoKey, issue.number, s.id, round, ev.name ?? 'Tool', `${ev.name ?? 'Tool'} ${ev.formattedArgs ?? ''}`)
-          else if (ev.type === 'raw') usage = usageOf(ev.line ?? '') ?? usage
+          if (ev.type === 'toolCall') {
+            // The raw line of a tool call is heard just before the call itself, and carries the agent's own words for it.
+            const tool = ev.name ?? 'Tool'
+            const at = told.findIndex((t) => t.tool === tool)
+            const plain = at >= 0 ? told.splice(at, 1)[0]!.text : plainStep(tool, undefined, ev.formattedArgs ?? '')
+            recordStep(repoKey, issue.number, s.id, round, tool, plain, `${tool} ${ev.formattedArgs ?? ''}`)
+          } else if (ev.type === 'raw') {
+            usage = usageOf(ev.line ?? '') ?? usage
+            told.push(...plainStepsIn(ev.line ?? ''))
+            if (told.length > 40) told.splice(0, told.length - 40)
+          }
           else if (ev.type === 'text' && ev.message) {
             // What the agent writes is shown while it works, a few times a second at most, and not kept.
             said = `${said}${said ? '\n\n' : ''}${ev.message}`.slice(-8000)

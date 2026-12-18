@@ -127,8 +127,10 @@ test('each tool call an agent makes is kept as a step, with nothing from .env in
 
   const steps = factory.steps(1, 'build')
   expect(steps.map((s) => s.tool)).toEqual(['Bash', 'Bash'])
-  expect(steps[0]!.text).toBe('Bash bun test')
-  expect(steps[1]!.text).toContain('[hidden]')
+  // The board shows what the agent is doing in plain words; the command itself is kept beside it.
+  expect(steps[0]).toMatchObject({ text: 'Running the tests', raw: 'Bash bun test' })
+  expect(steps[1]!.text).toBe('Calling a web address')
+  expect(steps[1]!.raw).toContain('[hidden]')
   expect(JSON.stringify(steps)).not.toContain('not-a-real-token-for-tests')
   // Steps are kept apart from the main log.
   expect(JSON.stringify(factory.events())).not.toContain('Bash bun test')
