@@ -280,7 +280,8 @@ How the tickets are cut:
 - **Provider before consumer.** A ticket that uses what another repo's ticket provides is blocked by it, with a line `Blocked by: owner/name#7`. So the feature builds over several runs, in the order its blockers set.
 - **Built is enough, merged is not required.** A ticket waits only until the team has passed its blocker and opened that pull request. In the same repo, the next ticket's branch starts from the blocker's branch and its pull request is stacked on it, so it shows only its own changes: merge the lower one first. Across repos, the ticket is built against the contract it quotes, with the other side's calls stubbed in tests. A blocker handed back as a draft still blocks.
 - **Each ticket safe to merge alone.** The agents building one side cannot reach a running copy of the other, so both tickets quote the agreed contract in full.
-- **Work no agent can do** becomes a `ready-for-human` ticket that blocks what depends on it: a change in a repo Kiln does not have, a deploy, a credential.
+- **Work no agent can do** becomes a `ready-for-human` ticket that blocks what depends on it: a change in a repo Kiln does not have, a deploy, a credential. Before each run the manager reads every ticket labelled that way that the team has not tried, and decides who does it: what a team member can do goes into the queue, and what stays with you says why on the board.
+- **A ticket that only asks for a check** has no code to write. The manager sends it straight to the tester. If everything holds, the result is a written report as a comment on the ticket and on the board, with no pull request; if something fails, the developer fixes it and the ticket goes on as any other.
 
 With a tracker connected, every ticket carries the same card. The card moves to review only when no repo has an open ticket for it. The board shows each ticket as its own card with its repo's name, all under the one feature.
 

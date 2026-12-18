@@ -840,7 +840,7 @@ const reviewWait = (run) => (run.opened && run.outcome !== 'closed' ? (run.merge
 const pickupWait = (run) => (run.created ? Date.parse(run.started) - Date.parse(run.created) : undefined)
 // One colour per stage, in flow order. The first four are checked for colour-blind separation on this background.
 const STAGE_COLOURS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#9887ef']
-const PILLS = { design: ['Design to approve', 'review'], closed: ['Closed unmerged', 'quiet'], merged: ['Merged', 'merged'], review: ['Waiting for you', 'review'], running: ['Running', 'running'], stopped: ['Stopped', 'bad'], 'handed-back': ['Handed back', 'bad'], failed: ['Failed', 'bad'] }
+const PILLS = { design: ['Design to approve', 'review'], checked: ['Checked, report ready', 'review'], closed: ['Closed unmerged', 'quiet'], merged: ['Merged', 'merged'], review: ['Waiting for you', 'review'], running: ['Running', 'running'], stopped: ['Stopped', 'bad'], 'handed-back': ['Handed back', 'bad'], failed: ['Failed', 'bad'] }
 const pill = (run) => el('span', { class: 'pill ' + PILLS[run.outcome][1] }, PILLS[run.outcome][0])
 
 let lastPages = ''
@@ -1436,6 +1436,8 @@ function decisionOf(e) {
   if (e.kind === 'planned') return [who + ' planned the work', [e.detail, e.why].filter(Boolean).join(' ')]
   if (e.kind === 'staged') return [who + (e.round > 1 ? ' (round ' + e.round + ') ' : ' ') + (VERDICTS[e.verdict] ?? e.verdict ?? 'finished') + (e.ms ? ', after ' + span(e.ms) : ''), e.why ?? '']
   if (e.kind === 'pr') return ['Pull request opened', '']
+  if (e.kind === 'assigned') return [who + (e.verdict === 'team' ? ' gave this to the team' : ' left this with you'), e.detail ?? '']
+  if (e.kind === 'report') return [who + ' checked it and changed no code', (e.detail ?? '').split('\n')[0]]
   if (e.kind === 'design') return ['The design is ready for you', e.detail ?? '']
   if (e.kind === 'handback') return ['Handed to you', e.detail ?? '']
   if (e.kind === 'merged') return ['Merged', '']
@@ -1530,6 +1532,12 @@ function todoOf(t, f, history) {
     el('button', { class: 'do alt', type: 'button', onclick: () => buildFirst(t) }, 'Start that run now'))
   if (t.stage === 'needs-you') {
     const last = history.findLast?.((e) => e.kind === 'handback')
+    const report = history.findLast?.((e) => e.kind === 'report')
+    if (report && !pr && (!last || report.ts > last.ts)) return block(false, 'The check is done. Read the report.', (report.detail ?? '').split('\n')[0] + ' The full report is under "The report" below and as a comment on the ticket. Close the ticket on GitHub when you are satisfied.',
+      el('a', { class: 'do', href: t.url, target: '_blank', rel: 'noopener' }, 'Open the ticket on GitHub'))
+    // Never tried by the team: the manager either left it with you, or has not looked at it yet.
+    const kept = history.findLast?.((e) => e.kind === 'assigned')
+    if (!last && !pr) return kept ? block(false, managerName + ' left this one with you', kept.detail ?? t.note) : block(true, 'Waiting for ' + managerName + ' to hand it out', 'It was labelled for a person when it was written. On the next run ' + managerName + ' decides whether a team member can do it, and it only stays with you if nobody can.')
     return block(false, 'The team could not finish this. It needs you.', last?.detail ? inShortText(last.detail) : t.note,
       pr && el('button', { class: 'do', type: 'button', onclick: () => tryAgain(t) }, 'Send it back to the team'), openPr && Object.assign(openPr, { className: 'do alt' }), show)
   }
@@ -1584,7 +1592,8 @@ function renderTicket() {
     el('p', { class: 'sum' }, (f.card ? 'Radar ' + f.card + '. ' : '') + done + ' of ' + f.tickets.length + ' merged.' + (f.tickets.length > 1 && done < f.tickets.length ? ' Merge them top to bottom.' : '')),
     el('div', { class: 'bar', role: 'presentation' }, el('i', { style: 'width:' + Math.round((100 * done) / f.tickets.length) + '%' })),
     el('ul', { class: 'slices' }, f.tickets.map((x) => {
-      const [n] = STAGES[x.stage] ?? [x.stage]
+      const [stage] = STAGES[x.stage] ?? [x.stage]
+      const n = x.stage === 'needs-you' && x.designReview?.state === 'waiting' ? 'Design to approve' : stage
       const here = x === t
       return el('li', {}, el('a', { class: 'slice', href: '#ticket/' + encodeURIComponent(x.repo ?? f.repo) + '/' + x.number, 'data-tone': toneOf({ t: x, station: x.station }), ...(here ? { 'aria-current': 'page' } : {}) },
         el('span', { class: 'where' }, el('span', {}, (x.repo ?? f.repo) + ', issue #' + x.number), x.pr && el('span', {}, 'PR #' + x.pr.number)),
@@ -1631,6 +1640,10 @@ function renderTicket() {
       return box
     }),
     t.why?.length > 0 && el('div', { class: 'check' }, el('h2', {}, 'Why it is here'), el('ul', {}, t.why.map((w) => el('li', {}, w)))),
+
+    history.some((e) => e.kind === 'report') && part('The report',
+      el('p', { class: 'note', style: 'margin:0 0 10px' }, 'Written on ' + WHEN(history.findLast((e) => e.kind === 'report').ts) + ' by the ' + (history.findLast((e) => e.kind === 'report').role ?? 'tester').toLowerCase() + '. No code was changed, so there is no pull request.'),
+      el('div', { style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, history.findLast((e) => e.kind === 'report').detail ?? '')),
 
     t.design?.shots.length > 0 && part('The design',
       t.designReview && el('p', { class: 'note', style: 'margin:0 0 10px' }, t.designReview.state === 'approved' ? 'Approved by you on ' + WHEN(t.designReview.at) + '.' + (t.designReview.changes ? ' You said: ' + t.designReview.changes : '') : t.designReview.state === 'changes' ? 'You asked for changes on ' + WHEN(t.designReview.at) + ': ' + t.designReview.changes : 'Waiting for you to approve it' + (t.designReview.round > 1 ? ' (drawing ' + t.designReview.round + ')' : '') + '.'),

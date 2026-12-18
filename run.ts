@@ -24,7 +24,7 @@ import { dirname, join } from 'node:path'
 import { claudeCode, createSandbox } from '@ai-hero/sandcastle'
 import { seatbelt } from '@ai-hero/sandcastle/sandboxes/seatbelt'
 import { allRepos, repos, trackerOn, config, MANAGER_TITLE, flow, flowProblems, HANDBACK_LABEL, HERE, MODEL, pack, packDir, promptPath, READY_LABEL, PRIORITY_LABEL, repoOrFail, type RepoConfig, type Stage } from './config.ts'
-import { Desk, planTicket } from './manager.ts'
+import { assignTicket, Desk, planTicket } from './manager.ts'
 import { cardOf, updateTracker, type TrackerGoal } from './tracker.ts'
 import { designReview, readEvents, record, saveDesignReview } from './state.ts'
 import { borrow, ensureUp, gatewayUp, holdAddress, liveFor, liveLogin, liveNote, restoreAll } from './live.ts'
@@ -285,6 +285,44 @@ function findWork(repo: RepoConfig, me: string, only: number | undefined, retry:
     } else ready.push({ number: i.number, title: i.title, body, url: i.html_url, card: cardOf(body), priority: first(i) })
   }
   return { ready, skipped }
+}
+
+/**
+ * Every ticket belongs to a team member unless the manager finds it truly needs the person. Tickets that were
+ * labelled for a person when they were cut (not ones the team tried and handed back) are put to the manager once:
+ * those the team can do go into the queue, the rest stay with the person and say why.
+ */
+async function assignWork(repoKey: string, repo: RepoConfig, me: string, dryRun: boolean): Promise<void> {
+  const raw = tryRun('gh', ['api', `repos/${repo.github}/issues?state=open&labels=${HANDBACK_LABEL}&assignee=${me}&per_page=100`])
+  const issues = (JSON.parse(raw ?? '[]') as (ApiIssue & { updated_at?: string })[]).filter((i) => !i.pull_request)
+  if (issues.length === 0) return
+  const events = readEvents().filter((e) => e.repo === repoKey)
+  const browser = Boolean(repo.browser)
+  const live = liveFor(repoKey) && Boolean(liveLogin())
+  const roles = flow.map((s) => `${s.role.toLowerCase()}${s.kind === 'note' ? ' (writes a note for the others, no code)' : s.kind === 'build' ? ' (writes the code)' : ' (checks the work and passes it or sends it back)'}`)
+  const can = [
+    'Read and change the code of this one repository, on any of its branches, and run its checks and tests.',
+    'Open one pull request with the work and a written report of what was done and checked.',
+    browser ? `Start the app and use it in a real browser, at wide and narrow sizes, and keep pictures of what was on screen.${live ? ' The app runs against a real backend with real demo data, signed in.' : ' The backend is stubbed: no real server or data.'}` : 'This repository has no browser set up, so nobody on the team can look at a screen.',
+    'Not possible for the team: editing other pull requests or tickets, merging, deploying, changing another repository, using accounts or secrets, handling a physical device.'
+  ]
+  for (const i of issues) {
+    const mine = events.filter((e) => e.issue === i.number)
+    // The team has been here before: this one came back to the person for a reason, and Try again is how it returns.
+    if (mine.some((e) => e.kind === 'handback' || e.kind === 'pr' || e.kind === 'design' || e.kind === 'report')) continue
+    const decided = mine.findLast((e) => e.kind === 'assigned')
+    if (decided && (!i.updated_at || decided.ts >= i.updated_at)) continue
+    const comments = tryRun('gh', ['api', `repos/${repo.github}/issues/${i.number}/comments`, '--jq', '[.[].body | select(startswith("The Kiln "))] | length'])
+    if (comments !== '0') continue
+    if ((tryRun('gh', ['pr', 'list', '--repo', repo.github, '--head', branchFor(i.number), '--state', 'open', '--json', 'number', '--jq', 'length']) ?? '1') !== '0') continue
+    if ((i.sub_issues_summary?.total ?? 0) > 0) continue
+    const answer = await assignTicket(i.title, i.body ?? '', roles, can)
+    console.log(`  manager: #${i.number} ${i.title} -> ${answer.team ? 'the team' : 'stays with you'}. ${answer.why}`)
+    if (dryRun) continue
+    if (answer.team) sh('gh', ['issue', 'edit', String(i.number), '--repo', repo.github, '--remove-label', HANDBACK_LABEL, '--add-label', READY_LABEL])
+    // Recorded after the label change, so the change itself does not make the ticket look edited since.
+    record({ repo: repoKey, kind: 'assigned', issue: i.number, role: 'Manager', verdict: answer.team ? 'team' : 'person', detail: answer.why })
+  }
 }
 
 function skipReason(repo: RepoConfig, me: string, issue: ApiIssue, body: string, retry: boolean): string | undefined {
@@ -634,11 +672,17 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   const plan = await planTicket(issue.title, issue.body, parentSpec, optional, flow.filter((s) => !s.optional).map((s) => s.role.toLowerCase()), Boolean(repo.browser) && liveFor(repoKey) && Boolean(liveLogin()))
   // Once a design is drawn the designer stays on the ticket, whatever the manager would plan today.
   // So does a stage the ticket was sent back to by name.
-  const used = (s: Stage) => (review && s === designer) || (Boolean(again) && s.id === args.from) || !s.optional || plan.use[s.id] !== false
+  // A ticket that only asks for a check: nobody plans or writes code first. It goes straight to the roles that try
+  // the app, and the developer and the other gates work only if the check finds something to fix.
+  const checkOnly = !again && !review && plan.check === true
+  const afterBuild = flow.slice(BUILD_AT + 1)
+  const triers = afterBuild.filter((g) => readFileSync(promptPath(g.prompt), 'utf8').includes('{{BROWSER}}'))
+  const checkers = checkOnly ? (triers.length ? triers : afterBuild.slice(-1)) : []
+  const used = (s: Stage) => checkOnly ? s.kind === 'build' || checkers.includes(s) || (s.kind === 'gate' && !s.optional) : (review && s === designer) || (Boolean(again) && s.id === args.from) || !s.optional || plan.use[s.id] !== false
   /** What the person in charge said when the ticket was sent back, in their words or the manager's. */
   const said = again ? process.env.KILN_SAY?.trim() : undefined
   const backTo = again && args.from ? flow.find((s) => s.id === args.from) : undefined
-  const teamLine = optional.map((s) => `${s.role.toLowerCase()} ${used(s) ? 'assigned' : 'skipped'}`).join(', ') || 'whole team assigned'
+  const teamLine = checkOnly ? `a check with no code expected: ${checkers.map((c) => c.role.toLowerCase()).join(' and ')} assigned, the others only if it finds something to fix` : optional.map((s) => `${s.role.toLowerCase()} ${used(s) ? 'assigned' : 'skipped'}`).join(', ') || 'whole team assigned'
   const before = again ? /## (?:Unresolved|For you to check)\n([\s\S]*?)(?=\n## |$)/.exec(again.pr.body)?.[1]?.trim() : undefined
   const by = process.env.KILN_STARTED_BY
   const answered = review?.state === 'approved' ? `You approved the design${review.changes ? ` and said: ${inShort(review.changes)}` : ''}. The team builds from it.` : review?.state === 'changes' ? `You asked the designer to change the design: ${inShort(review.changes ?? '')}` : undefined
@@ -758,6 +802,8 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   let waiting = false
   /** Whether the designer worked in this run: a drawing left by an older run is not one to approve. */
   let drew = false
+  /** Set when a check-only ticket was checked and nobody had to change any code. */
+  let clean = false
 
   try {
     // Notes written before any code: design, and anything else the flow puts there.
@@ -817,8 +863,10 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     const startAt = backTo ? gates.findIndex((g) => g.id === backTo.id) : -1
     const gateNotes = said ? `${NOTES}\n\n### From the person in charge, sending this ticket back\n\n${said}` : NOTES
     rounds: for (let round = 1; round <= MAX_SEND_BACKS + 1; round++) {
-      const straight = round === 1 && startAt >= 0
-      let DEV_SUMMARY = `The ${build.role.toLowerCase()} did not work on it this time: the ticket was sent straight back to you. The work is the diff as it stands.`
+      const straight = round === 1 && (startAt >= 0 || checkOnly)
+      let DEV_SUMMARY = checkOnly
+        ? `Nobody wrote code for this ticket. The manager gave it to you as a check: the ticket lists what to try, and the work to try is already on this branch, so expect an empty diff. Go through every item the ticket lists, say for each one whether it held, and give \`changes\` only for something that is wrong and that a developer can fix on this branch.`
+        : `The ${build.role.toLowerCase()} did not work on it this time: the ticket was sent straight back to you. The work is the diff as it stands.`
       if (!straight) {
         const dev = await runStage(build, round, { NOTES, FEEDBACK: feedback })
         const blocked = between(dev.stdout, 'blocked')
@@ -828,7 +876,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
         DEV_SUMMARY = between(dev.stdout, 'summary') ?? `The ${build.role.toLowerCase()} left no summary. Read the diff.`
       }
 
-      for (const gate of straight ? gates.slice(startAt) : gates) {
+      for (const gate of straight ? (checkOnly ? checkers : gates.slice(startAt)) : gates) {
         const r = await runStage(gate, round, { NOTES: gateNotes, DEV_SUMMARY })
         const verdict = verdictOf(r.stdout)
         const findings = between(r.stdout, 'findings') ?? `_The ${gate.role.toLowerCase()} left no note._`
@@ -849,10 +897,24 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       }
       break
     }
+    clean = checkOnly && commits === 0
   } finally {
     await sandbox.close()
     // Nothing was committed, so the branch is empty: clear it, and the next run starts the ticket clean.
-    if (waiting) try { discardLeftover(repo, branch) } catch { /* already gone */ }
+    if (waiting || clean) try { discardLeftover(repo, branch) } catch { /* already gone */ }
+  }
+
+  // Checked, and nothing had to change: there is no code to put in a pull request, so the result is a written report.
+  if (clean) {
+    const found = checkers.flatMap((g) => Object.values(g.prSections ?? {}).flatMap((heading) => (sections.get(heading) ? [sections.get(heading)!, ''] : []))).join('\n').trim()
+    const report = [unchecked.size ? 'Nothing failed, but part of this could not be checked. The report says which part.' : 'Everything the ticket lists was checked and nothing had to change.', '', found || `The ${checkers[0]!.role.toLowerCase()} left no report. Its log on the machine that ran it says what it did.`].join('\n')
+    const body = ['The Kiln team checked this ticket. No code was changed, so there is no pull request.', '', `**${MANAGER_TITLE}:** ${teamLine}. ${plan.why}`, '', report, '', `Moved from \`${READY_LABEL}\` to \`${HANDBACK_LABEL}\`: read the report, then close the ticket. Checked unattended by agents, not by a person.`].join('\n')
+    sh('gh', ['issue', 'comment', String(issue.number), '--repo', repo.github, '--body', body])
+    sh('gh', ['issue', 'edit', String(issue.number), '--repo', repo.github, '--remove-label', READY_LABEL, '--add-label', HANDBACK_LABEL])
+    record({ repo: repoKey, kind: 'report', issue: issue.number, role: checkers[0]!.role, verdict: unchecked.size ? 'unchecked' : 'pass', detail: report })
+    track(issue.card, 'comment', [`The Kiln team checked GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, unchecked.size ? 'Nothing failed, but part of it could not be checked.' : 'Everything it lists held. No code was changed.', 'The report is a comment on the ticket. It was checked by agents and not by a person.'])
+    say('manager: checked, nothing to change; the report is on the ticket')
+    return 'checked: report written, no code changed'
   }
 
   record({ repo: repoKey, kind: 'shipping', issue: issue.number, role: 'Manager' })
@@ -979,6 +1041,7 @@ if (!args.repoKey) {
         did = true
         child(key, ['--issue', String(i.number), '--again'])
       }
+      await assignWork(key, r, me, false)
       if (findWork(r, me, undefined, args.retry).ready.length > 0) {
         did = true
         child(key, flags)
@@ -1117,6 +1180,8 @@ function findAgain(number: number): { issue: Issue; again: Again } {
   }
 }
 const second = args.again ? findAgain(args.issue!) : undefined
+// The manager goes through the tickets labelled for a person first: what the team can do joins the queue.
+if (!second && args.issue === undefined) await assignWork(args.repoKey, repo, me, args.dryRun)
 const { ready, skipped } = second ? { ready: [second.issue], skipped: [] } : findWork(repo, me, args.issue, args.retry)
 for (const s of skipped) console.log(`  skip #${s.number} ${s.title} (${s.reason})`)
 const batch = ready.slice(0, args.max)

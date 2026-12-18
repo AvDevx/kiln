@@ -15,6 +15,8 @@ export type EventKind =
   | 'staged' // that role finished; ms, verdict and context say how it went
   | 'shipping' // pushing and opening the pull request
   | 'pr' // pull request opened; detail is its URL
+  | 'assigned' // the manager decided who does a ticket that was labelled for a person; verdict is 'team' or 'person', detail is why
+  | 'report' // a check-only ticket was checked and no code changed; detail is the written report
   | 'design' // the UI designer drew the ticket and it waits for a person to approve it
   | 'handback' // the team gave up; detail is the reason
   | 'merged' // the ticket's pull request was merged and the ticket closed

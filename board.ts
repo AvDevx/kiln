@@ -35,7 +35,7 @@ const STATIONS = [
   { id: 'grilling', title: 'Grilling', about: 'You and Claude, talking it through', empty: 'No one in the hot seat' },
   { id: 'tickets', title: 'Tickets cut', about: 'Written up, waiting for a run', empty: 'Nothing waiting' },
   ...flow.map((s) => ({ id: s.id, title: s.station, about: s.about, empty: s.empty })),
-  { id: 'your-review', title: 'Your review', about: 'Pull requests waiting for you', empty: 'Nothing needs you' },
+  { id: 'your-review', title: 'Your review', about: 'Everything waiting for you', empty: 'Nothing needs you' },
   { id: 'merged', title: 'Shipped', about: 'Merged in the last 7 days', empty: 'Nothing shipped yet' }
 ]
 
@@ -100,7 +100,8 @@ interface Ticket {
   plan?: string
   /** While it is being worked: what brought it here, oldest first. */
   why?: string[]
-  pr?: { number: number; url: string; checks?: string; merged?: string }
+  /** `into` is set when it was merged into a branch other than the repo's base branch. */
+  pr?: { number: number; url: string; checks?: string; merged?: string; into?: string }
   /** Screenshots of its work that the factory took when asked. */
   shots?: Shots
   /** It has a screen and built work, so screenshots can be asked for. */
@@ -135,7 +136,7 @@ const QUERY = `query($o:String!,$n:String!){repository(owner:$o,name:$n){
     blockedBy(first:10){nodes{number state repository{nameWithOwner}}}
   }}
   pullRequests(first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
-    number state url headRefName createdAt mergedAt isDraft commits(last:1){nodes{commit{statusCheckRollup{state}}}}
+    number state url headRefName baseRefName createdAt mergedAt isDraft commits(last:1){nodes{commit{statusCheckRollup{state}}}}
   }}
 }}`
 
@@ -162,6 +163,7 @@ interface GqlPr {
   headRefName: string
   createdAt: string
   mergedAt: string | null
+  baseRefName: string
   isDraft?: boolean
   commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] }
 }
@@ -238,7 +240,7 @@ function ticketOf(repo: RepoConfig, issue: GqlIssue, pr: GqlPr | undefined, even
   const logs = logsFor(repo, issue.number)
   if (logs.length) ticket.logs = logs
   if (labels.includes(config.labels.priority || 'priority') && issue.state === 'OPEN') ticket.priority = true
-  if (pr) ticket.pr = { number: pr.number, url: pr.url, checks: pr.commits.nodes[0]?.commit.statusCheckRollup?.state, ...(pr.mergedAt ? { merged: pr.mergedAt } : {}) }
+  if (pr) ticket.pr = { number: pr.number, url: pr.url, checks: pr.commits.nodes[0]?.commit.statusCheckRollup?.state, ...(pr.mergedAt ? { merged: pr.mergedAt } : {}), ...(pr.mergedAt && pr.baseRefName !== repo.baseBranch ? { into: pr.baseRefName } : {}) }
   if (pr?.state === 'OPEN' && !pr.isDraft) ticket.built = true
   const running = event && event.kind in WORKING
   // Kept on every ticket, built or not: it says which pull requests other work is stacked on.
@@ -246,7 +248,11 @@ function ticketOf(repo: RepoConfig, issue: GqlIssue, pr: GqlPr | undefined, even
   if (openBlockers.length && issue.state === 'OPEN') ticket.waits = openBlockers.map((b) => `${b.repository.nameWithOwner}#${b.number}`)
   if (plan?.detail) ticket.plan = plan.detail
 
-  if (pr?.state === 'MERGED') ticket.stage = 'merged'
+  if (pr?.state === 'MERGED') {
+    ticket.stage = 'merged'
+    // Stacked work: merged into the branch of the ticket it was built on, so it reaches the base branch with that one.
+    if (pr.baseRefName !== repo.baseBranch) ticket.note = `Merged into ${pr.baseRefName}, not into ${repo.baseBranch} yet. It gets there when that branch's pull request is merged.`
+  }
   else if (issue.state === 'CLOSED') ticket.stage = 'closed'
   // A second try is running on a ticket that already has its pull request: show the work, not the old result.
   else if (pr?.state === 'OPEN' && !(running && isAlive(event.pid)) && (pr.isDraft || labels.includes(config.labels.handBack))) {
@@ -270,7 +276,8 @@ function ticketOf(repo: RepoConfig, issue: GqlIssue, pr: GqlPr | undefined, even
     ticket.note = event.detail
   } else if (labels.includes(config.labels.handBack)) {
     ticket.stage = 'needs-you'
-    ticket.note = event?.kind === 'handback' ? event.detail : 'Labelled for a person.'
+    // The manager looks at every ticket labelled for a person; one she left there says why only you can do it.
+    ticket.note = event?.kind === 'handback' ? event.detail : event?.kind === 'report' ? 'The team checked this and changed no code. Read the report, then close the ticket.' : event?.kind === 'assigned' ? `${named('manager', 0) ?? 'The manager'} left this with you. ${event.detail ?? ''}` : `Labelled for a person. ${named('manager', 0) ?? 'The manager'} decides on the next run whether a team member can do it.`
   } else if (issue.blockedBy?.nodes.some((b) => b.state === 'OPEN')) {
     const open = issue.blockedBy.nodes.filter((b) => b.state === 'OPEN')
     ticket.stage = 'blocked'
@@ -293,8 +300,9 @@ function stationOf(tickets: Ticket[]): Station {
   if (stages.includes('shipping')) at.add(flow.at(-1)!.id)
   const first = flow.find((f) => at.has(f.id))
   if (first) return first.id
-  // A draft the team handed back waits for you too, in the same column as the pull requests it passed.
-  if (tickets.every((t) => t.stage === 'merged' || t.stage === 'closed' || t.stage === 'pr-open' || (t.stage === 'needs-you' && t.pr))) return 'your-review'
+  // Anything waiting for you sits with the pull requests that wait for you: a draft handed back, a design to
+  // approve, a ticket labelled for a person. It has no pull request yet, but the next move is still yours.
+  if (tickets.every((t) => t.stage === 'merged' || t.stage === 'closed' || t.stage === 'pr-open' || t.stage === 'needs-you')) return 'your-review'
   const started = stages.some((s) => ['pr-open', 'merged', 'stopped', 'needs-you'].includes(s))
   return started ? BUILD.id : 'tickets'
 }
@@ -395,20 +403,29 @@ const crew = (): Member[] => [
 ]
 
 /** What each member of the team is doing right now, from the live runs. */
-function roster(events: FactoryEvent[], features: Feature[]): Member[] {
+function roster(events: FactoryEvent[], features: Feature[], live = false): Member[] {
   const tickets = new Map(features.flatMap((f) => f.tickets.map((t) => [`${t.repo ?? f.repo}#${t.number}`, t] as const)))
   const busy = new Map<string, Partial<Member>>()
   let running = false
+  const between: `${string}#${number}`[] = []
   for (const e of latestBy(events, (x) => (x.issue === undefined ? undefined : `${x.repo}#${x.issue}`)).values()) {
     if (!(e.kind in WORKING) || !isAlive(e.pid) || e.issue === undefined) continue
     running = true
+    // Between two roles nobody holds the ticket: the manager is the one passing it on.
+    if (e.kind === 'staged') between.push(`${e.repo}#${e.issue}`)
     if (!e.role || e.kind === 'staged') continue
     const t = tickets.get(`${e.repo}#${e.issue}`)
     const what = e.kind === 'planned' ? 'Planning' : e.kind === 'shipping' ? 'Opening the pull request for' : (flow.find((f) => f.id === e.stage)?.station ?? 'Working on')
     // The runner records the manager under a fixed key; the board shows the configured title.
     busy.set(e.role === 'Manager' ? managerTitle() : e.role, { doing: `${what} #${e.issue}${(e.round ?? 1) > 1 ? `, round ${e.round}` : ''}`, ticket: { number: e.issue, title: t?.title, url: t?.url } })
   }
-  if (running && !busy.has(managerTitle())) busy.set(managerTitle(), { doing: 'Running the line' })
+  // Work is going on whenever a run is alive, even with no role on a ticket: the run is finding tickets, getting a
+  // sandbox ready, or a ticket is between two roles. The manager is the one doing that, so she never reads as idle.
+  if (!busy.has(managerTitle())) {
+    if (between.length) busy.set(managerTitle(), { doing: `Passing ${between.map((k) => k.slice(k.indexOf('#'))).join(', ')} to the next role`, ticket: { number: Number(between[0]!.split('#')[1]), title: tickets.get(between[0]!)?.title, url: tickets.get(between[0]!)?.url } })
+    else if (running) busy.set(managerTitle(), { doing: 'Running the line' })
+    else if (live) busy.set(managerTitle(), { doing: 'Getting the run ready' })
+  }
   return crew().map((m) => ({ ...m, colour: tileOf(m.id, m.kind, m.seat), ...busy.get(m.role) }))
 }
 
@@ -445,7 +462,7 @@ interface Run {
   opened?: string
   merged?: string
   pr?: { url: string; number: number; checks?: string }
-  outcome: 'running' | 'stopped' | 'review' | 'design' | 'merged' | 'closed' | 'handed-back' | 'failed'
+  outcome: 'running' | 'stopped' | 'review' | 'design' | 'checked' | 'merged' | 'closed' | 'handed-back' | 'failed'
   note?: string
   sendBacks: number
 }
@@ -458,7 +475,8 @@ const OLD_STAGES: Record<string, { stage: string; role: string }> = { implementi
 function runs(events: FactoryEvent[]): Run[] {
   const groups = new Map<string, FactoryEvent[]>()
   for (const e of events) {
-    if (e.issue === undefined) continue
+    // Handing a ticket out is not a run of it.
+    if (e.issue === undefined || e.kind === 'assigned') continue
     const key = `${e.repo}#${e.issue}`
     groups.set(key, [...(groups.get(key) ?? []), e])
   }
@@ -495,7 +513,7 @@ function runs(events: FactoryEvent[]): Run[] {
       run.merged = info.pr.merged ?? undefined
     }
     run.merged ??= list.find((e) => e.kind === 'merged')?.ts
-    run.outcome = run.merged ? 'merged' : info?.pr?.state === 'CLOSED' ? 'closed' : run.opened ? 'review' : last.kind === 'design' ? 'design' : last.kind === 'handback' ? 'handed-back' : last.kind === 'failed' ? 'failed' : last.kind in WORKING && isAlive(last.pid) ? 'running' : 'stopped'
+    run.outcome = run.merged ? 'merged' : info?.pr?.state === 'CLOSED' ? 'closed' : run.opened ? 'review' : last.kind === 'design' ? 'design' : last.kind === 'report' ? 'checked' : last.kind === 'handback' ? 'handed-back' : last.kind === 'failed' ? 'failed' : last.kind in WORKING && isAlive(last.pid) ? 'running' : 'stopped'
     out.push(run)
   }
   return out.sort((a, b) => b.started.localeCompare(a.started))
@@ -908,6 +926,12 @@ async function snapshot(): Promise<string> {
       }
       t.stage = 'queued'
       t.note = pending.length ? `Ready: builds on the unmerged work of ${pending.map(short).join(', ')}` : undefined
+      // It was blocked when designs were looked at, so its own design was passed over: a drawing that waits for
+      // an answer still stops it here, or the board would offer a build the runner refuses.
+      if (t.designReview?.state === 'waiting') {
+        t.stage = 'needs-you'
+        t.note = `The design is drawn${t.designReview.round > 1 ? ' again, with the changes you asked for' : ''}. Approve it or ask for changes. Nothing is built until you do.`
+      }
       t.station = stationOf([t])
     }
     if (f.tickets.length) f.station = stationOf(f.tickets)
@@ -948,7 +972,7 @@ async function snapshot(): Promise<string> {
   }
   features.sort((a, b) => b.updated.localeCompare(a.updated))
   const busyNow = features.flatMap((f) => f.tickets).filter((t) => ['starting', 'working', 'waiting', 'shipping'].includes(t.stage)).length
-  const body = JSON.stringify({ next: nextSteps(features, busyNow), runsNow: runsNow(), ticketsPerRun: config.team.ticketsPerRun, generatedAt: new Date().toISOString(), me, repos: Object.keys(repos), features, team: roster(events, features), managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
+  const body = JSON.stringify({ next: nextSteps(features, busyNow), runsNow: runsNow(), ticketsPerRun: config.team.ticketsPerRun, generatedAt: new Date().toISOString(), me, repos: Object.keys(repos), features, team: roster(events, features, runsNow().length > 0), managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
   // Turned away for asking too often: keep what was last read on screen and leave GitHub alone for a minute.
   if (errors.some((e) => /limiting requests/.test(e))) {
     quietUntil = Date.now() + 60_000
@@ -1017,6 +1041,8 @@ const caughtUp = new Map<string, number>()
 /**
  * A pull request you merged is news the runner has to act on: close the ticket if GitHub did not, and tell the
  * tracker. Nobody should have to start a run for that, so the board sends the runner to record it.
+ * A pull request merged into another ticket's branch is not on the base branch yet, and the runner records
+ * nothing for it: counting it as news would start a run every ten minutes that finds nothing to do.
  */
 function catchUpOnMerges(features: Feature[], events: FactoryEvent[]): void {
   const recorded = new Set(events.filter((e) => e.kind === 'merged').map((e) => `${e.repo}#${e.issue}`))
@@ -1024,7 +1050,7 @@ function catchUpOnMerges(features: Feature[], events: FactoryEvent[]): void {
   for (const f of features) {
     for (const t of f.tickets) {
       const key = t.repo ?? f.repo
-      if (t.stage === 'merged' && t.pr?.merged && Date.now() - Date.parse(t.pr.merged) < 14 * 86_400_000 && !recorded.has(`${key}#${t.number}`)) news.add(key)
+      if (t.stage === 'merged' && t.pr?.merged && Date.now() - Date.parse(t.pr.merged) < 14 * 86_400_000 && !recorded.has(`${key}#${t.number}`) && !t.pr.into) news.add(key)
     }
   }
   if (!news.size) return
