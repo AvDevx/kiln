@@ -486,6 +486,22 @@
   .check .more-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
   .check .md:not(.cut), .check.all .md, .tk-part .md { max-height: none; padding: 0; color: var(--ink); font-size: 14.5px; line-height: 1.5; }
   /* The pictures: one large on a dark stage, the rest as a strip to pick from. */
+  body.in-studio .dock { display: none; }
+  .studio { display: grid; grid-template-columns: minmax(320px, 420px) minmax(0, 1fr); height: calc(100vh - 122px); }
+  .studio-chat { overflow: auto; padding: 18px 18px 0; border-right: 1px solid var(--steel); background: var(--floor); }
+  .studio-chat .seat { margin: 0; max-width: none; } .studio-chat .seat-head h1 { font-size: 22px; flex-basis: 160px; } .studio-chat .turn.you { margin-left: 8%; }
+  .studio-chat .say { position: sticky; bottom: 0; margin: 0 -18px; padding: 12px 18px 16px; background: var(--floor); border-top: 1px solid var(--steel); } .studio-chat .say textarea { min-height: 72px; }
+  .studio-view { overflow: auto; padding: 16px 22px 22px; display: flex; flex-direction: column; }
+  .studio-head { display: flex; align-items: flex-end; gap: 16px; } .studio-head > div { flex: 1; min-width: 0; } .studio-head h1 { margin: 0; font: 700 26px/1.1 var(--sign); color: #fff; overflow-wrap: anywhere; }
+  .studio-crumb { margin: 0 0 4px; font-size: 13px; } .studio-crumb a { color: #9cc7ff; }
+  .studio-view .design-live { flex: 1; display: flex; flex-direction: column; min-height: 0; } .studio-view .design-frame { flex: 1; height: auto; min-height: 360px; }
+  @media (max-width: 900px) { .studio { grid-template-columns: 1fr; height: auto; } .studio-chat { border-right: 0; border-bottom: 1px solid var(--steel); max-height: 50vh; } .studio-view .design-frame { min-height: 70vh; } }
+  .design-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 10px 0 8px; } .design-bar b { color: #fff; } .design-grow { flex: 1; }
+  .design-versions { display: inline-flex; gap: 4px; } .design-versions button { padding: 4px 9px; border: 1px solid var(--steel); border-radius: 5px; background: none; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+  .design-versions button[aria-pressed="true"] { background: var(--steel); color: #fff; font-weight: 600; } .design-versions button:focus-visible { outline: 2px solid var(--paint); outline-offset: 2px; }
+  .design-frame { display: block; width: 100%; height: min(72vh, 760px); border: 1px solid var(--steel); border-radius: 8px; background: #fff; }
+  .design-old { display: block; margin-top: 6px; color: var(--paint); font-size: 13.5px; } .design-old:empty { display: none; }
+  .design-h { margin: 18px 0 0; font-size: 14px; color: #a9bac9; font-weight: 600; }
   .viewer { margin: 10px 0 0; background: var(--rivet); border-radius: 8px; padding: 14px; }
   .viewer .stage { display: flex; align-items: center; justify-content: center; min-height: 320px; max-height: 68vh; }
   .viewer .stage img { max-width: 100%; max-height: 66vh; border-radius: 4px; cursor: zoom-in; box-shadow: 0 8px 24px rgba(0, 0, 0, .5); }
@@ -691,6 +707,12 @@
   </div>
 </section>
 
+<section class="page" id="page-design" hidden>
+  <div class="studio">
+    <div class="studio-chat"><div class="seat" id="studioseat"></div></div>
+    <div class="studio-view" id="studioview"></div>
+  </div>
+</section>
 <section class="page" id="page-grill" hidden>
   <div class="chat-desk" id="chatdesk">
     <aside class="mate-side" id="mateside" aria-label="The team member you are talking to" hidden></aside>
@@ -899,9 +921,11 @@ function showPage() {
   // "#grill/<id>" is one feature's grilling; it has no tab of its own.
   const grill = location.hash.startsWith('#grill/')
   const ticket = location.hash.startsWith('#ticket/')
-  const page = grill ? 'grill' : ticket ? 'ticket' : PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'floor'
-  for (const p of [...PAGES, 'grill', 'ticket']) document.getElementById('page-' + p).hidden = p !== page
-  if (grill || ticket) { document.title = grill ? 'Kiln: Grilling' : 'Kiln: Ticket'; for (const a of document.querySelectorAll('.pages a')) a.removeAttribute('aria-current'); return }
+  const studio = location.hash.startsWith('#design/')
+  document.body.classList.toggle('in-studio', studio)
+  const page = studio ? 'design' : grill ? 'grill' : ticket ? 'ticket' : PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'floor'
+  for (const p of [...PAGES, 'grill', 'ticket', 'design']) document.getElementById('page-' + p).hidden = p !== page
+  if (grill || ticket || studio) { document.title = studio ? 'Kiln: Design' : grill ? 'Kiln: Grilling' : 'Kiln: Ticket'; for (const a of document.querySelectorAll('.pages a')) a.removeAttribute('aria-current'); return }
   for (const a of document.querySelectorAll('.pages a')) a.getAttribute('href') === '#' + page ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')
   document.title = 'Kiln: ' + page[0].toUpperCase() + page.slice(1)
 }
@@ -1562,6 +1586,43 @@ function decisionOf(e) {
   if (e.kind === 'failed') return ['The run failed', e.detail ?? '']
   return [e.kind, e.detail ?? '']
 }
+// ---- The design studio: the designer's chat on the left, the design on the right ----
+const onDesign = () => /^#design\/([^/]+)\/(\d+)$/.exec(location.hash)
+let studioChat = '', studioFor = '', studioShown = '', studioLatest = 0
+function loadStudio(force) {
+  const m = onDesign()
+  if (!m || !lastState) return
+  const repo = decodeURIComponent(m[1]), number = Number(m[2]), id = repo + '#' + number
+  const hit = lastState.features.flatMap((f) => f.tickets.map((t) => ({ f, t }))).find(({ f, t }) => (t.repo ?? f.repo) === repo && t.number === number)
+  const t = hit && { ...hit.t, repo }
+  const back = '#ticket/' + encodeURIComponent(repo) + '/' + number
+  if (studioFor !== id) {
+    studioFor = id; studioChat = ''; studioShown = ''; seatShown = ''; studioLatest = 0
+    $('studioseat').replaceChildren()
+    send('/api/grill/open', { design: true, repo, number }).then(([ok, out]) => {
+      if (studioFor !== id) return
+      if (ok) { studioChat = out.id; loadSeat(true) }
+      else $('studioseat').replaceChildren(el('p', { class: 'lede', style: 'margin:0' }, out.error + ' ', el('a', { href: back }, 'Back to the ticket')))
+    })
+  }
+  const design = t?.design?.design
+  const mark = JSON.stringify([id, design, t?.designReview?.state])
+  if (!force && mark === studioShown) return
+  studioShown = mark
+  // A version just made is the one to look at.
+  const latest = design?.versions.at(-1) ?? 0
+  if (latest !== studioLatest) { designAt[id] = latest; studioLatest = latest }
+  const waiting = t?.designReview?.state === 'waiting'
+  $('studioview').replaceChildren(...[
+    el('div', { class: 'studio-head' },
+      el('div', {}, el('p', { class: 'studio-crumb' }, el('a', { href: back }, repo + ' #' + number)), el('h1', {}, t?.title ?? 'This ticket is not on the board any more')),
+      waiting && el('button', { type: 'button', class: 'btn main', onclick: async () => { await answerDesign(t, 'approve', ''); location.hash = back } }, 'Approve version ' + latest)),
+    !waiting && t && el('p', { class: 'note' }, t.designReview?.state === 'approved' ? 'You approved this design. The team builds from version ' + latest + '.' : 'This design is not waiting for your answer right now.'),
+    design ? clickable(repo, t) : el('p', { class: 'lede' }, 'There is no clickable design for this ticket yet. Ask the designer on the left to make one.')
+  ].filter(Boolean))
+}
+addEventListener('hashchange', () => { studioShown = ''; loadStudio(true) })
+
 async function loadTicket() {
   clearTimeout(ticketTimer)
   const m = onTicket()
@@ -1626,6 +1687,33 @@ const MUST_READ = /^(unresolved|for you to check|merge danger)/i
 /** Which picture the viewer shows, and which long lists you opened, kept while the page redraws. */
 const pos = { shots: 0, designs: 0 }
 const folded = new Set()
+// The clickable design. An agent wrote the page, so the frame gives it its own scripts and nothing of the board.
+let designAt = {}
+function clickable(repo, t) {
+  const { versions, checked } = t.design.design
+  const key = repo + '#' + t.number
+  const latest = versions.at(-1)
+  if (!versions.includes(designAt[key])) designAt[key] = latest
+  const src = (v) => '/design/' + encodeURIComponent(repo) + '/' + t.number + '/v' + v + '.html'
+  const frame = el('iframe', { class: 'design-frame', sandbox: 'allow-scripts', referrerpolicy: 'no-referrer', title: 'The design for ticket ' + t.number + ', version ' + designAt[key], src: src(designAt[key]) })
+  const full = el('a', { class: 'btn', href: src(designAt[key]), target: '_blank', rel: 'noopener noreferrer' }, 'Open in a full tab')
+  const save = el('a', { class: 'btn', href: src(designAt[key]) + '?download', download: '' }, 'Download')
+  const old = el('span', { class: 'design-old' })
+  const show = (v) => {
+    designAt[key] = v
+    frame.src = full.href = src(v); save.href = src(v) + '?download'
+    frame.title = 'The design for ticket ' + t.number + ', version ' + v
+    old.textContent = v === latest ? '' : 'This is an earlier version. Your answer below is about version ' + latest + '.'
+    for (const b of pick.querySelectorAll('button')) b.setAttribute('aria-pressed', String(Number(b.dataset.v) === v))
+  }
+  const pick = el('span', { class: 'design-versions', role: 'group', 'aria-label': 'Version' }, versions.length > 1 && versions.map((v) => el('button', { type: 'button', 'data-v': String(v), onclick: () => show(v) }, v === latest ? 'Version ' + v + ' (latest)' : 'Version ' + v)))
+  const box = el('div', { class: 'design-live' },
+    el('div', { class: 'design-bar' }, el('b', {}, 'Click through it'), pick, el('span', { class: 'design-grow' }), !checked && el('span', { class: 'tag', title: 'This repo has no browser set up, so the designer could not open the page to check it or take pictures of it.' }, 'Not checked in a browser'), full, save),
+    frame, old,
+    el('p', { class: 'note', style: 'margin:8px 0 0' }, 'It runs here with made-up data. It is locked: it cannot reach the board, your machine or the internet. The download is one file you can send to someone.'))
+  show(designAt[key])
+  return box
+}
 function viewer(repo, t, kind = 'shots') {
   const design = kind === 'designs'
   const shots = (design ? t.design : t.shots).shots
@@ -1672,7 +1760,7 @@ function todoOf(t, f, history) {
         el('button', { class: 'do', type: 'button', onclick: () => answerDesign(t, 'changes', box.value) }, 'Send to the designer'),
         el('button', { class: 'do alt', type: 'button', onclick: () => { ask.hidden = true } }, 'Cancel')))
     const out = block(false, 'The design is yours to approve',
-      (t.designReview.round > 1 ? 'The designer redrew it with the changes you asked for. ' : '') + 'Look at the frames under "The design" below. Nothing is built until you approve it.',
+      (t.designReview.round > 1 ? 'The designer redrew it with the changes you asked for. ' : '') + 'Click through it under "The design" below. Nothing is built until you approve it.',
       el('button', { class: 'do', type: 'button', onclick: () => answerDesign(t, 'approve', '') }, 'Approve the design'),
       el('button', { class: 'do alt', type: 'button', onclick: () => { ask.hidden = false; box.focus() } }, 'Ask for changes'))
     out.append(ask)
@@ -1796,9 +1884,12 @@ function renderTicket() {
       el('p', { class: 'note', style: 'margin:0 0 10px' }, 'Written on ' + WHEN(history.findLast((e) => e.kind === 'report').ts) + ' by the ' + (history.findLast((e) => e.kind === 'report').role ?? 'tester').toLowerCase() + '. No code was changed, so there is no pull request.'),
       el('div', { style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, history.findLast((e) => e.kind === 'report').detail ?? '')),
 
-    t.design?.shots.length > 0 && part('The design',
+    (t.design?.shots.length > 0 || t.design?.design) && part('The design',
       t.designReview && el('p', { class: 'note', style: 'margin:0 0 10px' }, t.designReview.state === 'approved' ? 'Approved by you on ' + WHEN(t.designReview.at) + '.' + (t.designReview.changes ? ' You said: ' + t.designReview.changes : '') : t.designReview.state === 'changes' ? 'You asked for changes on ' + WHEN(t.designReview.at) + ': ' + t.designReview.changes : 'Waiting for you to approve it' + (t.designReview.round > 1 ? ' (drawing ' + t.designReview.round + ')' : '') + '.'),
-      viewer(repo, t, 'designs'),
+      t.design.design && t.designReview?.state === 'waiting' && el('p', { style: 'margin:0 0 4px' }, el('a', { class: 'btn main', href: '#design/' + encodeURIComponent(repo) + '/' + t.number }, 'Change it with the designer')),
+      t.design.design && clickable(repo, t),
+      t.design.shots.length > 0 && t.design.design && el('h3', { class: 'design-h' }, 'A picture of each state'),
+      t.design.shots.length > 0 && viewer(repo, t, 'designs'),
       el('p', { class: 'note', style: 'margin-top:10px' }, 'Drawn by the ' + (t.design.by ?? 'UI designer').toLowerCase() + ' on ' + WHEN(t.design.at) + ', from the app\'s own colours, type and spacing. It is a drawing of what to build, not the app running.'),
       t.design.note && el('details', {}, el('summary', {}, 'The tokens and components it is built from'), el('div', { class: 'md' }, markdown(t.design.note)))),
 
@@ -1889,6 +1980,7 @@ function renderNext(steps, state) {
 }
 
 function render(state) {
+  queueMicrotask(() => loadStudio())
   managerName = (state.team ?? []).find((m) => m.id === 'manager')?.name ?? state.managerTitle ?? 'Manager'
   if (!dockOpen) $('dockbtn').textContent = 'Ask ' + managerName
   renderNext(state.next, state)
@@ -2032,9 +2124,9 @@ function renderRunsNow(state) {
 // ---- The hot seat: one feature's grilling ----
 let seatTimer = null
 let seatShown = ''
-const seatId = () => (location.hash.startsWith('#grill/') ? location.hash.slice(7) : onTicket() ? ticketChat : '')
+const seatId = () => (location.hash.startsWith('#grill/') ? location.hash.slice(7) : onTicket() ? ticketChat : onDesign() ? studioChat : '')
 /** Where the conversation is drawn: its own page, or the foot of a ticket's view. */
-const seatBox = () => (onTicket() ? $('ticketseat') : $('seat'))
+const seatBox = () => (onTicket() ? $('ticketseat') : onDesign() ? $('studioseat') : $('seat'))
 
 /** The form for one round of questions. Returns the node and a function that reads the answers. */
 function askForm(questions) {
@@ -2295,22 +2387,25 @@ addEventListener('hashchange', () => loadDock())
 
 function renderSeat(g) {
   const about = g.about
-  if (!onTicket()) { seatAbout = about ?? null; mateSide() }
+  if (!onTicket() && !onDesign()) { seatAbout = about ?? null; mateSide() }
   const working = g.status === 'working'
   const last = g.turns.at(-1)
   const questions = !working && last?.who === 'team' ? last.questions : undefined
   const head = el('div', { class: 'seat-head' },
-    el('a', { class: 'back', href: about?.kind === 'mate' ? '#team' : '#floor' }, about?.kind === 'mate' ? 'Back to the team' : 'Back to the floor'),
-    el('h1', {}, about?.kind === 'mate' ? 'Chat with ' + g.card : g.card),
+    el('a', { class: 'back', href: about?.kind === 'design' ? '#ticket/' + encodeURIComponent(about.repo) + '/' + about.number : about?.kind === 'mate' ? '#team' : '#floor' }, about?.kind === 'design' ? 'Back to the ticket' : about?.kind === 'mate' ? 'Back to the team' : 'Back to the floor'),
+    el('h1', {}, about?.kind === 'design' ? 'With the designer' : about?.kind === 'mate' ? 'Chat with ' + g.card : g.card),
     el('span', { class: 'pill ' + (working ? 'running' : g.status === 'done' ? 'merged' : g.status === 'failed' ? 'bad' : 'review') }, working ? 'Working' : g.status === 'done' ? 'Finished' : g.status === 'failed' ? 'Stopped' : 'Your move'),
     working && el('button', { type: 'button', class: 'btn', onclick: async () => { await send('/api/grill/stop', { id: g.id }); loadSeat(true) } }, 'Stop'),
     el('button', { type: 'button', class: 'btn danger', onclick: async () => {
       if (!confirm(about ? 'Clear this conversation? Anything it already changed stays.' : 'Take this session off the board? The conversation is deleted, and so is a proposal you have not published. Anything already on GitHub or the tracker stays.')) return
       await send('/api/grill/close', { id: g.id })
       if (onTicket()) { ticketFor = ''; return loadTicket() }
+      if (onDesign()) { studioFor = ''; return loadStudio(true) }
       location.hash = '#floor'; refresh()
     } }, about ? 'Clear chat' : 'Close session'))
-  const intro = about && !g.turns.length && el('p', { class: 'lede', style: 'margin:0 0 16px' }, about.kind === 'ticket'
+  const intro = about && !g.turns.length && el('p', { class: 'lede', style: 'margin:0 0 16px' }, about.kind === 'design'
+    ? 'Say what to change, in your own words: "make the total bold", "show what an empty basket looks like", "try the button on the left". Each change is a new version on the right, and the earlier ones are kept. Approve when it is what you want built.'
+    : about.kind === 'ticket'
     ? 'Ask anything about this ticket: what the team did and why, what the pull request changes, why it is waiting. You can also have the ticket changed, or a follow-up written. It reads the ticket, the pull request and the logs before it answers.'
     : 'Ask ' + (about.name ?? 'the ' + about.title.toLowerCase()) + ' how they work, why they built or judged something the way they did, or what they think of an idea. Tell them to work differently from now on and they will change their own instructions, after asking you.')
   const turns = g.turns.map((t, n) => {
@@ -2353,6 +2448,7 @@ function renderSeat(g) {
   }
   seatBox().replaceChildren(...[head, intro, ...turns, ...tail].filter(Boolean))
   if (onTicket()) { const col = seatBox().closest('.desk-chat'); col.scrollTop = col.scrollHeight }
+  if (onDesign()) { const col = seatBox().closest('.studio-chat'); col.scrollTop = col.scrollHeight; if (!working) loadStudio() }
 }
 
 async function loadSeat(force) {

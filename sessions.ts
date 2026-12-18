@@ -22,6 +22,8 @@ export interface SessionTool {
 export const boardTool = (name: string) => `mcp__board__${name}`
 
 export interface SessionOptions {
+  /** Claude's own tools are cut down to these: no other is even offered to the session. Left out: all of them. */
+  only?: string[]
   /** Tools the board gives this session, on top of Claude's own. Each is allowed without asking. */
   tools?: SessionTool[]
   /** The folder the session works in. */
@@ -94,6 +96,8 @@ const real: Sessions = {
       allowedTools: [...options.allowedTools, ...(options.tools ?? []).map((t) => boardTool(t.name))],
       ...(options.tools?.length ? { mcpServers: { board: createSdkMcpServer({ name: 'board', version: '1.0.0', tools: options.tools.map((t) => tool(t.name, t.description, t.input, t.run)) }) } } : {}),
       permissionMode: 'acceptEdits',
+      // A cut-down session also gets none of the person's connectors (mail, chat, a browser).
+      ...(options.only ? { tools: options.only, strictMcpConfig: true } : {}),
       systemPrompt: { type: 'preset', preset: 'claude_code', append: options.instructions },
       includePartialMessages: true,
       ...(options.resume ? { resume: options.resume } : {}),

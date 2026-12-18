@@ -21,10 +21,11 @@ import { clearOldSteps, masked, designReview, eventsSize, isAlive, lastStep, rea
 import { statusOf, type Facts, type Status } from './status.ts'
 import { docsWaiting, inspectFolder, jobFor, openDocsPr, setUp } from './onboard.ts'
 import { github as gh, type GqlIssue, type GqlPr } from './github.ts'
-import { answerAsk, useBoard, closeGrill, editProposal, getGrill, listGrills, loadGrills, onGrillChange, openChat, publishProposal, replyGrill, startGrill, stopGrill } from './grill.ts'
+import { answerAsk, onStudioVersion, useBoard, closeGrill, editProposal, getGrill, listGrills, loadGrills, onGrillChange, openChat, publishProposal, replyGrill, startGrill, stopGrill } from './grill.ts'
 import { choreBlocking, chores, setChore } from './proposal.ts'
 import { canStart, dequeue, enqueue, queued, toFront, type Queued } from './queue.ts'
 import type { Board } from './controls.ts'
+import { designHeaders, fromBoardPage } from './designlock.ts'
 import { decide, freshMemory, MODES, type Memory, type Mode } from './watch.ts'
 
 const PORT = Number(process.env.KILN_BOARD_PORT ?? 4180)
@@ -69,6 +70,8 @@ interface Shots {
   by?: string
   note: string
   shots: { file: string; caption: string }[]
+  /** For a design: the versions of the clickable page that are kept, and whether it was looked at in a browser. */
+  design?: { versions: number[]; checked: boolean }
 }
 const SHOTS_DIR = join(KILN_HOME, 'state', 'shots')
 /** The UI designer's mock-ups are kept the same way as screenshots, in a folder of their own. */
@@ -847,8 +850,9 @@ async function health(): Promise<object> {
 const own = (req: IncomingMessage) => [`127.0.0.1:${PORT}`, `localhost:${PORT}`].includes(req.headers.host ?? '')
 
 /** A page on another site must not be able to rewrite the prompts through the reader's browser. */
+/** Every route that changes something asks this first. See designlock.ts for why it is this strict. */
 function fromThisPage(req: IncomingMessage): boolean {
-  return own(req) && [`127.0.0.1:${PORT}`, `localhost:${PORT}`].some((h) => req.headers.origin === `http://${h}`) && (req.headers['content-type'] ?? '').startsWith('application/json')
+  return fromBoardPage(req.headers, PORT)
 }
 
 async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -1427,7 +1431,7 @@ const managerBoard: Board = {
     }
   },
   log: ({ repo, issue, last }) => readEvents().filter((e) => !LIVE_ONLY.has(e.kind) && (!repo || e.repo === repo) && (issue === undefined || e.issue === issue)).slice(-last).map(({ ts, kind, by, repo: r, issue: i, role, detail, error, what, did }) => ({ ts, kind, by, repo: r, issue: i, role, detail, error, what, did })),
-  chats: () => listGrills().map((g) => ({ id: g.id, about: g.about ? (g.about.kind === 'ticket' ? `ticket #${g.about.number}` : `chat with the ${g.about.title}`) : `grilling: ${g.card}`, repo: g.repo, status: g.status, waitingQuestions: g.status === 'waiting' ? (g.turns.at(-1)?.questions ?? []).map((q) => q.title) : [], ticketsToPublish: g.proposal && !g.published ? g.proposal.tickets.length : 0 })),
+  chats: () => listGrills().map((g) => ({ id: g.id, about: g.about ? (g.about.kind === 'ticket' ? `ticket #${g.about.number}` : g.about.kind === 'design' ? `the design studio for #${g.about.number}` : `chat with the ${g.about.title}`) : `grilling: ${g.card}`, repo: g.repo, status: g.status, waitingQuestions: g.status === 'waiting' ? (g.turns.at(-1)?.questions ?? []).map((q) => q.title) : [], ticketsToPublish: g.proposal && !g.published ? g.proposal.tickets.length : 0 })),
   roles: () => flow.map((f) => f.role.toLowerCase()),
   repos: () => Object.keys(repos),
   startRun: async (body) => startRun({ ...body, by: `${named('manager', 0) ?? 'the manager'}, from the chat` }),
@@ -1453,6 +1457,21 @@ const managerBoard: Board = {
   }
 }
 useBoard(managerBoard)
+// A version made in the studio is written into the designer's note, so the developer and the tester read what
+// changed, and into the log.
+onStudioVersion((key, number, version, said) => {
+  const review = designReview(key, number)
+  const stage = flow.find((f) => f.prompt === 'ui-design.md')?.id ?? 'ui'
+  const line = `**Changed with the person in the studio (version ${version}):** ${said.trim().slice(0, 1500) || 'No note.'}`
+  if (review) {
+    const note = review.notes.find((n) => n.stage === stage)
+    if (note) note.text += `\n\n${line}`
+    else review.notes.push({ stage, text: line })
+    saveDesignReview(key, number, review)
+  }
+  record({ repo: key, kind: 'action', by: 'person', issue: number, detail: `made version ${version} of the design with the designer` })
+  forget()
+})
 
 function stopRun(pid: number, who: 'person' | 'manager' = 'person'): string | undefined {
   const run = runsNow().find((r) => r.pid === pid)
@@ -1628,6 +1647,13 @@ createServer(async (req, res) => {
     if (url.pathname === '/') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
       res.end(readFileSync(join(HERE, 'board.html')))
+    } else if (url.pathname.startsWith('/design/') && req.method === 'GET') {
+      // The clickable design, one version of it. An agent wrote this page, so it goes out locked: see designlock.ts.
+      // Reading it changes nothing, so a plain page load is enough to open it in a full tab.
+      const m = /^\/design\/([\w.-]+)\/(\d+)\/v(\d+)\.html$/.exec(decodeURIComponent(url.pathname))
+      const file = m && own(req) && repos[m[1]!] ? join(DESIGNS_DIR, m[1]!, m[2]!, `v${Number(m[3])}.html`) : ''
+      if (!file || !existsSync(file)) res.writeHead(404, { 'content-type': 'text/plain' }).end('No such design.')
+      else res.writeHead(200, designHeaders(PORT, url.searchParams.has('download') ? `design-${m![1]}-${m![2]}-v${Number(m![3])}.html` : undefined)).end(readFileSync(file))
     } else if (url.pathname.startsWith('/shots/') || url.pathname.startsWith('/designs/')) {
       // A picture the runner saved: repo, ticket number and a plain file name, nothing that can climb out of the folder.
       // Only pictures are served. The designer's mock-up page is written by an agent, so the board never serves it.
@@ -1777,7 +1803,13 @@ createServer(async (req, res) => {
         // A chat about a ticket or with a team member. What the board shows of it is what the session is told.
         // The last picture of the board will do, however old: waiting to redraw it would make opening a chat slow.
         const state = JSON.parse(lastBody ?? (await snapshot())) as { features: Feature[]; team: Member[] }
-        if (body.role !== undefined) {
+        if (body.design === true) {
+          // The design studio: the designer's chat on one ticket's design, while it still waits for the person.
+          const repo = String(body.repo ?? '')
+          const hit = state.features.flatMap((f) => f.tickets.map((t) => ({ f, t }))).find(({ f, t }) => (t.repo ?? f.repo) === repo && t.number === Number(body.number))
+          refusal = !hit ? 'That ticket is not on the board.' : hit.t.designReview?.state !== 'waiting' ? 'Only a design that waits for your answer can be changed here.' : runsNow().some((r) => r.what.includes(`#${hit.t.number}`)) ? 'The team is working on this ticket right now.' : undefined
+          if (!refusal) out = openChat({ kind: 'design', repo, number: hit!.t.number, title: hit!.t.title })
+        } else if (body.role !== undefined) {
           const member = state.team.find((m) => m.id === String(body.role))
           refusal = member ? undefined : 'No such team member.'
           if (member) out = openChat({ kind: 'mate', role: member.id, name: member.name, title: member.role })

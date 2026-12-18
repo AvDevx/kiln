@@ -36,6 +36,24 @@ useSessions({
           hear({ type: 'tool', name: 'mcp__board__send_back', input: {} })
           did = JSON.stringify(await use('send_back', { repo: open[2], issue: Number(open[1]), to: 'tester', say: text.split('\n').at(-1) }))
         }
+        // In the design studio the stand-in designer really writes a page, so a new version shows on the right.
+        if (options.cwd.includes('/state/designs/') && /bold|bigger|change|make/i.test(text)) {
+          const { readdirSync, readFileSync, writeFileSync } = await import('node:fs')
+          const latest = readdirSync(options.cwd).filter((f) => /^v\d+\.html$/.test(f)).sort((x, y) => Number(x.slice(1, -5)) - Number(y.slice(1, -5))).at(-1)
+          hear({ type: 'tool', name: 'Read', input: { file_path: `${options.cwd}/${latest}` } })
+          await new Promise((r) => setTimeout(r, 600))
+          const page = latest ? readFileSync(`${options.cwd}/${latest}`, 'utf8') : '<!doctype html><title>Design</title><main><h1>Your basket</h1></main>'
+          hear({ type: 'tool', name: 'Write', input: { file_path: `${options.cwd}/design.html` } })
+          writeFileSync(`${options.cwd}/design.html`, page.replace('</style>', `.total{font-size:${18 + 2 * n}px;color:#b3261e}</style>`).replace('<h1>Your basket</h1>', `<h1>Your basket</h1><p>Changed in the studio, message ${n + 1}.</p>`))
+          did = 'studio'
+        }
+        if (did === 'studio') {
+          n++
+          const short = 'Practice board: I made the total larger and red, and added a line under the heading. Look at the Total row on the right.'
+          for (const word of short.split(/(?<= )/)) { await new Promise((r) => setTimeout(r, 40)); hear({ type: 'words', text: word }) }
+          hear({ type: 'said', text: short })
+          return {}
+        }
         if (did) {
           const short = `Practice board: her tool answered ${did.slice(0, 220)}`
           for (const word of short.split(/(?<= )/)) hear({ type: 'words', text: word })

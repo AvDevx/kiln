@@ -155,3 +155,33 @@ test('what she asks to do is kept with her chat, done only on a yes, and she is 
   expect(fake.opened[0]!.heard.at(-1)).toContain('The user said no')
   closeGrill(chat.id)
 })
+
+test('in the design studio the designer only reads and writes, and a page it writes becomes the next version', async () => {
+  const { writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const { designDir, versionsIn } = await import('../studio.ts')
+  const { repos } = await import('../config.ts')
+  const key = 'app'
+  ;(repos as Record<string, unknown>)[key] = { path: process.env.KILN_HOME, github: 'acme/app', baseBranch: 'main' }
+  // The scripted designer writes a page on its second reply only.
+  const fake = fakeSessions((_, n) => (n === 2 ? 'Made the total bold.' : 'It is a basket with a total.'))
+  useSessions({ opened: fake.opened, open(options) { const s = fake.open(options); return { ...s, get closed() { return s.closed }, async send(text, hear) { if (fake.opened[0]!.heard.length === 1) writeFileSync(join(options.cwd, 'design.html'), '<p>bold</p>'); return s.send(text, hear) } } } } as never)
+  const made: number[] = []
+  const { onStudioVersion } = await import('../grill.ts')
+  onStudioVersion((_, __, version) => void made.push(version))
+  const chat = openChat({ kind: 'design', repo: key, number: 14, title: 'Basket' })
+
+  replyGrill(chat.id, 'What is this screen?')
+  await settle()
+  expect(getGrill(chat.id)!.version).toBeUndefined()
+  replyGrill(chat.id, 'Make the total bold.')
+  await settle()
+
+  expect(fake.opened[0]!.options.allowedTools).toEqual(['Read', 'Glob', 'Grep', 'Write', 'Edit'])
+  expect(fake.opened[0]!.options.only).toEqual(['Read', 'Glob', 'Grep', 'Write', 'Edit'])
+  expect(fake.opened[0]!.options.cwd).toBe(designDir(key, 14))
+  expect(getGrill(chat.id)!.version).toBe(1)
+  expect(versionsIn(designDir(key, 14))).toEqual([1])
+  expect(made).toEqual([1])
+  closeGrill(chat.id)
+})

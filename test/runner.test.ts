@@ -292,3 +292,32 @@ test('a ticket keeps its workspace until it is merged or closed, and loses it th
   factory.run(['--sync'])
   expect(existsSync(workspace(factory, 1))).toBe(false)
 })
+
+const designDir = (f: Factory, issue: number) => join(f.env.KILN_HOME!, 'state', 'designs', REPO_KEY, String(issue))
+
+test('a clickable design stops the ticket for approval, even on a repo with no browser, and is marked as not checked in one', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: { ...everyonePasses(), ui: { note: 'A totals row.', design: '<!doctype html><title>v1</title>' } } })
+
+  factory.run()
+
+  expect(factory.events().filter((e) => e.issue === 1).at(-1)).toMatchObject({ kind: 'design' })
+  expect(factory.repo().pulls).toHaveLength(0)
+  expect(readFileSync(join(designDir(factory, 1), 'v1.html'), 'utf8')).toContain('v1')
+  const index = JSON.parse(readFileSync(join(designDir(factory, 1), 'index.json'), 'utf8'))
+  expect(index.design).toEqual({ versions: [1], checked: false })
+  expect(index.note).toBe('A totals row.')
+})
+
+test('a redrawn design is a new version, and the earlier one is kept to compare', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: { ...everyonePasses(), ui: { note: 'A totals row.', design: '<title>a design</title>' } } })
+  factory.run()
+  // The person asks for changes, as the board records it.
+  const review = join(factory.env.KILN_HOME!, 'state', 'design-reviews', REPO_KEY, '1.json')
+  writeFileSync(review, JSON.stringify({ ...JSON.parse(readFileSync(review, 'utf8')), state: 'changes', changes: 'Make the total bold.' }))
+
+  factory.run(['--issue', '1'])
+
+  expect(existsSync(join(designDir(factory, 1), 'v1.html'))).toBe(true)
+  expect(existsSync(join(designDir(factory, 1), 'v2.html'))).toBe(true)
+  expect(JSON.parse(readFileSync(join(designDir(factory, 1), 'index.json'), 'utf8')).design.versions).toEqual([1, 2])
+})

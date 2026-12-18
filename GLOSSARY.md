@@ -87,3 +87,15 @@ How much the manager does unasked. Only when asked: nothing. Watch: she makes he
 ## Repair
 
 One of the two things the manager may do unasked to a ticket in trouble: try it again when the failure was not the work, or restart an agent that is stuck. Each is made once; if it does not hold, the ticket is left with the person.
+
+## Clickable design
+
+The designer's model of a screen as one page a person can open and use, with made-up data. It is not the app running. Each redraw is a new version, and the earlier ones are kept.
+
+## Locked
+
+How a clickable design is shown. It may run its own scripts, so it can be clicked through, and it cannot load anything, call anything, or reach the board.
+
+## Studio
+
+The view where the person changes a design with the designer: their conversation on the left, the clickable design on the right. Each change the designer makes is a new version. It is open while the design waits for the person's answer.

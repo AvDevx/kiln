@@ -14,6 +14,7 @@ import { KILN_HOME } from './home.ts'
 import { startOf, type Start } from './start.ts'
 import { github as gh } from './github.ts'
 import { sessions, type OpenSession } from './sessions.ts'
+import { designDir, studioBrief, takeVersion } from './studio.ts'
 import { carryOut, managerGuide, managerTools, type Ask, type Board } from './controls.ts'
 import { problemsWith, PROPOSING, publish, readProposal, splitProposal, type Proposal, type Published } from './proposal.ts'
 import { LOCAL_BACKEND } from './manager.ts'
@@ -46,6 +47,8 @@ export interface Turn {
 export type About =
   | { kind: 'ticket'; repo: string; number: number; title: string; stage?: string; pr?: string; logs?: string[] }
   | { kind: 'mate'; role: string; name?: string; title: string }
+  /** The design studio: the designer changes one ticket's design with the person. */
+  | { kind: 'design'; repo: string; number: number; title: string }
 
 export interface Grill {
   id: string
@@ -72,6 +75,8 @@ export interface Grill {
   published?: Published
   /** The session has not been told yet what was published. */
   untold?: boolean
+  /** For the design studio: the version the designer's last reply made, if it made one. */
+  version?: number
   /** For the manager's chat: what she wants to do that waits for the person's yes, and what came of each. */
   asks?: Ask[]
   /** False while a turn the board started is going: nobody asked, so she only looks. */
@@ -108,6 +113,10 @@ You cannot run an app or open a browser here. When the user wants to see how a t
 
 Answer what was asked, shortly, in plain words. Lead with the answer. Look things up before you answer; do not guess at what the code or a pull request says.`
 
+const STUDIO_END = `
+
+This is an open conversation while you work, not an interview. Most replies have no question block. Use it only when the user must choose between two designs you cannot both draw. Keep replies short: the design on their screen says the rest.`
+
 const READS = ['ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'sed -n', 'sort', 'uniq', 'cut', 'awk', 'jq', 'echo', 'pwd', 'date', 'git -C', 'git log', 'git show', 'git grep', 'git diff', 'git status', 'git branch', 'git ls-files', 'git ls-tree', 'git rev-parse', 'git blame', 'gh issue view', 'gh issue list', 'gh label list', 'gh pr list', 'gh pr view', 'gh pr diff', 'gh pr checks', 'gh repo view']
 
 /** The command that controls the board. Only the manager's chat may run it. */
@@ -120,6 +129,8 @@ const isManager = (about?: About) => about?.kind === 'mate' && about.role === 'm
 export function allowedTools(about?: About): string {
   const t = tracker()
   // The manager changes GitHub only through the board's tools, which keep her to her levels.
+  // The designer in the studio reads the app and writes the design. Nothing else: no commands, no GitHub.
+  if (about?.kind === 'design') return ['Read', 'Glob', 'Grep', 'Write', 'Edit'].join(',')
   const github = about?.kind === 'ticket' ? ['gh issue edit', 'gh issue comment'] : []
   // She writes no files: her chat sits in Kiln's own folder, where the settings and her limits are kept.
   return ['Read', 'Glob', 'Grep', 'Skill', 'Agent', 'Task', 'TodoWrite', ...(isManager(about) ? [] : ['Write', 'Edit']), ...[...READS, ...github].map((c) => `Bash(${c}:*)`), ...(t ? [toolPrefix(t.connector)] : [])].join(',')
@@ -130,6 +141,13 @@ export function allowedTools(about?: About): string {
 /** What a chat's session is told before the user's first message, and where it runs. */
 function chatStart(about: About): Start {
   const t = tracker()
+  if (about.kind === 'design') {
+    const repo = repos[about.repo]
+    if (!repo) throw new Error(`The repo "${about.repo}" is not in Kiln any more.`)
+    const dir = designDir(about.repo, about.number)
+    mkdirSync(dir, { recursive: true })
+    return { prompt: studioBrief({ number: about.number, title: about.title, github: repo.github, repoPath: repo.path }, dir), cwd: dir, dirs: [repo.path] }
+  }
   if (about.kind === 'ticket') {
     const repo = repos[about.repo]
     if (!repo) throw new Error(`The repo "${about.repo}" is not in Kiln any more.`)
@@ -190,6 +208,12 @@ const grills = new Map<string, Grill>()
 let board: Board | undefined
 export function useBoard(b: Board): void {
   board = b
+}
+
+/** Be told when the studio made a new version of a design. The board keeps the record of it. */
+let studioMade: (repo: string, issue: number, version: number, said: string) => void = () => {}
+export function onStudioVersion(tell: typeof studioMade): void {
+  studioMade = tell
 }
 
 /** The open session of each conversation, and the timer that closes one nobody has written to for a while. */
@@ -284,7 +308,9 @@ function turn(g: Grill, text: string, first: boolean): void {
       cwd: start.cwd,
       dirs: start.dirs,
       allowedTools: allowedTools(g.about).split(','),
-      instructions: ASKING + (g.about ? CHAT_END : GRILL_END) + (manages ? managerGuide(manages) : ''),
+      // The designer in the studio is offered nothing but reading and writing files: it has no command to run.
+      ...(g.about?.kind === 'design' ? { only: allowedTools(g.about).split(',') } : {}),
+      instructions: ASKING + (g.about?.kind === 'design' ? STUDIO_END : g.about ? CHAT_END : GRILL_END) + (manages ? managerGuide(manages) : ''),
       // The manager's chat alone is given the board's tools. What needs a yes is kept with the chat for the person to answer.
       ...(manages ? { tools: managerTools(manages, () => ({ asked: g.asked !== false, hold: (ask) => { (g.asks ??= []).push(ask); save(g) } })) } : {}),
       ...(!first && g.session ? { resume: g.session } : {})
@@ -330,6 +356,11 @@ function turn(g: Grill, text: string, first: boolean): void {
     if (said.proposal) propose(g, said.proposal)
     Object.assign(reply, said.proposal ? { text: said.text } : splitQuestions(said.text))
     g.activity = undefined
+    // In the studio a reply that wrote a new page makes a new version, even when the turn was stopped partway.
+    if (g.about?.kind === 'design') {
+      g.version = takeVersion(designDir(g.about.repo, g.about.number), false, { by: 'UI designer', from: 'the studio' })
+      if (g.version) studioMade(g.about.repo, g.about.number, g.version, reply.text)
+    }
     if (stopped) return save(g)
     if (error && !reply.text) Object.assign(g, { status: 'failed', error })
     else g.status = 'waiting'
@@ -349,10 +380,10 @@ export function startGrill(card: string, repo?: string): Grill {
 /** Open the chat about a ticket or with a team member: the one already going, or a new one that starts on the first message. */
 export function openChat(about: About): Grill {
   const safe = (v: string | number) => String(v).replace(/[^A-Za-z0-9_-]/g, '_')
-  const id = about.kind === 'ticket' ? `t-${safe(about.repo)}-${safe(about.number)}` : `m-${safe(about.role)}`
-  const card = about.kind === 'ticket' ? `#${about.number} ${about.title}` : about.name ? `${about.name}, ${about.title.toLowerCase()}` : about.title
+  const id = about.kind === 'ticket' ? `t-${safe(about.repo)}-${safe(about.number)}` : about.kind === 'design' ? `d-${safe(about.repo)}-${safe(about.number)}` : `m-${safe(about.role)}`
+  const card = about.kind === 'ticket' ? `#${about.number} ${about.title}` : about.kind === 'design' ? `Design for #${about.number} ${about.title}` : about.name ? `${about.name}, ${about.title.toLowerCase()}` : about.title
   const now = new Date().toISOString()
-  const g = grills.get(id) ?? { id, card, ...(about.kind === 'ticket' ? { repo: about.repo } : {}), about, status: 'waiting' as const, started: now, updated: now, turns: [] }
+  const g = grills.get(id) ?? { id, card, ...(about.kind !== 'mate' ? { repo: about.repo } : {}), about, status: 'waiting' as const, started: now, updated: now, turns: [] }
   // Until the session has started, what it will be told can still be brought up to date.
   if (!g.session) Object.assign(g, { about, card })
   grills.set(id, g)

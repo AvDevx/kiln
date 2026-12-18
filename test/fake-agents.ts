@@ -26,6 +26,8 @@ export interface Step {
   pace?: number
   /** The session itself fails: the run rejects with this message. */
   fail?: string
+  /** The designer writes this clickable page into the folder it was given. */
+  design?: string
 }
 
 export interface AgentScript {
@@ -100,6 +102,8 @@ export function fakeAgents(scriptFile: string, logFile: string): Agents {
           }
           if (step.pace) await new Promise((r) => setTimeout(r, step.pace))
           if (step.fail !== undefined) throw new Error(step.fail)
+          const out = (run.agent as { env?: Record<string, string> } | undefined)?.env?.KILN_DESIGN_OUT
+          if (step.design !== undefined && out) writeFileSync(join(out, 'design.html'), `${step.design}\n<!-- drawn in ${name} -->`)
           const commits: { sha: string }[] = []
           if (step.commit) {
             writeFileSync(join(worktreePath, `${name}.txt`), `Work by the scripted ${stage} agent.\n`)

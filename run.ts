@@ -18,7 +18,8 @@
 // never merges.
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { DESIGN_MAX, takeVersion, versionsIn } from './studio.ts'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { claudeCode } from '@ai-hero/sandcastle'
@@ -607,6 +608,23 @@ function ensurePlaywright(): void {
   const got = spawnSync(bin, ['install', 'chromium', '--only-shell'], { encoding: 'utf8', timeout: 900_000, env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: BROWSERS } })
   if (got.status !== 0) console.log(`  its browser could not be downloaded: ${(got.stderr ?? '').trim().split('\n').at(-1) ?? got.error?.message}`)
 }
+/**
+ * Keep the clickable design the designer wrote, as one more version beside the earlier ones. The page is an
+ * agent's writing: it is only ever copied here and served by the board behind a lock, never opened by the runner.
+ */
+function keepDesign(dir: string, round: number, checked: boolean, stdout: string, about: { from: string; live: boolean; by: string }): boolean | 'too big' {
+  if (!existsSync(dir)) return false
+  const page = join(dir, 'design.html')
+  const big = existsSync(page) && statSync(page).size > DESIGN_MAX
+  // The next number after the versions already kept: the person may have made some with the designer since.
+  const kept = takeVersion(dir, checked, { ...about, note: between(stdout, 'note') ?? '' }) !== undefined
+  const file = join(dir, 'index.json')
+  const versions = versionsIn(dir)
+  // A redraw that wrote no new page still lists the versions it started from.
+  if (versions.length && existsSync(file)) writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, 'utf8')) as object), design: { versions, checked } }, null, 2))
+  return big ? 'too big' : kept
+}
+
 /** List the pictures an agent saved, with its captions, for the board to show. Returns how many there are. */
 function saveShots(dir: string, stdout: string, about: { from: string; live: boolean; by: string }, evenIfNone: boolean, tag = 'shots'): number {
   // Only pictures that exist are listed, in name order, each with the caption its taker gave.
@@ -633,7 +651,8 @@ async function openSandbox(repo: RepoConfig, branch: string, install: string, ba
   // Node looks upward for a package.json; one here stops it at a folder the sandbox lets it read.
   if (repo.browser && !existsSync(join(SCRATCH, 'package.json'))) writeFileSync(join(SCRATCH, 'package.json'), '{ "private": true }\n')
   if (repo.browser) mkdirSync(SHOTS, { recursive: true })
-  if (repo.browser) mkdirSync(DESIGNS, { recursive: true })
+  // Every repo's designer has somewhere to write the clickable design; only pictures need a browser.
+  mkdirSync(DESIGNS, { recursive: true })
   if (repo.browser) ensurePlaywright()
   for (const m of repo.mounts ?? []) if (m.write) mkdirSync(m.path, { recursive: true })
   const setup = repo.browser ? `export PLAYWRIGHT_BROWSERS_PATH='${BROWSERS}'; ${showing(install)}` : showing(install)
@@ -644,7 +663,8 @@ async function openSandbox(repo: RepoConfig, branch: string, install: string, ba
     sandbox: seatbelt({
       mounts: [
         ...repo.readOnlyFromCheckout.map((p) => ({ hostPath: join(repo.path, p), sandboxPath: join(repo.path, p), readonly: true })),
-        ...(repo.browser ? [{ hostPath: BROWSERS, sandboxPath: BROWSERS }, { hostPath: SCRATCH, sandboxPath: SCRATCH }, { hostPath: SHOTS, sandboxPath: SHOTS }, { hostPath: DESIGNS, sandboxPath: DESIGNS }] : []),
+        ...(repo.browser ? [{ hostPath: BROWSERS, sandboxPath: BROWSERS }, { hostPath: SCRATCH, sandboxPath: SCRATCH }, { hostPath: SHOTS, sandboxPath: SHOTS }] : []),
+        { hostPath: DESIGNS, sandboxPath: DESIGNS },
         ...(repo.browser && existsSync(PLAYWRIGHT) ? [{ hostPath: PLAYWRIGHT, sandboxPath: PLAYWRIGHT, readonly: true }] : []),
         ...(repo.mounts ?? []).filter((m) => existsSync(m.path)).map((m) => ({ hostPath: m.path, sandboxPath: m.path, readonly: !m.write }))
       ],
@@ -890,12 +910,13 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       }
       // The stage that draws the design gets an empty folder to draw into. Later stages get the same folder to read,
       // once there is a design in it.
-      const designDir = repo.browser ? join(DESIGNS, repoKey, String(issue.number)) : undefined
+      // Every repo gets a design folder: the clickable design needs no browser to make, only to photograph.
+      const designDir: string | undefined = join(DESIGNS, repoKey, String(issue.number))
       const draws = Boolean(designDir) && text.includes('KILN_DESIGN_OUT')
       // A redraw starts from the drawing a person saw, so that one is kept for the designer to change.
       if (draws && review?.state !== 'changes') rmSync(designDir!, { recursive: true, force: true })
       if (draws) mkdirSync(designDir!, { recursive: true })
-      const designEnv: Record<string, string> = draws ? { KILN_DESIGN_OUT: designDir! } : designDir && text.includes('KILN_DESIGN') && existsSync(join(designDir, 'index.json')) ? { KILN_DESIGN: designDir } : {}
+      const designEnv: Record<string, string> = draws ? { KILN_DESIGN_OUT: designDir!, ...(repo.browser ? { KILN_DESIGN_BROWSER: '1' } : {}) } : designDir && text.includes('KILN_DESIGN') && existsSync(join(designDir, 'index.json')) ? { KILN_DESIGN: designDir } : {}
       let usage: FactoryEvent['usage']
       let said = ''
       let saidAt = 0
@@ -930,7 +951,13 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       ).finally(() => saidEnough(repoKey, issue.number))
       if (had && !long) say(`${role} carried on from their last session`)
       if (result.sessionId) sessions.set(s.id, result.sessionId)
-      if (draws && saveShots(designDir!, result.stdout, { from: branch, live: false, by: role }, false, 'frames')) say(`${role} drew the design`)
+      if (draws) {
+        // A folder with a clickable design in it is kept even when no picture was taken.
+        const pictures = saveShots(designDir!, result.stdout, { from: branch, live: false, by: role }, readdirSync(designDir!).some((f) => /^(design|v\d+)\.html$/.test(f)), 'frames')
+        const clickable = keepDesign(designDir!, round, Boolean(repo.browser), result.stdout, { from: branch, live: false, by: role })
+        if (clickable === 'too big') record({ repo: repoKey, kind: 'fallback', issue: issue.number, by: 'runner', detail: 'The clickable design was larger than 8 MB.', did: 'It was left out. The pictures and the note are kept.', act: false })
+        if (pictures || clickable === true) say(`${role} drew the design`)
+      }
       // What the dashboard needs to show how the stage went.
       const outcome = s.kind === 'gate' ? verdictOf(result.stdout) : between(result.stdout, 'blocked') ? 'blocked' : 'done'
       const context = /Context window:\s*(\S+)/.exec(existsSync(result.logFilePath ?? '') ? readFileSync(result.logFilePath!, 'utf8').slice(-2000) : '')?.[1]
