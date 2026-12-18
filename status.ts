@@ -35,7 +35,7 @@ export interface Facts {
 }
 
 /** Records that say something happened without changing what the ticket is doing. */
-const NOTES = new Set(['quiet', 'stuck', 'fallback', 'action'])
+const NOTES = new Set(['quiet', 'stuck', 'fallback', 'action', 'skipped'])
 
 const minutes = (ms: number) => `${Math.round(ms / 60_000)} minutes`
 

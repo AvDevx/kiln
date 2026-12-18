@@ -28,7 +28,7 @@ import { KILN_HOME } from './home.ts'
 import { assignTicket, Desk, planTicket } from './manager.ts'
 import { agents } from './agents.ts'
 import { cardOf, updateTracker, type TrackerGoal } from './tracker.ts'
-import { beginRun, designReview, readEvents, record, recordStep, saveDesignReview, type FactoryEvent } from './state.ts'
+import { beginRun, designReview, readEvents, record, recordStep, saidEnough, saveDesignReview, saySoFar, type FactoryEvent } from './state.ts'
 import { borrow, ensureUp, gatewayUp, holdAddress, liveFor, liveLogin, liveNote, restoreAll } from './live.ts'
 import { github as gh, type ApiIssue, type MergedPr } from './github.ts'
 
@@ -388,7 +388,11 @@ const trackerUpdates: Promise<void>[] = []
 function track(card: string | undefined, goal: TrackerGoal, facts: string[]): void {
   // The tracker is optional: with none connected, cards are simply not updated.
   if (!card || !trackerOn()) return
-  trackerUpdates.push(updateTracker(card, goal, facts.map((f) => `- ${f}`).join('\n')).then((line) => console.log(`  ${line}`)))
+  trackerUpdates.push(updateTracker(card, goal, facts.map((f) => `- ${f}`).join('\n')).then((line) => {
+    console.log(`  ${line}`)
+    // A card that could not be updated never stops a build, and is never passed over in silence either.
+    if (/ not updated/.test(line) && !args.dryRun) record({ repo: args.repoKey, kind: 'fallback', by: 'runner', card, detail: line, did: 'The work went on. The card was left as it was.', act: false })
+  }))
 }
 
 // ---------------------------------------------------------------------------
@@ -781,16 +785,26 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       if (draws) mkdirSync(designDir!, { recursive: true })
       const designEnv: Record<string, string> = draws ? { KILN_DESIGN_OUT: designDir! } : designDir && text.includes('KILN_DESIGN') && existsSync(join(designDir, 'index.json')) ? { KILN_DESIGN: designDir } : {}
       let usage: FactoryEvent['usage']
+      let said = ''
+      let saidAt = 0
       // Each tool call is kept as a step, so the board can show what the agent is doing while it does it.
-      const heard = (ev: { type: string; name?: string; formattedArgs?: string; line?: string }) => {
+      const heard = (ev: { type: string; name?: string; formattedArgs?: string; line?: string; message?: string }) => {
         try {
           if (ev.type === 'toolCall') recordStep(repoKey, issue.number, s.id, round, ev.name ?? 'Tool', `${ev.name ?? 'Tool'} ${ev.formattedArgs ?? ''}`)
           else if (ev.type === 'raw') usage = usageOf(ev.line ?? '') ?? usage
+          else if (ev.type === 'text' && ev.message) {
+            // What the agent writes is shown while it works, a few times a second at most, and not kept.
+            said = `${said}${said ? '\n\n' : ''}${ev.message}`.slice(-8000)
+            if (Date.now() - saidAt > 300) {
+              saidAt = Date.now()
+              saySoFar(repoKey, issue.number, said)
+            }
+          }
         } catch {
           // Keeping steps must never stop the work.
         }
       }
-      const result = await sandbox.run({ name, logging: { type: 'file', path: `${logBase}-${name}.log`, onAgentStreamEvent: heard }, agent: claudeCode(MODEL, { env: { ...agentEnv, ...browserEnv(repo), ...(shotsDir ? { KILN_SHOTS: shotsDir } : {}), ...designEnv, ...more } }), promptFile: promptPath(s.prompt), promptArgs, maxIterations: 1 })
+      const result = await sandbox.run({ name, logging: { type: 'file', path: `${logBase}-${name}.log`, onAgentStreamEvent: heard }, agent: claudeCode(MODEL, { env: { ...agentEnv, ...browserEnv(repo), ...(shotsDir ? { KILN_SHOTS: shotsDir } : {}), ...designEnv, ...more } }), promptFile: promptPath(s.prompt), promptArgs, maxIterations: 1 }).finally(() => saidEnough(repoKey, issue.number))
       if (draws && saveShots(designDir!, result.stdout, { from: branch, live: false, by: role }, false, 'frames')) say(`${role} drew the design`)
       // What the dashboard needs to show how the stage went.
       const outcome = s.kind === 'gate' ? verdictOf(result.stdout) : between(result.stdout, 'blocked') ? 'blocked' : 'done'
@@ -1228,6 +1242,11 @@ const second = args.again ? findAgain(args.issue!) : undefined
 if (!second && args.issue === undefined) await slow(args.repoKey, 'handbacks', 'The manager is deciding who does the tickets labelled for a person.', undefined, () => assignWork(args.repoKey, repo, me, args.dryRun))
 const { ready, skipped } = second ? { ready: [second.issue], skipped: [] } : await slow(args.repoKey, 'finding', 'Finding the tickets that are ready.', undefined, () => findWork(repo, me, args.issue, args.retry))
 for (const s of skipped) console.log(`  skip #${s.number} ${s.title} (${s.reason})`)
+// Why a ticket was left is kept, once per reason: the same answer on every run would only fill the log.
+if (!args.dryRun && skipped.length) {
+  const before = new Map(readEvents().filter((e) => e.repo === args.repoKey && e.kind === 'skipped').map((e) => [e.issue, e.detail]))
+  for (const s of skipped) if (before.get(s.number) !== s.reason) record({ repo: args.repoKey, kind: 'skipped', issue: s.number, by: 'runner', detail: s.reason })
+}
 const batch = ready.slice(0, args.max)
 if (second) console.log(`  again #${second.issue.number} ${second.issue.title} -> ${branchFor(second.issue.number)}, on the work it already has (${second.again.pr.url})`)
 for (const i of second ? [] : batch) console.log(`  pick ${i.priority ? 'FIRST ' : ''}#${i.number} ${i.title} -> ${branchFor(i.number)}${ahead.get(i.number)?.stackOn ? `, on top of #${ahead.get(i.number)!.stackOn!.issue}'s unmerged work` : ahead.has(i.number) ? ', against unmerged work in another repo' : ''}`)

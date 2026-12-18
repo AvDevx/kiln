@@ -92,6 +92,7 @@ export function fakeAgents(scriptFile: string, logFile: string): Agents {
           if (!step) throw new Error(`The test's script says nothing for the stage "${stage}" (session ${name})`)
           for (const text of step.steps ?? []) {
             if (step.pace) await new Promise((r) => setTimeout(r, step.pace))
+            if (step.pace && run.logging?.type === 'file') run.logging.onAgentStreamEvent?.({ type: 'text', message: `Next I will ${text.toLowerCase()}, to see where this stands.`, iteration: 1, timestamp: new Date() })
             if (run.logging?.type === 'file') run.logging.onAgentStreamEvent?.({ type: 'toolCall', name: text.split(' ')[0]!, formattedArgs: text.split(' ').slice(1).join(' '), iteration: 1, timestamp: new Date() })
           }
           if (step.pace) await new Promise((r) => setTimeout(r, step.pace))

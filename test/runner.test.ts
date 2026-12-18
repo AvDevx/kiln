@@ -86,7 +86,8 @@ test('a ticket waits for its blocker to be built, then is built on top of it', (
 
   expect(first.code).toBe(0)
   expect(first.output).toMatch(/skip #2 .*blocked by #1, which is not built yet/)
-  expect(factory.events().some((e) => e.issue === 2)).toBe(false)
+  // Nothing was done to it. The log says only that it was looked at and left, and why.
+  expect(factory.events().filter((e) => e.issue === 2).map((e) => e.kind)).toEqual(['skipped'])
   expect(factory.repo().pulls.map((p) => p.head)).toEqual(['agent/issue-1'])
 
   // The blocker now has a pull request the team passed. It is not merged, and that is enough.
@@ -155,4 +156,16 @@ test('a dry run records nothing', () => {
   factory.run(['--dry-run'])
 
   expect(factory.events()).toEqual([])
+})
+
+test('why a ticket was left is recorded once, not again on every run', () => {
+  factory = makeFactory({ issues: [readyTicket(1, { assignees: ['someone-else'] })], stages: everyonePasses() })
+
+  factory.run()
+  factory.run()
+
+  const skipped = factory.events().filter((e) => e.kind === 'skipped')
+  expect(skipped).toHaveLength(1)
+  expect(skipped[0]).toMatchObject({ issue: 1 })
+  expect(skipped[0]!.detail).toBeTruthy()
 })

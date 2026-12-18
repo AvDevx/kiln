@@ -494,6 +494,15 @@
   .tk-log time { color: var(--faded); font-size: 12.5px; padding-top: 2px; font-variant-numeric: tabular-nums; }
   .tk-log p { margin: 2px 0 0; color: #c5d2de; font-size: 13.5px; }
   .tk-part details summary { cursor: pointer; font-weight: 600; }
+  .tk-steps { padding: 7px 0; border-top: 1px solid var(--steel); } .tk-steps:first-of-type { border-top: 0; }
+  .tk-steps summary .note { font-weight: 400; }
+  .tk-steps.now summary::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--go); animation: blink 1.2s ease-in-out infinite; }
+  .tk-steps ol { list-style: none; margin: 8px 0 4px; padding: 0; max-height: 320px; overflow: auto; }
+  .tk-steps li { display: flex; gap: 12px; padding: 3px 0; font-size: 13px; }
+  .tk-steps time { flex: none; color: #8fa3b5; font-variant-numeric: tabular-nums; }
+  .tk-steps code { min-width: 0; overflow-wrap: anywhere; font: 12.5px/1.45 ui-monospace, "SF Mono", Menlo, monospace; color: #cfe0ee; }
+  .tk-steps .saying pre { margin: 0; padding: 10px 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; border-radius: 4px; background: #17212b; font: 12.5px/1.5 var(--body); color: #dbe4ec; }
+  @media (prefers-reduced-motion: reduce) { .tk-steps.now summary::before { animation: none; } }
   .tk-part .tk-log details summary { font-weight: 400; color: #c5d2de; font-size: 13.5px; } .tk-log .md { font-size: 13.5px; }
 
   .desk-chat { background: var(--floor); border-left: 1px solid var(--steel); padding: 16px 16px 0; }
@@ -598,6 +607,7 @@
   <div class="controls">
     <div class="going" id="going" role="status"></div>
     <button type="button" class="btn" id="newrun">Start a run</button>
+    <button type="button" class="btn" id="fresh" title="Read GitHub again now. The board does this by itself once a minute.">Refresh</button>
     <button type="button" class="btn" id="runall">Run everything</button>
     <button type="button" class="btn main" id="newfeature">New feature</button>
   </div>
@@ -1499,7 +1509,40 @@ async function loadTicket() {
   renderTicket()
   const res = await fetch('/api/ticket?repo=' + encodeURIComponent(repo) + '&number=' + number).catch(() => null)
   if (ticketFor === id && (res?.ok || !ticketMore)) { ticketMore = res?.ok ? await res.json() : { pr: null, history: [], failed: true }; renderTicket() }
+  loadSteps()
   ticketTimer = setTimeout(loadTicket, 30000)
+}
+/** The steps the agents took on the open ticket, and what one is writing now. Asked for again each time the board says something changed. */
+let ticketSteps = null, stepsFor = ''
+async function loadSteps() {
+  const m = onTicket()
+  if (!m) return
+  const id = decodeURIComponent(m[1]) + '/' + m[2]
+  const res = await fetch('/api/steps?repo=' + m[1] + '&number=' + m[2]).catch(() => null)
+  if (!res?.ok || onTicket()?.[0] !== m[0]) return
+  ticketSteps = await res.json()
+  stepsFor = id
+  renderTicket()
+}
+/** Stages whose step list you opened or closed yourself, kept while the page redraws. */
+const stepsOpen = new Map()
+function stepsPart(t, repo) {
+  const stages = stepsFor === repo + '/' + t.number ? (ticketSteps?.stages ?? []) : []
+  if (!stages.length) return false
+  const live = t.status?.live && t.status.stage ? t.status : null
+  return stages.map((st, i) => {
+    const key = repo + '/' + t.number + '/' + st.start
+    const now = live && i === stages.length - 1 && st.stage === live.stage
+    const who = memberOf(st.role)
+    const box = el('details', { class: 'tk-steps' + (now ? ' now' : '') },
+      el('summary', {}, (who?.m.name ?? st.role ?? 'Agent') + ', ' + st.station.toLowerCase() + (st.round > 1 ? ', round ' + st.round : '') + ': ',
+        el('span', { class: 'note' }, st.steps.length + (st.steps.length === 1 ? ' step' : ' steps') + (now ? ', working now' : '') + ', started ' + WHEN(st.start))),
+      st.steps.length ? el('ol', {}, st.steps.map((s) => el('li', {}, el('time', {}, new Date(s.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })), el('code', {}, s.text)))) : el('p', { class: 'note' }, now ? 'No step yet.' : 'No steps were kept for this stage.'),
+      now && ticketSteps.saying && el('div', { class: 'saying' }, el('p', { class: 'note' }, 'Writing now. This is shown while it happens and not kept.'), el('pre', {}, ticketSteps.saying)))
+    box.open = stepsOpen.get(key) ?? Boolean(now)
+    box.addEventListener('toggle', () => stepsOpen.set(key, box.open))
+    return box
+  })
 }
 /** The pull request's text cut at its "## " headings, in order. */
 function prParts(body) {
@@ -1608,7 +1651,7 @@ function renderTicket() {
   const t = f?.tickets.find((x) => (x.repo ?? f.repo) === repo && x.number === number)
   if (!t) return void ($('ticketrail').replaceChildren(back()), $('ticket').replaceChildren(el('p', { style: 'margin:0;max-width:60ch' }, 'This ticket is not on the board. It may be closed for more than a week, or in a repo that is not set up here.')))
   // Redrawn only when something changed, so the picture you are on and what you unfolded stay as they are.
-  const mark = JSON.stringify([t, f.tickets.map((x) => [x.number, x.stage, x.title, x.pr?.number, x.role]), ticketMore])
+  const mark = JSON.stringify([t, f.tickets.map((x) => [x.number, x.stage, x.title, x.pr?.number, x.role]), ticketMore, stepsFor, ticketSteps])
   if (mark === ticketShown) return
   ticketShown = mark
   const [name, tone] = STAGES[t.stage] ?? [t.stage, 'idle']
@@ -1698,6 +1741,7 @@ function renderTicket() {
       t.shots?.note && el('details', {}, el('summary', {}, 'What the pictures do and do not show'), el('div', { class: 'md' }, markdown(t.shots.note))),
       !t.shots && el('p', { class: 'note' }, t.showable ? 'No pictures yet. Show me the screen, above, has the factory run this ticket and photograph what changed.' : 'This ticket has no pull request with a screen to show.')),
 
+    part('Step by step', ...(stepsPart(t, repo) || [])),
     part('How the team got here',
       t.plan && el('p', {}, el('strong', {}, managerName + "'s plan: "), t.plan),
       history.length > 0 && el('ol', { class: 'tk-log' }, history.map((e) => { const [what, why] = decisionOf(e); return el('li', {}, el('time', {}, WHEN(e.ts)), el('div', {}, el('strong', {}, what), why && (why.length > 320 ? el('details', {}, el('summary', {}, why.slice(0, 160).replace(/\s+\S*$/, '') + '… (read all)'), el('div', { class: 'md' }, markdown(why))) : el('p', {}, inline(why))))) })),
@@ -2090,11 +2134,11 @@ addEventListener('keydown', (e) => { if (e.key === '/' && !e.metaKey && !e.ctrlK
 loadSeat(true)
 loadTicket()
 
-async function refresh() {
+async function refresh(fresh) {
   try {
     let res
     try {
-      res = await fetch('/api/state')
+      res = await fetch('/api/state' + (fresh === true ? '?fresh=1' : ''))
     } catch {
       throw new Error('The board is not answering. Is bun run board still running?')
     }
@@ -2123,7 +2167,10 @@ async function look() {
   }
 }
 const pushed = new EventSource('/api/events')
-pushed.addEventListener('change', look)
+pushed.addEventListener('change', () => { look(); if (onTicket()) loadSteps() })
+// A chat that is open on this page has something new: a word, a step, or the end of a turn.
+pushed.addEventListener('chat', (e) => { if (JSON.parse(e.data).id === seatId()) loadSeat() })
+$('fresh').addEventListener('click', async () => { $('fresh').disabled = true; $('fresh').textContent = 'Reading'; await refresh(true); $('fresh').disabled = false; $('fresh').textContent = 'Refresh' })
 // After a break (a closed lid, a board restart) the browser reconnects by itself and says the last number it saw.
 pushed.addEventListener('open', look)
 setInterval(look, 30000)

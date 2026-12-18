@@ -1,7 +1,7 @@
 // What the factory is doing right now, written as it happens.
 // One JSON object per line in state/events.jsonl. The board reads it.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { KILN_HOME } from './home.ts'
 
@@ -29,6 +29,7 @@ export type EventKind =
   | 'stuck' // an agent has taken no step for so long that it counts as stopped
   | 'fallback' // something failed and the factory carried on another way; detail is what failed, did is what it did instead
   | 'action' // a person or the manager did something on the board; detail says what
+  | 'skipped' // a run looked at a ticket and left it; detail is why
 
 export interface FactoryEvent {
   ts: string
@@ -156,6 +157,57 @@ export function lastStep(repo: string, issue: number, stage: string, round: numb
   } catch {
     return undefined
   }
+}
+
+// What an agent is writing right now. Shown while it works and never kept: the file goes when the stage ends.
+const SAYING = join(KILN_HOME, 'state', 'saying')
+const sayingFile = (repo: string, issue: number) => join(SAYING, repo, `${issue}.txt`)
+const SAYING_LENGTH = 4000
+
+export function saySoFar(repo: string, issue: number, text: string): void {
+  const file = sayingFile(repo, issue)
+  mkdirSync(dirname(file), { recursive: true })
+  let out = text.slice(-SAYING_LENGTH)
+  for (const secret of knownSecrets()) out = out.split(secret).join('[hidden]')
+  writeFileSync(file, out)
+}
+
+export function saidEnough(repo: string, issue: number): void {
+  rmSync(sayingFile(repo, issue), { force: true })
+}
+
+export function saying(repo: string, issue: number): string | undefined {
+  try {
+    return readFileSync(sayingFile(repo, issue), 'utf8')
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Delete the step lists of tickets that were merged more than `days` ago. The main log is kept for good; steps are
+ * only for looking back at recent work. Returns how many tickets' lists went.
+ */
+export function clearOldSteps(days: number): number {
+  const cutoff = new Date(Date.now() - days * 86_400_000).toISOString()
+  const merged = new Map<string, string>()
+  for (const e of readEvents()) if (e.kind === 'merged' && e.issue !== undefined) merged.set(`${e.repo}/${e.issue}`, e.ts)
+  let gone = 0
+  for (const repo of existsSync(STEPS) ? readdirSync(STEPS) : []) {
+    let issues: string[] = []
+    try {
+      issues = readdirSync(join(STEPS, repo))
+    } catch {
+      continue
+    }
+    for (const issue of issues) {
+      const at = merged.get(`${repo}/${issue}`)
+      if (!at || at > cutoff) continue
+      rmSync(join(STEPS, repo, issue), { recursive: true, force: true })
+      gone++
+    }
+  }
+  return gone
 }
 
 /** Where the main log and the step lists are kept, for whoever watches them change. */

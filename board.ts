@@ -18,11 +18,11 @@ import { allRepos, tracker, flow, live, loadRepos, LOCAL_FILE, localRepos, HERE,
 import { KILN_HOME } from './home.ts'
 import { liveLogin, saveLogin } from './live.ts'
 import { faceSvg, tileOf } from './faces.ts'
-import { designReview, eventsSize, isAlive, lastStep, readEvents, readSteps, record, saveDesignReview, STATE_FILES, type FactoryEvent } from './state.ts'
+import { clearOldSteps, designReview, eventsSize, isAlive, lastStep, readEvents, readSteps, record, saveDesignReview, saying, STATE_FILES, type FactoryEvent } from './state.ts'
 import { statusOf, type Facts, type Status } from './status.ts'
 import { docsWaiting, inspectFolder, jobFor, openDocsPr, setUp } from './onboard.ts'
 import { github as gh, type GqlIssue, type GqlPr } from './github.ts'
-import { closeGrill, getGrill, listGrills, loadGrills, openChat, replyGrill, startGrill, stopGrill } from './grill.ts'
+import { closeGrill, getGrill, listGrills, loadGrills, onGrillChange, openChat, replyGrill, startGrill, stopGrill } from './grill.ts'
 
 const PORT = Number(process.env.KILN_BOARD_PORT ?? 4180)
 const run = promisify(execFile)
@@ -809,7 +809,7 @@ function forget(): void {
 // ---------------------------------------------------------------------------
 
 /** Records the older parts of the board do not know. They read the log without them. */
-const LIVE_ONLY = new Set(['run', 'ran', 'wait', 'waited', 'quiet', 'stuck', 'fallback', 'action'])
+const LIVE_ONLY = new Set(['run', 'ran', 'wait', 'waited', 'quiet', 'stuck', 'fallback', 'action', 'skipped'])
 /** Kinds that mean a run has the ticket in hand. */
 const IN_HAND = new Set(['wait', 'waited', 'planned', 'stage', 'staged', 'shipping'])
 const QUIET_MS = (config.watch?.quietMinutes ?? 5) * 60_000
@@ -894,6 +894,7 @@ function happening(all: FactoryEvent[], team: Member[]): { latest?: { text: stri
       case 'quiet': return `${who(e.role)} has gone quiet on${on(e)}. ${e.detail ?? ''}`
       case 'stuck': return `${who(e.role)} looks stuck on${on(e)}. ${e.detail ?? ''}`
       case 'fallback': return `${e.detail ?? 'Something failed.'} ${e.did ?? ''}`.trim()
+      case 'action': return `${e.by === 'manager' ? who('Manager') : 'You'} ${e.detail ?? 'did something on the board'}.`
       default: return undefined
     }
   }
@@ -1196,13 +1197,15 @@ function startRun(body: Record<string, unknown>): { error: string } | StartedRun
   if (!child.pid) return { error: 'The run could not be started.' }
   const run: StartedRun = { pid: child.pid, at: new Date().toISOString(), what: everything ? 'every repo, until nothing is left' : `${repo ? `${repo}: ` : 'every repo, '}${issue ? `ticket #${issue}${show ? ', screenshots' : back ? `, back to the ${back.role.toLowerCase()}` : again ? ', second try' : ''}` : `up to ${max ?? config.team.ticketsPerRun} tickets${repo ? '' : ' each'}`}`, log }
   writeFileSync(join(RUNS_DIR, `${stamp}.json`), JSON.stringify(run))
+  // Written before the run has done anything, so the click shows on the board at once.
+  record({ repo: repo || '*', kind: 'action', by: by ? 'manager' : 'person', ...(issue ? { issue } : {}), detail: `started a run (${run.what})` })
   forget()
   return run
 }
 
 /** Stop a run this board started. The runner puts borrowed services back and leaves branches as they are. */
 /** Your answer on a design, from the page or through the manager: saved, then the team is started on the ticket. */
-function answerDesign(key: string, number: number, action: unknown, said: string): { code: number; body: object } {
+function answerDesign(key: string, number: number, action: unknown, said: string, who: 'person' | 'manager' = 'person'): { code: number; body: object } {
   const text = said.trim().slice(0, 6000)
   const review = repos[key] && Number.isInteger(number) ? designReview(key, number) : undefined
   if (!review) return { code: 404, body: { error: 'This ticket has no design waiting.' } }
@@ -1210,6 +1213,7 @@ function answerDesign(key: string, number: number, action: unknown, said: string
   if (action !== 'approve' && action !== 'changes') return { code: 400, body: { error: 'Say whether you approve it or want changes.' } }
   if (action === 'changes' && !text) return { code: 400, body: { error: 'Say what to change.' } }
   saveDesignReview(key, number, { ...review, state: action === 'approve' ? 'approved' : 'changes', at: new Date().toISOString(), ...(text ? { changes: text } : { changes: undefined }) })
+  record({ repo: key, kind: 'action', by: who, issue: number, detail: action === 'approve' ? `approved the design of #${number}` : `asked for changes to the design of #${number}` })
   forget()
   // The answer is saved either way. If another run is going in this repo, the next run picks the ticket up.
   const run = startRun({ repo: key, issue: number, retry: true })
@@ -1234,21 +1238,23 @@ async function control(body: Record<string, unknown>): Promise<object> {
     case 'run': return startRun(repo ? { repo, max: body.max, by } : { everything: true })
     case 'screens': return startRun({ repo, issue, show: true })
     case 'stop': {
-      const refusal = stopRun(Number(body.pid))
+      const refusal = stopRun(Number(body.pid), 'manager')
       return refusal ? { error: refusal } : { stopped: true }
     }
-    case 'design': return answerDesign(repo, issue, body.answer, String(body.say ?? '')).body
+    case 'design': return answerDesign(repo, issue, body.answer, String(body.say ?? ''), 'manager').body
     default: return { error: 'Unknown action.' }
   }
 }
 
-function stopRun(pid: number): string | undefined {
-  if (!runsNow().some((r) => r.pid === pid)) return 'No such run.'
+function stopRun(pid: number, who: 'person' | 'manager' = 'person'): string | undefined {
+  const run = runsNow().find((r) => r.pid === pid)
+  if (!run) return 'No such run.'
   try {
     process.kill(pid, 'SIGINT')
   } catch {
     return 'It had already ended.'
   }
+  record({ repo: '*', kind: 'action', by: who, detail: `stopped a run (${run.what})` })
   return undefined
 }
 
@@ -1298,11 +1304,32 @@ mkdirSync(STATE_FILES.steps, { recursive: true })
 toldAt = readEvents().length
 try {
   watch(dirname(STATE_FILES.events), { recursive: true }, (_kind, file) => {
-    if (file && (file === 'events.jsonl' || String(file).startsWith('steps'))) logChanged()
+    if (file && (file === 'events.jsonl' || String(file).startsWith('steps') || String(file).startsWith('saying'))) logChanged()
   })
 } catch {
   // Without a watcher the check below still notices new events, a little later.
 }
+// A chat has something new to show: tell the pages, which fetch it if it is the one they have open.
+const chatsToTell = new Set<string>()
+let chatTimer: ReturnType<typeof setTimeout> | undefined
+onGrillChange((id) => {
+  chatsToTell.add(id)
+  chatTimer ??= setTimeout(() => {
+    chatTimer = undefined
+    for (const chat of chatsToTell) for (const res of listeners) res.write(`event: chat\ndata: ${JSON.stringify({ id: chat })}\n\n`)
+    chatsToTell.clear()
+  }, 60)
+})
+// Steps are for looking back at recent work: a ticket's go some weeks after it is merged.
+const clearSteps = () => {
+  try {
+    clearOldSteps(config.watch?.keepStepsDays ?? 30)
+  } catch {
+    // Tidying up is never worth stopping the board for.
+  }
+}
+clearSteps()
+setInterval(clearSteps, 86_400_000).unref()
 let lastSize = eventsSize()
 let beats = 0
 setInterval(() => {
@@ -1356,7 +1383,7 @@ createServer(async (req, res) => {
         return { stage: e.stage, station: flow.find((f) => f.id === e.stage)?.station ?? e.stage, role: e.role, round: e.round ?? 1, start: e.ts, steps: readSteps(key, number, e.stage ?? '', e.round ?? 1).filter((s) => s.ts >= e.ts && (!until || s.ts < until)) }
       })
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-      res.end(JSON.stringify({ stages }))
+      res.end(JSON.stringify({ stages, saying: saying(key, number) }))
     } else if (url.pathname === '/api/state') {
       if (url.searchParams.get('fresh') === '1' && own(req)) forget()
       // Build it before answering, so a failure reaches the page as a message and not as an empty reply.

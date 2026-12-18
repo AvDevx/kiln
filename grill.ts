@@ -188,7 +188,13 @@ const grills = new Map<string, Grill>()
 const running = new Map<string, ChildProcess>()
 
 const fileOf = (id: string) => join(DIR, `${id}.json`)
+let changed: (id: string) => void = () => {}
+/** Be told each time a session has something new to show: a word written, a step taken, a turn ended. */
+export function onGrillChange(tell: (id: string) => void): void {
+  changed = tell
+}
 function save(g: Grill): void {
+  changed(g.id)
   g.updated = new Date().toISOString()
   mkdirSync(DIR, { recursive: true })
   writeFileSync(fileOf(g.id), JSON.stringify(g, null, 1))
@@ -297,7 +303,7 @@ function turn(g: Grill, text: string, first: boolean): void {
     if (Date.now() - lastSave > 1500) {
       lastSave = Date.now()
       save(g)
-    }
+    } else changed(g.id)
   })
   child.stderr.on('data', (chunk: Buffer) => (errors = (errors + String(chunk)).slice(-2000)))
   child.on('error', (error) => (failed = `Could not start claude: ${error.message}`))
