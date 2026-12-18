@@ -1,0 +1,74 @@
+// Every way the runner reaches a real Claude, in one place.
+//
+// The runner and the manager start agents through the `agents` object exported
+// here. The real implementation below starts a Sandcastle sandbox for a team
+// member, and the `claude` command line tool for the manager's short
+// questions. A test can put a stand-in in its place with `useAgents`.
+//
+// Not through here: the tracker updater (tracker.ts) and the grilling and
+// onboarding sessions, which the runner does not start for a ticket.
+
+import { spawn } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { createSandbox, type CreateSandboxOptions, type SandboxRunOptions } from '@ai-hero/sandcastle'
+
+/** What one agent session left behind. */
+export interface AgentRun {
+  /** Everything the agent printed. The runner reads the output tags from it. */
+  stdout: string
+  /** The commits the agent made on the branch. */
+  commits: { sha: string }[]
+  /** The session's log on this machine, when one was kept. */
+  logFilePath?: string
+}
+
+/** A working copy of a repo on a branch of its own, where agents run one after another. */
+export interface AgentSandbox {
+  /** The working copy on this machine. */
+  worktreePath: string
+  /** Run one agent session. Rejects when the session cannot be run. */
+  run(options: SandboxRunOptions): Promise<AgentRun>
+  /** Take the sandbox down. The branch and its commits stay. */
+  close(): Promise<unknown>
+}
+
+export interface Agents {
+  /** One short question to Claude, with no tools. Undefined when Claude cannot be reached or says no. */
+  ask(prompt: string): Promise<string | undefined>
+  /** Start a sandbox on a branch, creating the branch and its working copy. Rejects. */
+  createSandbox(options: CreateSandboxOptions): Promise<AgentSandbox>
+}
+
+// ---------------------------------------------------------------------------
+// The real ones: Sandcastle, and the claude command line tool with your own login.
+// ---------------------------------------------------------------------------
+
+const real: Agents = {
+  ask(prompt) {
+    return new Promise((resolve) => {
+      // Run from an empty folder with no tools allowed: the manager only reads
+      // the text it is given.
+      const child = spawn('claude', ['-p', prompt, '--model', 'sonnet', '--allowedTools', ''], { cwd: tmpdir(), stdio: ['ignore', 'pipe', 'ignore'] })
+      let out = ''
+      child.stdout.on('data', (d) => (out += String(d)))
+      const timer = setTimeout(() => child.kill(), 120_000)
+      child.on('error', () => {
+        clearTimeout(timer)
+        resolve(undefined)
+      })
+      child.on('exit', (code) => {
+        clearTimeout(timer)
+        resolve(code === 0 ? out : undefined)
+      })
+    })
+  },
+  createSandbox: (options) => createSandbox(options)
+}
+
+/** The agents in use. Read it where it is called, never keep a copy: it can be swapped. */
+export let agents: Agents = real
+
+/** Put other agents in place of the real ones, for a test. */
+export function useAgents(impl: Agents): void {
+  agents = impl
+}

@@ -383,6 +383,23 @@
   .job .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 9px; font-size: 12px; }
   .job .foot .act { margin-top: 0; }
   /* Green while the pull request is open, purple once it is merged, as GitHub colours them. */
+  /* Live: who has the ticket, for how long, and the step they are on. */
+  .job { border-left: 3px solid var(--edge, #3a4b5d); }
+  .job[data-tone="quiet"] { --edge: var(--paint); }
+  :is(.job, .desk-main) .stamp.quiet { color: #ffdf7a; }
+  .job .clock { flex: none; font-size: 12px; color: #a9bac9; font-variant-numeric: tabular-nums; }
+  .job .agent { display: flex; align-items: center; gap: 9px; margin: 10px 0 0; font-size: 12px; line-height: 1.3; color: #a9bac9; }
+  .job .agent img { flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--floor); box-shadow: 0 0 0 2px var(--go); }
+  .job .agent img.quiet { box-shadow: 0 0 0 2px var(--paint); } .job .agent img.stuck { box-shadow: 0 0 0 2px var(--halt); }
+  .job .agent b { display: block; font: 700 16px/1.1 var(--sign); color: #fff; }
+  .job .livestep { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 0; padding: 6px 8px; border-radius: 4px; background: #17212b; font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color: #cfe0ee; overflow-wrap: anywhere; }
+  .job .livestep span { min-width: 0; }
+  .job .livestep i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--go); translate: 0 -1px; animation: blink 1.2s ease-in-out infinite; }
+  .job .livestep.still { color: #8fa3b5; } .job .livestep.still i { background: var(--off); animation: none; }
+  .strip a.quiet .pic i { background: var(--paint); box-shadow: none; animation: none; } .strip a.stuck .pic i { background: var(--halt); box-shadow: 0 0 8px 1px var(--halt); animation: none; }
+  .strip a.stuck .doing { color: #ff9a91; } .strip a.quiet .doing { color: #ffdf7a; }
+  .strip .used { display: block; font-size: 11px; color: #70849a; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (prefers-reduced-motion: reduce) { .job .livestep i { animation: none; } }
   .job .pr { font-weight: 700; color: #a6ecc6; background: #173a29; padding: 2px 8px; border-radius: 3px; } .job .pr:hover { background: #1f4f38; text-decoration: none; }
   .job .pr.merged { color: #d9ccff; background: #33285c; } .job .pr.merged:hover { background: #43367a; }
   .job .nopr { color: #a9bac9; }
@@ -854,9 +871,11 @@ function renderPages(state) {
 
   // Floor: a thin strip.
   document.getElementById('strip').replaceChildren(...team.map((m, i) =>
-    el('li', {}, el('a', { href: '#team', class: m.doing ? 'busy' : '', title: 'Chat with ' + (m.name ?? 'the ' + m.role.toLowerCase()) + '. ' + (m.doing ?? 'Idle') + '.', onclick: (e) => { e.preventDefault(); openChat({ role: m.id }) } },
+    el('li', {}, el('a', { href: '#team', class: m.stuck ? 'busy stuck' : m.quiet ? 'busy quiet' : m.doing ? 'busy' : '', title: 'Chat with ' + (m.name ?? 'the ' + m.role.toLowerCase()) + '. ' + (m.doing ?? 'Idle') + '.', onclick: (e) => { e.preventDefault(); openChat({ role: m.id }) } },
       el('span', { class: 'pic' }, el('img', { src: '/api/face?style=notionists&i=' + i + '&awake=' + (m.doing ? 1 : 0), alt: '' }), el('i', { 'aria-hidden': 'true' })),
-      el('span', { class: 'txt' }, el('b', {}, m.name ?? m.role), el('span', { class: 'doing' }, m.doing ?? 'Idle')),
+      el('span', { class: 'txt' }, el('b', {}, m.name ?? m.role),
+        el('span', { class: 'doing' }, m.stuck ? 'Stuck on #' + m.ticket?.number : m.quiet ? 'Quiet on #' + m.ticket?.number : m.step ?? m.doing ?? 'Idle'),
+        m.since && el('span', { class: 'used' }, m.ticket?.number ? '#' + m.ticket.number + ', ' : '', since(m.since, ''))),
       el('span', { class: 'say' }, 'Chat')))))
   managerFace = Math.max(0, team.findIndex((m) => m.id === 'manager'))
 
@@ -1383,28 +1402,50 @@ function cardsOf(features) {
     : [{ id: f.id, station: columnOf(f.station), f }])
 }
 
+// How long something has lasted, counted up on the page between two looks at the board.
+const clock = (since) => {
+  const s = Math.max(0, Math.round((Date.now() - Date.parse(since)) / 1000))
+  if (s < 3600) return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
+  return s < 86400 ? Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm' : Math.floor(s / 86400) + 'd ' + Math.floor((s % 86400) / 3600) + 'h'
+}
+const since = (ts, cls = 'clock') => ts ? el('span', { class: cls, 'data-since': ts, title: 'Since ' + new Date(ts).toLocaleString() }, clock(ts)) : false
+setInterval(() => { for (const n of document.querySelectorAll('[data-since]')) n.textContent = (n.dataset.before ?? '') + clock(n.dataset.since) }, 1000)
+/** The team member a status names, with their place in the team for their face. */
+const memberOf = (role) => { const team = lastState?.team ?? []; const i = team.findIndex((m) => m.role === role || (role === 'Manager' && m.id === 'manager')); return i < 0 ? null : { m: team[i], i } }
+
 function jobTicket(c, manyRepos, moved) {
   const { f, t } = c
-  const tone = toneOf(c)
+  const live = t?.status?.live ? t.status : null
+  const tone = live?.stuck ? 'halt' : live?.quiet ? 'quiet' : toneOf(c)
   // Every card names its repo, its issue, its tracker card and its pull request, in the same places.
   const refs = el('div', { class: 'refs' },
     el('span', { class: 'where' }, t?.repo ?? f.repo, t && ' ', t && el('a', { href: t.url, target: '_blank', rel: 'noopener', title: 'Open the issue on GitHub' }, '#' + t.number)),
     t?.priority && el('span', { class: 'first' }, 'Priority'),
-    f.card && el('span', { class: 'radar' }, f.card))
+    f.card && el('span', { class: 'radar' }, f.card),
+    t?.status && t.status.state !== 'done' && since(t.status.since))
   const yours = (tone === 'you' || tone === 'halt') && el('span', { class: 'mine' }, 'You')
   if (!t) return el('article', { class: 'job' + (moved ? ' arrive' : ''), 'data-tone': tone },
     refs, el('h3', {}, f.grill ? el('a', { href: '#grill/' + f.grill }, f.title) : f.url ? link(f.url, f.title) : f.title), f.note && el('p', { class: 'note' }, f.note),
     el('div', { class: 'foot' }, f.grill ? el('a', { class: 'act', href: '#grill/' + f.grill }, f.note?.startsWith('Your move') ? 'Answer' : 'Open') : el('span', { class: 'nopr' }, 'No tickets yet'), f.note?.startsWith('Your move') && yours))
   const [name, stampTone] = STAGES[t.stage] ?? [t.stage, 'idle']
-  const label = t.stage === 'working' && t.label ? t.label : name
+  const label = live?.stuck ? 'Stuck' : live?.quiet ? 'Quiet' : t.stage === 'working' && t.label ? t.label : name
+  const who = live?.role && (live.state === 'working' || live.stuck) ? memberOf(live.role) : null
+  const doing = live?.stage ? (t.label ?? 'Working').toLowerCase() : (live?.reason ?? '').toLowerCase()
   const open = '#ticket/' + encodeURIComponent(t.repo ?? f.repo) + '/' + t.number
   const card = el('article', { class: 'job open' + (moved ? ' arrive' : ''), 'data-tone': tone },
     refs,
     el('h3', {}, el('a', { href: open }, t.title)),
     el('div', { class: 't-row' },
-      el('span', { class: 'stamp ' + stampTone }, RUNNING.includes(t.stage) && el('span', { class: 'gear', 'aria-hidden': 'true' }, '⚙'), label),
-      t.role && el('span', { class: 'note', style: 'margin:0' }, 'With ' + t.role + (t.round > 1 ? ', round ' + t.round : '')),
+      el('span', { class: 'stamp ' + (live?.stuck ? 'halt' : live?.quiet ? 'quiet' : stampTone) }, RUNNING.includes(t.stage) && !live?.stuck && !live?.quiet && el('span', { class: 'gear', 'aria-hidden': 'true' }, '⚙'), label),
+      !who && t.role && el('span', { class: 'note', style: 'margin:0' }, 'With ' + t.role + (t.round > 1 ? ', round ' + t.round : '')),
       t.pr && t.stage === 'pr-open' && t.pr.checks && el('span', { class: 'note', style: 'margin:0' }, CHECKS[t.pr.checks] ?? t.pr.checks.toLowerCase())),
+    who && el('p', { class: 'agent' },
+      el('img', { class: live.stuck ? 'stuck' : live.quiet ? 'quiet' : '', src: '/api/face?style=notionists&i=' + who.i + '&awake=1', alt: '' }),
+      el('span', {}, el('b', {}, who.m.name ?? who.m.role), doing + (live.round > 1 ? ', round ' + live.round : ''))),
+    // What a run is doing with the ticket when no agent has it: planning, setting up, waiting for a desk.
+    live && !who && live.reason && el('p', { class: 'note' }, live.reason),
+    live && who && live.reason && live.stage && el('p', { class: 'note' }, live.reason),
+    live?.step && el('p', { class: 'livestep' + (live.quiet || live.stuck ? ' still' : '') }, el('i', { 'aria-hidden': 'true' }), el('span', {}, live.step)),
     t.note && el('p', { class: 'note' }, t.note),
     el('div', { class: 'foot' },
       t.pr ? el('a', { class: 'pr' + (t.pr.merged ? ' merged' : ''), href: t.pr.url, target: '_blank', rel: 'noopener' }, 'PR #' + t.pr.number) : el('span', { class: 'nopr' }, 'No PR yet'),
@@ -1737,9 +1778,13 @@ function render(state) {
   const running = tickets.filter((t) => RUNNING.includes(t.stage)).length
   const queued = tickets.filter((t) => t.stage === 'queued').length
   document.body.classList.toggle('running', running > 0)
-  document.getElementById('beltstate').textContent = running
-    ? 'Belt running: ' + running + (running === 1 ? ' agent' : ' agents') + ' at work.'
-    : queued ? 'Belt stopped. ' + queued + (queued === 1 ? ' ticket is' : ' tickets are') + ' ready: press Start a run.' : 'Belt stopped. Press New feature to start one.'
+  // The line under the belt says the latest thing that happened, and what a run is doing before any ticket moves.
+  const latest = state.happening?.latest
+  const recent = latest && Date.now() - Date.parse(latest.ts) < 3600_000
+  const doing = (state.happening?.runs ?? []).join(' ')
+  document.getElementById('beltstate').replaceChildren(...(running || doing
+    ? [(running ? 'Belt running: ' + running + (running === 1 ? ' ticket' : ' tickets') + ' in hand. ' : 'Getting ready. ') + (doing ? doing + ' ' : ''), !doing && latest ? latest.text + ' ' : '', !doing && latest ? since(latest.ts, '') : '', !doing && latest ? ' ago' : '']
+    : [queued ? 'Belt stopped. ' + queued + (queued === 1 ? ' ticket is' : ' tickets are') + ' ready: press Start a run.' : 'Belt stopped. Press New feature to start one.', recent ? ' Last: ' + latest.text + ' ' : '', recent ? since(latest.ts, '') : '', recent ? ' ago' : '']).filter(Boolean))
   renderPages(state)
   const errors = document.getElementById('errors')
   errors.style.display = state.errors.length ? 'block' : 'none'
@@ -2066,7 +2111,22 @@ async function refresh() {
   }
 }
 refresh()
-setInterval(refresh, 5000)
+// The board says the moment anything is recorded, so the page looks again at once. The slow timer is only a
+// safety net, and picks up what changed on GitHub outside Kiln.
+let looking = false, lookAgain = false
+async function look() {
+  if (looking) return void (lookAgain = true)
+  looking = true
+  try { await refresh() } finally {
+    looking = false
+    if (lookAgain) { lookAgain = false; look() }
+  }
+}
+const pushed = new EventSource('/api/events')
+pushed.addEventListener('change', look)
+// After a break (a closed lid, a board restart) the browser reconnects by itself and says the last number it saw.
+pushed.addEventListener('open', look)
+setInterval(look, 30000)
 </script>
 </body>
 </html>

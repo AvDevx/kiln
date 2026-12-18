@@ -10,12 +10,13 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { flow, HANDBACK_LABEL, HERE, live, packDir, PRIORITY_LABEL, promptPath, READY_LABEL, repos, toolPrefix, tracker } from './config.ts'
+import { KILN_HOME } from './home.ts'
 import { startOf, type Start } from './start.ts'
 import { LOCAL_BACKEND } from './manager.ts'
 import { liveLogin } from './live.ts'
 import { CONTROL_KEY } from './controlkey.ts'
 
-const DIR = join(HERE, 'state', 'grills')
+const DIR = join(KILN_HOME, 'state', 'grills')
 
 export interface Question {
   id: string
@@ -154,7 +155,7 @@ You do not change code and you do not merge or close anything. When the user wan
   }
 
   const repoList = Object.entries(repos).map(([key, r]) => `- **${key}**: \`${r.github}\`, base branch \`${r.baseBranch}\`, checked out at \`${r.path}\`. Logs of past work: \`${join(r.path, '.sandcastle', 'logs')}\`.`).join('\n')
-  const cwd = join(HERE, 'state', 'across')
+  const cwd = join(KILN_HOME, 'state', 'across')
   mkdirSync(cwd, { recursive: true })
   const who = about.name ? `${about.name}, the team's ${about.title.toLowerCase()}` : `the team's ${about.title.toLowerCase()}`
   const stage = flow.find((f) => f.id === about.role)

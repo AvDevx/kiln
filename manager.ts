@@ -6,8 +6,7 @@
 //  - Gates (did the review pass? how many send-backs are left?) are plain
 //    rules in the runner, so a ticket can never talk its way past them.
 
-import { spawn } from 'node:child_process'
-import { tmpdir } from 'node:os'
+import { agents } from './agents.ts'
 
 export interface TicketPlan {
   /** For each optional stage id: is it used on this ticket? */
@@ -16,6 +15,8 @@ export interface TicketPlan {
   why: string
   /** The ticket asks for existing work to be checked, not for code: it goes straight to the role that tries the app. */
   check?: boolean
+  /** The manager gave no answer that could be read, so this plan is the fallback and not her decision. */
+  unreached?: true
 }
 
 /** An optional stage, as the manager needs to see it. */
@@ -26,29 +27,10 @@ export interface Optional {
   skipWhen?: string
 }
 
-function ask(prompt: string): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    // Run from an empty folder with no tools allowed: the manager only reads
-    // the text it is given.
-    const child = spawn('claude', ['-p', prompt, '--model', 'sonnet', '--allowedTools', ''], { cwd: tmpdir(), stdio: ['ignore', 'pipe', 'ignore'] })
-    let out = ''
-    child.stdout.on('data', (d) => (out += String(d)))
-    const timer = setTimeout(() => child.kill(), 120_000)
-    child.on('error', () => {
-      clearTimeout(timer)
-      resolve(undefined)
-    })
-    child.on('exit', (code) => {
-      clearTimeout(timer)
-      resolve(code === 0 ? out : undefined)
-    })
-  })
-}
-
 /** Read the manager's answer. Anything unclear means the stage is used. */
 export function parsePlan(text: string | undefined, optional: Optional[]): TicketPlan {
   const everyone = Object.fromEntries(optional.map((o) => [o.id, true]))
-  const full: TicketPlan = { use: everyone, why: 'The manager could not be reached, so the full team was used.' }
+  const full: TicketPlan = { use: everyone, why: 'The manager could not be reached, so the full team was used.', unreached: true }
   const json = text?.match(/\{[\s\S]*\}/)?.[0]
   if (!json) return full
   try {
@@ -87,7 +69,7 @@ export async function planTicket(title: string, body: string, parentSpec: string
     '',
     `Answer with one JSON object and nothing else: {${optional.map((o) => `"${o.id}": true|false, `).join('')}"check": true|false, "why": "one sentence a teammate would understand"}`
   ].join('\n')
-  return parsePlan(await ask(prompt), optional)
+  return parsePlan(await agents.ask(prompt), optional)
 }
 
 export interface Assignment {
@@ -95,17 +77,19 @@ export interface Assignment {
   team: boolean
   /** One sentence, shown on the board. */
   why: string
+  /** The manager gave no answer that could be read, so this is the fallback and not her decision. */
+  unreached?: true
 }
 
 /** Read the manager's answer. Anything unclear leaves the ticket with the person, where it already was. */
 export function parseAssignment(text: string | undefined): Assignment {
   const json = text?.match(/\{[\s\S]*\}/)?.[0]
-  if (!json) return { team: false, why: 'The manager could not be reached, so the ticket stays with you for now.' }
+  if (!json) return { team: false, why: 'The manager could not be reached, so the ticket stays with you for now.', unreached: true }
   try {
     const raw = JSON.parse(json) as Record<string, unknown>
     return { team: raw.who === 'team', why: typeof raw.why === 'string' && raw.why.trim() ? raw.why.trim().slice(0, 400) : 'No reason given.' }
   } catch {
-    return { team: false, why: 'The manager gave no clear answer, so the ticket stays with you for now.' }
+    return { team: false, why: 'The manager gave no clear answer, so the ticket stays with you for now.', unreached: true }
   }
 }
 
@@ -132,7 +116,7 @@ export async function assignTicket(title: string, body: string, roles: string[],
     '',
     'Answer with one JSON object and nothing else: {"who": "team"|"person", "why": "one sentence the person would understand, naming who does it or what only they can do"}'
   ].join('\n')
-  return parseAssignment(await ask(prompt))
+  return parseAssignment(await agents.ask(prompt))
 }
 
 /** A simple counting lock: at most `size` holders at once, first come first served. */
@@ -143,9 +127,14 @@ export class Desk {
     this.free = size
   }
 
-  async use<T>(work: () => Promise<T>): Promise<T> {
+  /** `queued` is called when the desk is taken and the work has to wait; what it returns is called when the wait ends. */
+  async use<T>(work: () => Promise<T>, queued?: () => () => void): Promise<T> {
     if (this.free > 0) this.free--
-    else await new Promise<void>((resolve) => this.waiting.push(resolve))
+    else {
+      const ended = queued?.()
+      await new Promise<void>((resolve) => this.waiting.push(resolve))
+      ended?.()
+    }
     try {
       return await work()
     } finally {

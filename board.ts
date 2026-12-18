@@ -8,17 +8,20 @@
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { timingSafeEqual } from 'node:crypto'
 import { CONTROL_KEY } from './controlkey.ts'
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { createServer, type IncomingMessage } from 'node:http'
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, watch, writeFileSync } from 'node:fs'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { cardOf, toolsLimited } from './tracker.ts'
 import { allRepos, tracker, flow, live, loadRepos, LOCAL_FILE, localRepos, HERE, pack, promptPath, repos, config, type Need, type RepoConfig } from './config.ts'
+import { KILN_HOME } from './home.ts'
 import { liveLogin, saveLogin } from './live.ts'
 import { faceSvg, tileOf } from './faces.ts'
-import { designReview, isAlive, readEvents, saveDesignReview, type FactoryEvent } from './state.ts'
+import { designReview, eventsSize, isAlive, lastStep, readEvents, readSteps, record, saveDesignReview, STATE_FILES, type FactoryEvent } from './state.ts'
+import { statusOf, type Facts, type Status } from './status.ts'
 import { docsWaiting, inspectFolder, jobFor, openDocsPr, setUp } from './onboard.ts'
+import { github as gh, type GqlIssue, type GqlPr } from './github.ts'
 import { closeGrill, getGrill, listGrills, loadGrills, openChat, replyGrill, startGrill, stopGrill } from './grill.ts'
 
 const PORT = Number(process.env.KILN_BOARD_PORT ?? 4180)
@@ -63,9 +66,9 @@ interface Shots {
   note: string
   shots: { file: string; caption: string }[]
 }
-const SHOTS_DIR = join(HERE, 'state', 'shots')
+const SHOTS_DIR = join(KILN_HOME, 'state', 'shots')
 /** The UI designer's mock-ups are kept the same way as screenshots, in a folder of their own. */
-const DESIGNS_DIR = join(HERE, 'state', 'designs')
+const DESIGNS_DIR = join(KILN_HOME, 'state', 'designs')
 function shotsOf(key: string, issue: number, root = SHOTS_DIR): Shots | undefined {
   try {
     return JSON.parse(readFileSync(join(root, key, String(issue), 'index.json'), 'utf8')) as Shots
@@ -112,6 +115,8 @@ interface Ticket {
   designReview?: { state: 'waiting' | 'changes' | 'approved'; at: string; round: number; changes?: string }
   /** Run logs that exist on this machine for the ticket. */
   logs?: { label: string; path: string }[]
+  /** What it is doing now and why, from the one rule in status.ts. */
+  status?: Status & { live?: true }
 }
 
 interface Feature {
@@ -126,65 +131,6 @@ interface Feature {
   note?: string
   tickets: Ticket[]
   updated: string
-}
-
-const QUERY = `query($o:String!,$n:String!){repository(owner:$o,name:$n){
-  issues(first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
-    number title state url createdAt updatedAt closedAt body
-    labels(first:20){nodes{name}} assignees(first:5){nodes{login}}
-    parent{number title url body repository{nameWithOwner}} subIssues(first:1){totalCount}
-    blockedBy(first:10){nodes{number state repository{nameWithOwner}}}
-  }}
-  pullRequests(first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
-    number state url headRefName baseRefName createdAt mergedAt isDraft commits(last:1){nodes{commit{statusCheckRollup{state}}}}
-  }}
-}}`
-
-interface GqlIssue {
-  number: number
-  title: string
-  state: 'OPEN' | 'CLOSED'
-  url: string
-  createdAt: string
-  updatedAt: string
-  closedAt: string | null
-  body: string
-  labels: { nodes: { name: string }[] }
-  assignees: { nodes: { login: string }[] }
-  parent: { number: number; title: string; url: string; body: string; repository: { nameWithOwner: string } } | null
-  subIssues: { totalCount: number }
-  blockedBy?: { nodes: { number: number; state: string; repository: { nameWithOwner: string } }[] }
-}
-
-interface GqlPr {
-  number: number
-  state: 'OPEN' | 'CLOSED' | 'MERGED'
-  url: string
-  headRefName: string
-  createdAt: string
-  mergedAt: string | null
-  baseRefName: string
-  isDraft?: boolean
-  commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] }
-}
-
-async function gh(args: string[]): Promise<string> {
-  const { stdout } = await run('gh', args, { maxBuffer: 32 * 1024 * 1024 })
-  return stdout.trim()
-}
-
-async function fetchRepo(repo: RepoConfig): Promise<{ issues: GqlIssue[]; prs: GqlPr[] }> {
-  const [owner, name] = repo.github.split('/') as [string, string]
-  const call = (query: string) => gh(['api', 'graphql', '-f', `query=${query}`, '-f', `o=${owner}`, '-f', `n=${name}`])
-  let raw: string
-  try {
-    raw = await call(QUERY)
-  } catch {
-    // Issue dependencies are not on every GitHub plan; ask again without them.
-    raw = await call(QUERY.replace(/blockedBy\(first:10\)\{nodes\{[^}]*\{[^}]*\}\}\}/, ''))
-  }
-  const data = (JSON.parse(raw) as { data: { repository: { issues: { nodes: GqlIssue[] }; pullRequests: { nodes: GqlPr[] } } } }).data.repository
-  return { issues: data.issues.nodes, prs: data.pullRequests.nodes }
 }
 
 function latestBy<K>(events: FactoryEvent[], key: (e: FactoryEvent) => K | undefined): Map<K, FactoryEvent> {
@@ -307,8 +253,20 @@ function stationOf(tickets: Ticket[]): Station {
   return started ? BUILD.id : 'tickets'
 }
 
+// What GitHub says about a repo is read at most once a minute, and again right after the factory changes something
+// there. The floor itself is drawn from this machine's own log, so it never waits for GitHub.
+const GITHUB_FRESH_MS = 60_000
+const fromGitHub = new Map<string, { at: number; data: Awaited<ReturnType<typeof gh.boardSnapshot>> }>()
+async function githubSays(github: string): Promise<Awaited<ReturnType<typeof gh.boardSnapshot>>> {
+  const kept = fromGitHub.get(github)
+  if (kept && Date.now() - kept.at < GITHUB_FRESH_MS) return kept.data
+  const data = await gh.boardSnapshot(github)
+  fromGitHub.set(github, { at: Date.now(), data })
+  return data
+}
+
 async function repoFeatures(key: string, repo: RepoConfig, me: string, events: FactoryEvent[]): Promise<Feature[]> {
-  const { issues, prs } = await fetchRepo(repo)
+  const { issues, prs } = await githubSays(repo.github)
   const mine = events.filter((e) => e.repo === key)
   const byIssue = latestBy(mine, (e) => e.issue)
   const planByIssue = latestBy(mine.filter((e) => e.kind === 'planned'), (e) => e.issue)
@@ -392,6 +350,11 @@ interface Member {
   seat: number
   doing?: string
   ticket?: { number: number; title?: string; url?: string }
+  /** While working: the latest step, when the work began, and whether the agent has gone quiet or looks stuck. */
+  step?: string
+  since?: string
+  quiet?: true
+  stuck?: true
 }
 
 const named = (id: string, seat: number) => config.names?.[id]?.[seat]
@@ -525,7 +488,7 @@ function runs(events: FactoryEvent[]): Run[] {
 
 /** Output tags the runner reads. A prompt that drops one would break the line without any error. */
 const NEEDS: Record<string, string[]> = { note: ['<note>', '<blocked>'], build: ['<summary>', '<blocked>'], gate: ['<verdict>', '<findings>'] }
-const CONFIG_FILE = join(HERE, 'kiln.config.json')
+const CONFIG_FILE = join(KILN_HOME, 'kiln.config.json')
 
 function git(args: string[]): string | undefined {
   try {
@@ -618,7 +581,7 @@ function writeLocal(next: Record<string, Partial<RepoConfig>>): void {
   const raw = existsSync(LOCAL_FILE) ? (JSON.parse(readFileSync(LOCAL_FILE, 'utf8')) as Record<string, unknown>) : {}
   writeFileSync(LOCAL_FILE, `${JSON.stringify({ ...raw, repos: next }, null, 2)}\n`)
   loadRepos()
-  cache = undefined
+  forget()
 }
 
 /** Add or change one repo in the local file. Returns a refusal message, or undefined when saved. */
@@ -780,7 +743,7 @@ async function saveSettings(body: Record<string, unknown>): Promise<string | und
     writeFileSync(LOCAL_FILE, `${JSON.stringify({ ...local, tracker: next }, null, 2)}\n`)
     loadRepos()
   }
-  cache = undefined
+  forget()
   return undefined
 }
 
@@ -834,6 +797,131 @@ async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> 
 }
 
 let cache: { at: number; body: string; good?: boolean } | undefined
+/** Something changed that GitHub knows about: read everything again on the next look. */
+function forget(): void {
+  cache = undefined
+  fromGitHub.clear()
+}
+
+// ---------------------------------------------------------------------------
+// Live: what each ticket and each team member is doing this second, from the
+// log on this machine.
+// ---------------------------------------------------------------------------
+
+/** Records the older parts of the board do not know. They read the log without them. */
+const LIVE_ONLY = new Set(['run', 'ran', 'wait', 'waited', 'quiet', 'stuck', 'fallback', 'action'])
+/** Kinds that mean a run has the ticket in hand. */
+const IN_HAND = new Set(['wait', 'waited', 'planned', 'stage', 'staged', 'shipping'])
+const QUIET_MS = (config.watch?.quietMinutes ?? 5) * 60_000
+const STUCK_MS = (config.watch?.stuckMinutes ?? 15) * 60_000
+
+function facts(): Facts {
+  return {
+    now: Date.now(),
+    alive: isAlive,
+    // A stage that runs twice in the same round (a second try) adds to the same list: only steps since it started count.
+    lastStep: (e) => {
+      const step = e.issue === undefined ? undefined : lastStep(e.repo, e.issue, e.stage ?? '', e.round ?? 1)
+      return step && step.ts >= e.ts ? step : undefined
+    },
+    quietMs: QUIET_MS,
+    stuckMs: STUCK_MS
+  }
+}
+
+/** The status of a ticket no run has in hand, from where it stands on GitHub. */
+function restingStatus(t: Ticket, last: FactoryEvent | undefined): Status {
+  const since = last?.ts ?? ''
+  const yours = (reason: string): Status => ({ state: 'waiting', for: 'you', reason, since })
+  if (t.stage === 'merged' || t.stage === 'closed') return { state: 'done', reason: t.stage === 'merged' ? 'Merged' : 'Closed', since: t.pr?.merged ?? since }
+  if (t.stage === 'pr-open') return yours('Pull request to review')
+  if (t.stage === 'needs-you') return t.designReview?.state === 'waiting' ? yours('Design to approve') : last?.kind === 'report' ? yours('Report to read') : { state: 'stopped', for: 'you', reason: 'Handed to you', since }
+  if (t.stage === 'stopped') return { state: 'stopped', for: 'you', reason: 'The run stopped', since }
+  if (t.stage === 'blocked') return { state: 'waiting', for: 'factory', reason: 'Waiting for other work', since }
+  if (t.stage === 'not-yours') return { state: 'waiting', for: 'you', reason: 'Not assigned to you', since }
+  return { state: 'waiting', for: 'factory', reason: 'Ready for a run', since }
+}
+
+/** Give every ticket its status, and note in the log the first time an agent is seen quiet or stuck. */
+function giveStatuses(all: FactoryEvent[], features: Feature[]): void {
+  const byTicket = new Map<string, FactoryEvent[]>()
+  for (const e of all) {
+    if (e.issue === undefined) continue
+    const key = `${e.repo}#${e.issue}`
+    byTicket.get(key)?.push(e) ?? byTicket.set(key, [e])
+  }
+  const now = facts()
+  for (const f of features) {
+    for (const t of f.tickets) {
+      const repo = t.repo ?? f.repo
+      const mine = byTicket.get(`${repo}#${t.number}`) ?? []
+      const last = mine.findLast((e) => !LIVE_ONLY.has(e.kind) || e.kind === 'wait' || e.kind === 'waited')
+      const live = last && IN_HAND.has(last.kind) && isAlive(last.pid) && t.stage !== 'merged' && t.stage !== 'closed' ? statusOf(mine, now) : undefined
+      t.status = live ? { ...live, live: true } : restingStatus(t, last)
+      if (!live || !last || last.kind !== 'stage') continue
+      // Stuck and quiet are events too, written once each per stage.
+      for (const mark of ['quiet', 'stuck'] as const) {
+        if (!live[mark] || mine.some((e) => e.kind === mark && e.ts >= last.ts)) continue
+        record({ repo, kind: mark, issue: t.number, pid: last.pid, by: 'runner', ...(last.run ? { run: last.run } : {}), ...(last.role ? { role: last.role } : {}), ...(last.stage ? { stage: last.stage } : {}), ...(last.round ? { round: last.round } : {}), detail: live.reason })
+      }
+    }
+  }
+}
+
+/** The latest thing that happened, in one line, and what a run is doing that belongs to no ticket. */
+function happening(all: FactoryEvent[], team: Member[]): { latest?: { text: string; ts: string }; runs: string[] } {
+  const who = (role: string | undefined) => {
+    const m = team.find((x) => x.role === (role === 'Manager' ? managerTitle() : role))
+    return m?.name ?? role ?? 'The team'
+  }
+  const on = (e: FactoryEvent) => (e.issue === undefined ? '' : ` #${e.issue}`)
+  const say = (e: FactoryEvent): string | undefined => {
+    const station = flow.find((f) => f.id === e.stage)?.station.toLowerCase() ?? 'work'
+    switch (e.kind) {
+      case 'run': return `A run started on ${e.repo}. ${e.detail ?? ''}`.trim()
+      case 'ran': return e.verdict === 'ok' ? `The run on ${e.repo} ended.` : e.verdict === 'stopped' ? `The run on ${e.repo} was stopped.` : `The run on ${e.repo} ended with a failure.`
+      case 'wait': return e.issue === undefined ? e.detail : `${on(e).trim()}: ${e.detail ?? 'waiting'}`
+      case 'planned': return `${who('Manager')} planned${on(e)}.`
+      case 'stage': return `${who(e.role)} started ${station} on${on(e)}${(e.round ?? 1) > 1 ? `, round ${e.round}` : ''}.`
+      case 'staged': return e.verdict === 'changes' ? `${who(e.role)} sent${on(e)} back${e.why ? `: ${e.why}` : '.'}` : e.verdict === 'pass' ? `${who(e.role)} passed${on(e)}.` : e.verdict === 'blocked' ? `${who(e.role)} is blocked on${on(e)}.` : `${who(e.role)} finished ${station} on${on(e)}${e.commits ? ` with ${e.commits} commit${e.commits === 1 ? '' : 's'}` : ''}.`
+      case 'shipping': return `Opening the pull request for${on(e)}.`
+      case 'pr': return `Pull request opened for${on(e)}.`
+      case 'design': return `The design for${on(e)} is drawn and waits for you.`
+      case 'report': return `The report on${on(e)} is ready for you.`
+      case 'handback': return `${on(e).trim()} was handed to you: ${e.detail ?? ''}`
+      case 'failed': return `${on(e).trim()} failed: ${e.detail ?? ''}`
+      case 'merged': return `${on(e).trim()} was merged.`
+      case 'quiet': return `${who(e.role)} has gone quiet on${on(e)}. ${e.detail ?? ''}`
+      case 'stuck': return `${who(e.role)} looks stuck on${on(e)}. ${e.detail ?? ''}`
+      case 'fallback': return `${e.detail ?? 'Something failed.'} ${e.did ?? ''}`.trim()
+      default: return undefined
+    }
+  }
+  let latest: { text: string; ts: string } | undefined
+  for (let i = all.length - 1; i >= 0 && i >= all.length - 30 && !latest; i--) {
+    const text = say(all[i]!)
+    if (text) latest = { text: text.length > 220 ? `${text.slice(0, 220)}…` : text, ts: all[i]!.ts }
+  }
+  // A run's own wait that has not ended, in a run that is still alive.
+  const open = new Map<string, FactoryEvent>()
+  for (const e of all.slice(-400)) {
+    if (e.issue !== undefined || !e.run) continue
+    if (e.kind === 'wait') open.set(`${e.run}:${e.what}`, e)
+    else if (e.kind === 'waited') open.delete(`${e.run}:${e.what}`)
+    else if (e.kind === 'ran') for (const k of [...open.keys()]) if (k.startsWith(`${e.run}:`)) open.delete(k)
+  }
+  return { ...(latest ? { latest } : {}), runs: [...open.values()].filter((e) => isAlive(e.pid)).map((e) => `${e.repo}: ${e.detail ?? e.what}`) }
+}
+
+/** Put each working member's latest step beside what they are doing. */
+function giveSteps(team: Member[], features: Feature[]): void {
+  for (const t of features.flatMap((f) => f.tickets)) {
+    const s = t.status
+    if (!s?.role || !s.stage || (s.state !== 'working' && !s.stuck)) continue
+    const m = team.find((x) => x.role === s.role)
+    if (m) Object.assign(m, { since: s.since, ...(s.step ? { step: s.step } : {}), ...(s.quiet ? { quiet: true } : {}), ...(s.stuck ? { stuck: true } : {}) })
+  }
+}
 /** The last answer in which every repo was read. Shown while GitHub turns the board away, so the floor does not go empty. */
 let lastGood: string | undefined
 /** GitHub said to slow down: do not ask again before this time. */
@@ -896,9 +984,11 @@ function nextSteps(features: Feature[], running: number): NextStep[] {
 }
 
 async function snapshot(): Promise<string> {
-  if (cache && (Date.now() - cache.at < 12_000 || Date.now() < quietUntil)) return cache.body
-  me ??= await gh(['api', 'user', '--jq', '.login'])
-  const events = readEvents()
+  // The picture is kept for a second, so several pages asking at once cost one reading. A new event drops it.
+  if (cache && (Date.now() - cache.at < 1_000 || Date.now() < quietUntil)) return cache.body
+  me ??= await gh.loginLater()
+  const all = readEvents()
+  const events = all.filter((e) => !LIVE_ONLY.has(e.kind))
   const features: Feature[] = []
   const errors: string[] = []
   for (const [key, repo] of Object.entries(repos)) {
@@ -972,7 +1062,10 @@ async function snapshot(): Promise<string> {
   }
   features.sort((a, b) => b.updated.localeCompare(a.updated))
   const busyNow = features.flatMap((f) => f.tickets).filter((t) => ['starting', 'working', 'waiting', 'shipping'].includes(t.stage)).length
-  const body = JSON.stringify({ next: nextSteps(features, busyNow), runsNow: runsNow(), ticketsPerRun: config.team.ticketsPerRun, generatedAt: new Date().toISOString(), me, repos: Object.keys(repos), features, team: roster(events, features, runsNow().length > 0), managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
+  giveStatuses(all, features)
+  const team = roster(events, features, runsNow().length > 0)
+  giveSteps(team, features)
+  const body = JSON.stringify({ happening: happening(all, team), lastEvent: all.length, next: nextSteps(features, busyNow), runsNow: runsNow(), ticketsPerRun: config.team.ticketsPerRun, generatedAt: new Date().toISOString(), me, repos: Object.keys(repos), features, team, managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
   // Turned away for asking too often: keep what was last read on screen and leave GitHub alone for a minute.
   if (errors.some((e) => /limiting requests/.test(e))) {
     quietUntil = Date.now() + 60_000
@@ -993,7 +1086,7 @@ async function snapshot(): Promise<string> {
 // each leaves a small record: which process, what it was asked, where it prints.
 // ---------------------------------------------------------------------------
 
-const RUNS_DIR = join(HERE, 'state', 'runs')
+const RUNS_DIR = join(KILN_HOME, 'state', 'runs')
 
 interface StartedRun {
   pid: number
@@ -1027,7 +1120,7 @@ async function prText(github: string, issue: number): Promise<{ number: number; 
   if (had && Date.now() - had.at < 60_000) return had.pr
   let pr: { number: number; url: string; state: string; body: string } | null = null
   try {
-    pr = (JSON.parse(await gh(['pr', 'list', '--repo', github, '--head', `agent/issue-${issue}`, '--state', 'all', '--limit', '1', '--json', 'number,url,state,body'])) as (typeof pr)[])[0] ?? null
+    pr = await gh.pullRequestFrom(github, `agent/issue-${issue}`)
   } catch {
     // Shown as "no pull request text" on the page; the rest of the view still works.
   }
@@ -1103,7 +1196,7 @@ function startRun(body: Record<string, unknown>): { error: string } | StartedRun
   if (!child.pid) return { error: 'The run could not be started.' }
   const run: StartedRun = { pid: child.pid, at: new Date().toISOString(), what: everything ? 'every repo, until nothing is left' : `${repo ? `${repo}: ` : 'every repo, '}${issue ? `ticket #${issue}${show ? ', screenshots' : back ? `, back to the ${back.role.toLowerCase()}` : again ? ', second try' : ''}` : `up to ${max ?? config.team.ticketsPerRun} tickets${repo ? '' : ' each'}`}`, log }
   writeFileSync(join(RUNS_DIR, `${stamp}.json`), JSON.stringify(run))
-  cache = undefined
+  forget()
   return run
 }
 
@@ -1117,7 +1210,7 @@ function answerDesign(key: string, number: number, action: unknown, said: string
   if (action !== 'approve' && action !== 'changes') return { code: 400, body: { error: 'Say whether you approve it or want changes.' } }
   if (action === 'changes' && !text) return { code: 400, body: { error: 'Say what to change.' } }
   saveDesignReview(key, number, { ...review, state: action === 'approve' ? 'approved' : 'changes', at: new Date().toISOString(), ...(text ? { changes: text } : { changes: undefined }) })
-  cache = undefined
+  forget()
   // The answer is saved either way. If another run is going in this repo, the next run picks the ticket up.
   const run = startRun({ repo: key, issue: number, retry: true })
   return { code: 200, body: { saved: true, ...('error' in run ? { later: run.error } : { started: true }) } }
@@ -1180,6 +1273,46 @@ function inPlainWords(error: unknown): string {
   return text.split('\n').slice(0, 2).join(' ').slice(0, 220)
 }
 
+// ---------------------------------------------------------------------------
+// Telling open pages the moment something is recorded.
+// ---------------------------------------------------------------------------
+
+const listeners = new Set<ServerResponse>()
+/** Kinds that mean the factory changed something GitHub holds, so GitHub is read again. */
+const TOUCHES_GITHUB = new Set(['pr', 'merged', 'handback', 'design', 'report', 'assigned', 'ran'])
+let toldAt = 0
+let pending: ReturnType<typeof setTimeout> | undefined
+function logChanged(): void {
+  // A burst of lines is one change.
+  pending ??= setTimeout(() => {
+    pending = undefined
+    const all = readEvents()
+    if (all.slice(toldAt).some((e) => TOUCHES_GITHUB.has(e.kind))) fromGitHub.clear()
+    toldAt = all.length
+    cache = undefined
+    for (const res of listeners) res.write(`event: change\nid: ${all.length}\ndata: {}\n\n`)
+  }, 80)
+}
+mkdirSync(dirname(STATE_FILES.events), { recursive: true })
+mkdirSync(STATE_FILES.steps, { recursive: true })
+toldAt = readEvents().length
+try {
+  watch(dirname(STATE_FILES.events), { recursive: true }, (_kind, file) => {
+    if (file && (file === 'events.jsonl' || String(file).startsWith('steps'))) logChanged()
+  })
+} catch {
+  // Without a watcher the check below still notices new events, a little later.
+}
+let lastSize = eventsSize()
+let beats = 0
+setInterval(() => {
+  const size = eventsSize()
+  if (size !== lastSize) logChanged()
+  lastSize = size
+  // Keeps the connection open through anything that closes idle ones, and lets quiet and stuck show up on time.
+  if (++beats % 15 === 0) for (const res of listeners) res.write(': still here\n\n')
+}, 1_000).unref()
+
 createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost')
   try {
@@ -1200,8 +1333,32 @@ createServer(async (req, res) => {
       const repo = repos[key]
       if (!own(req) || !repo || !Number.isInteger(number) || number < 1) return void res.writeHead(404, { 'content-type': 'application/json' }).end('{"error":"No such ticket."}')
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-      res.end(JSON.stringify({ pr: await prText(repo.github, number), history: readEvents().filter((e) => e.repo === key && e.issue === number && e.kind !== 'stage' && e.kind !== 'shipping').map((e) => ({ ts: e.ts, kind: e.kind, role: e.role, round: e.round, verdict: e.verdict, why: e.why, detail: e.detail, ms: e.ms })) }))
+      res.end(JSON.stringify({ pr: await prText(repo.github, number), history: readEvents().filter((e) => e.repo === key && e.issue === number && e.kind !== 'stage' && e.kind !== 'shipping' && !LIVE_ONLY.has(e.kind)).map((e) => ({ ts: e.ts, kind: e.kind, role: e.role, round: e.round, verdict: e.verdict, why: e.why, detail: e.detail, ms: e.ms })) }))
+    } else if (url.pathname === '/api/events' && req.method === 'GET') {
+      // One open connection per page. Each time the log grows the page is told, with the number of the last event.
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
+      res.write('retry: 2000\n\n')
+      listeners.add(res)
+      req.on('close', () => listeners.delete(res))
+      // A page that was away says the last number it saw: anything newer means it must look again.
+      const seen = Number(req.headers['last-event-id'] ?? url.searchParams.get('after') ?? NaN)
+      const now = readEvents().length
+      if (Number.isFinite(seen) && seen < now) res.write(`event: change\nid: ${now}\ndata: {}\n\n`)
+    } else if (url.pathname === '/api/steps' && req.method === 'GET') {
+      // The steps the agents took on one ticket, stage by stage, newest stage last.
+      const key = url.searchParams.get('repo') ?? ''
+      const number = Number(url.searchParams.get('number'))
+      if (!own(req) || !repos[key] || !Number.isInteger(number) || number < 1) return void res.writeHead(404, { 'content-type': 'application/json' }).end('{"error":"No such ticket."}')
+      const starts = readEvents().filter((e) => e.repo === key && e.issue === number && e.kind === 'stage')
+      const stages = starts.map((e, i) => {
+        // The same stage and round run again later adds to the same list: each run gets the steps from its own time.
+        const until = starts.slice(i + 1).find((x) => x.stage === e.stage && (x.round ?? 1) === (e.round ?? 1))?.ts
+        return { stage: e.stage, station: flow.find((f) => f.id === e.stage)?.station ?? e.stage, role: e.role, round: e.round ?? 1, start: e.ts, steps: readSteps(key, number, e.stage ?? '', e.round ?? 1).filter((s) => s.ts >= e.ts && (!until || s.ts < until)) }
+      })
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      res.end(JSON.stringify({ stages }))
     } else if (url.pathname === '/api/state') {
+      if (url.searchParams.get('fresh') === '1' && own(req)) forget()
       // Build it before answering, so a failure reaches the page as a message and not as an empty reply.
       const body = await snapshot()
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
@@ -1315,7 +1472,7 @@ createServer(async (req, res) => {
         refusal = url.pathname.endsWith('/stop') ? stopGrill(id) : url.pathname.endsWith('/close') ? closeGrill(id) : 'Not found.'
         if (!refusal) out = getGrill(id) ?? { closed: true }
       }
-      cache = undefined
+      forget()
       res.writeHead(refusal ? 400 : 200, { 'content-type': 'application/json' })
       res.end(JSON.stringify(refusal ? { error: refusal } : out))
     } else if (url.pathname === '/api/design' && req.method === 'POST') {

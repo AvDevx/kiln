@@ -1,0 +1,116 @@
+// Stand-in agents for the tests: no Claude and no sandbox. A script, read from
+// a JSON file, says what each stage's agent does when the runner starts it.
+// What the runner asked for is written to a second JSON file after every call.
+
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Agents } from '../agents.ts'
+
+/** What a scripted agent does in one session. Each text is printed in the output tag the role prompts ask for. */
+export interface Step {
+  /** A handoff note, as the architect and the UI designer write. */
+  note?: string
+  /** Make one commit on the ticket's branch. */
+  commit?: boolean
+  /** The developer's summary. */
+  summary?: string
+  /** A gate's verdict. */
+  verdict?: 'pass' | 'changes' | 'unchecked'
+  findings?: string
+  /** Say it cannot go on, and why. */
+  blocked?: string
+  /** Tool calls the agent makes before it answers, as the runner hears of them while it works. */
+  steps?: string[]
+  /** Milliseconds to take over each step, for watching a run on the board. Left out: no time at all. */
+  pace?: number
+  /** The session itself fails: the run rejects with this message. */
+  fail?: string
+}
+
+export interface AgentScript {
+  /** The manager's answer to every question, as it would print it. Left out: it asks for the whole team. */
+  manager?: string
+  /** By stage id. A list is one step per time the stage runs; the last one is repeated. */
+  stages: Record<string, Step | Step[]>
+}
+
+export interface AgentLog {
+  /** How many questions the manager was asked. */
+  asked: number
+  /** Every sandbox that was started. */
+  sandboxes: { branch: string; baseBranch?: string }[]
+  /** Every agent session that was run, in order. */
+  runs: { name: string; stage: string; branch: string }[]
+}
+
+const tag = (name: string, value: string | undefined) => (value === undefined ? [] : [`<${name}>\n${value}\n</${name}>`])
+
+export function fakeAgents(scriptFile: string, logFile: string): Agents {
+  const script = JSON.parse(readFileSync(scriptFile, 'utf8')) as AgentScript
+  // A run that follows an earlier one in the same test adds to its log.
+  const log: AgentLog = existsSync(logFile) ? (JSON.parse(readFileSync(logFile, 'utf8')) as AgentLog) : { asked: 0, sandboxes: [], runs: [] }
+  const save = () => writeFileSync(logFile, JSON.stringify(log, null, 2))
+  /** How many times each stage has run in this process, to pick its next step. */
+  const times = new Map<string, number>()
+
+  return {
+    async ask() {
+      log.asked++
+      save()
+      return script.manager ?? '{"check": false, "why": "The scripted manager put the whole team on it."}'
+    },
+
+    async createSandbox(options) {
+      const cwd = options.cwd ?? process.cwd()
+      const { branch } = options
+      const git = (args: string[], at = cwd) => execFileSync('git', args, { cwd: at, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+      // Where Sandcastle puts a branch's working copy, which the runner counts on.
+      const worktreePath = join(cwd, '.sandcastle', 'worktrees', branch.replaceAll('/', '-'))
+      let exists = true
+      try {
+        git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
+      } catch {
+        exists = false
+      }
+      git(exists ? ['worktree', 'add', '--quiet', worktreePath, branch] : ['worktree', 'add', '--quiet', '-b', branch, worktreePath, options.baseBranch ?? 'HEAD'])
+      log.sandboxes.push({ branch, baseBranch: options.baseBranch })
+      save()
+
+      return {
+        worktreePath,
+        async run(run) {
+          const name = run.name ?? ''
+          // The runner names a session after its stage: "review-12-r2".
+          const stage = name.split('-')[0]!
+          log.runs.push({ name, stage, branch })
+          save()
+          const steps = [script.stages[stage] ?? []].flat()
+          const turn = times.get(stage) ?? 0
+          times.set(stage, turn + 1)
+          const step = steps[Math.min(turn, steps.length - 1)]
+          if (!step) throw new Error(`The test's script says nothing for the stage "${stage}" (session ${name})`)
+          for (const text of step.steps ?? []) {
+            if (step.pace) await new Promise((r) => setTimeout(r, step.pace))
+            if (run.logging?.type === 'file') run.logging.onAgentStreamEvent?.({ type: 'toolCall', name: text.split(' ')[0]!, formattedArgs: text.split(' ').slice(1).join(' '), iteration: 1, timestamp: new Date() })
+          }
+          if (step.pace) await new Promise((r) => setTimeout(r, step.pace))
+          if (step.fail !== undefined) throw new Error(step.fail)
+          const commits: { sha: string }[] = []
+          if (step.commit) {
+            writeFileSync(join(worktreePath, `${name}.txt`), `Work by the scripted ${stage} agent.\n`)
+            git(['add', '-A'], worktreePath)
+            git(['commit', '--quiet', '-m', `${name}: scripted work`], worktreePath)
+            commits.push({ sha: git(['rev-parse', 'HEAD'], worktreePath) })
+          }
+          const stdout = [...tag('note', step.note), ...tag('summary', step.summary), ...tag('verdict', step.verdict), ...tag('findings', step.findings), ...tag('blocked', step.blocked)].join('\n')
+          return { stdout, commits }
+        },
+        async close() {
+          // The working copy goes; the branch and its commits stay.
+          git(['worktree', 'remove', '--force', worktreePath])
+        }
+      }
+    }
+  }
+}

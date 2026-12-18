@@ -13,6 +13,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { KILN_HOME } from './home.ts'
 
 export const HERE = dirname(fileURLToPath(import.meta.url))
 
@@ -84,6 +85,8 @@ export interface FactoryConfig {
   /** A work tracker to keep in step with each feature. Optional. A machine can set its own in kiln.local.json. */
   tracker?: Tracker
   team: { developers: number; sendBacks: number; ticketsPerRun: number }
+  /** After how many minutes without a step an agent is shown as quiet (5 if left out) and as stuck (15). */
+  watch?: { quietMinutes?: number; stuckMinutes?: number }
   /** First names for the team, by 'manager' or flow stage id; one per seat. Shown on the board only. */
   names?: Record<string, string[]>
   /** What a role is called on the board and in pull requests, by role id. Only 'manager' is read today. */
@@ -131,11 +134,11 @@ export function flowProblems(flow: Stage[], packDir: string): string[] {
   return problems
 }
 
-export const config = readJson<FactoryConfig>(join(HERE, 'kiln.config.json'), 'The factory config')
+export const config = readJson<FactoryConfig>(join(KILN_HOME, 'kiln.config.json'), 'The factory config')
 export const packDir = join(HERE, 'packs', config.pack)
 export const pack = readJson<Pack>(join(packDir, 'pack.json'), `The "${config.pack}" pack`)
 
-export const LOCAL_FILE = join(HERE, 'kiln.local.json')
+export const LOCAL_FILE = join(KILN_HOME, 'kiln.local.json')
 
 /** Repos that have a folder on this machine. */
 export const repos: Record<string, RepoConfig> = {}

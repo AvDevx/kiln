@@ -9,7 +9,7 @@
         "@dicebear/styles": "11.2.0",
       },
       "devDependencies": {
-        "@ai-hero/sandcastle": "^0.19.0",
+        "@ai-hero/sandcastle": "0.20.0",
         "@types/node": "^26.6.12",
         "tsx": "^4.23.15",
         "typescript": "^7.0.2",
@@ -17,7 +17,7 @@
     },
   },
   "packages": {
-    "@ai-hero/sandcastle": ["@ai-hero/sandcastle@0.19.0", "", { "dependencies": { "@clack/prompts": "^1.1.0", "@standard-schema/spec": "^1.1.0" }, "peerDependencies": { "@daytona/sdk": ">=0.164.0 <1.0.0", "@fly/sprites": ">=0.2.4 <1.0.0", "@vercel/sandbox": ">=2.0.0 <6.0.0", "e2b": ">=2.62.0 <3.0.0", "modal": ">=0.11.0 <1.0.0" }, "optionalPeers": ["@daytona/sdk", "@fly/sprites", "@vercel/sandbox", "e2b", "modal"], "bin": { "sandcastle": "dist/main.js" } }, "sha512-mzRWULz1uOjJcVvVGxh2pBGEWOm+b4UKRBgI9g02mpSEHYRsuHQiZhRC3cYFD419BqsyGUUn9aH5tauf4zZW5w=="],
+    "@ai-hero/sandcastle": ["@ai-hero/sandcastle@0.20.0", "", { "dependencies": { "@clack/prompts": "^1.1.0", "@standard-schema/spec": "^1.1.0" }, "peerDependencies": { "@daytona/sdk": ">=0.164.0 <1.0.0", "@fly/sprites": ">=0.2.4 <1.0.0", "@vercel/sandbox": ">=2.0.0 <6.0.0", "e2b": ">=2.62.0 <3.0.0", "modal": ">=0.11.0 <1.0.0" }, "optionalPeers": ["@daytona/sdk", "@fly/sprites", "@vercel/sandbox", "e2b", "modal"], "bin": { "sandcastle": "dist/main.js" } }, "sha512-/psl70UeYzQTD6qYWFOwnLop/2DeDNNKHLkmuJDk1sKyrWjM7+RYu+YcrEyRJcF8qfntK8DVJZubBZ8O+k4bNA=="],
 
     "@clack/core": ["@clack/core@1.6.0", "", { "dependencies": { "fast-string-width": "^3.0.2", "fast-wrap-ansi": "^0.2.0", "sisteransi": "^2.0.0" } }, "sha512-4GZynIB2IIe431odxesswvWTCP6orvqd6e2b07b3VFWBQRqUqIHc/EPIZwFoKS692QBp+ooPuXKaJV8g4kXuYA=="],
 

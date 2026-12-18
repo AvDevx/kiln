@@ -1,0 +1,21 @@
+# Runs Kiln's own checks on every pull request and on every push to main.
+# The tests use stand-ins for GitHub and for the agents, so they need no login and reach nothing outside the runner.
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test

@@ -21,13 +21,16 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { claudeCode, createSandbox } from '@ai-hero/sandcastle'
+import { claudeCode } from '@ai-hero/sandcastle'
 import { seatbelt } from '@ai-hero/sandcastle/sandboxes/seatbelt'
 import { allRepos, repos, trackerOn, config, MANAGER_TITLE, flow, flowProblems, HANDBACK_LABEL, HERE, MODEL, pack, packDir, promptPath, READY_LABEL, PRIORITY_LABEL, repoOrFail, type RepoConfig, type Stage } from './config.ts'
+import { KILN_HOME } from './home.ts'
 import { assignTicket, Desk, planTicket } from './manager.ts'
+import { agents } from './agents.ts'
 import { cardOf, updateTracker, type TrackerGoal } from './tracker.ts'
-import { designReview, readEvents, record, saveDesignReview } from './state.ts'
+import { beginRun, designReview, readEvents, record, recordStep, saveDesignReview, type FactoryEvent } from './state.ts'
 import { borrow, ensureUp, gatewayUp, holdAddress, liveFor, liveLogin, liveNote, restoreAll } from './live.ts'
+import { github as gh, type ApiIssue, type MergedPr } from './github.ts'
 
 const AGENT_KEYS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']
 
@@ -123,7 +126,7 @@ function tryRun(cmd: string, args: string[], cwd?: string): string | undefined {
 // ---------------------------------------------------------------------------
 
 function loadAgentEnv(): Record<string, string> {
-  const file = join(HERE, '.env')
+  const file = join(KILN_HOME, '.env')
   const env: Record<string, string> = {}
   if (existsSync(file)) {
     for (const line of readFileSync(file, 'utf8').split('\n')) {
@@ -156,19 +159,6 @@ interface Skipped {
   number: number
   title: string
   reason: string
-}
-
-interface ApiIssue {
-  number: number
-  title: string
-  body: string | null
-  state: string
-  html_url: string
-  pull_request?: unknown
-  assignees?: { login: string }[]
-  labels?: { name: string }[]
-  issue_dependencies_summary?: { blocked_by?: number }
-  sub_issues_summary?: { total?: number }
 }
 
 const branchFor = (issue: number) => `agent/issue-${issue}`
@@ -204,7 +194,7 @@ const ahead = new Map<number, Ahead>()
 
 /** The open pull request the team passed for a ticket, if there is one. A draft is one the team could not finish. */
 function builtPr(github: string, issue: number): string | undefined {
-  const found = JSON.parse(tryRun('gh', ['pr', 'list', '--repo', github, '--head', branchFor(issue), '--state', 'open', '--json', 'url,isDraft']) ?? '[]') as { url: string; isDraft: boolean }[]
+  const found = gh.openPullRequests(github, branchFor(issue))
   return found.find((pr) => !pr.isDraft)?.url
 }
 
@@ -212,7 +202,7 @@ function builtPr(github: string, issue: number): string | undefined {
 function blockers(repo: RepoConfig, issue: ApiIssue, body: string, depth = 0): { reason: string } | Ahead {
   const open = new Map<string, { github: string; number: number }>()
   if ((issue.issue_dependencies_summary?.blocked_by ?? 0) > 0) {
-    const listed = JSON.parse(tryRun('gh', ['api', `repos/${repo.github}/issues/${issue.number}/dependencies/blocked_by`]) ?? 'null') as { number: number; state: string; repository_url?: string }[] | null
+    const listed = gh.blockedBy(repo.github, issue.number)
     if (!listed) return { reason: 'blocked by an open issue' }
     for (const b of listed) {
       const github = b.repository_url?.split('/repos/')[1] ?? repo.github
@@ -225,20 +215,20 @@ function blockers(repo: RepoConfig, issue: ApiIssue, body: string, depth = 0): {
     const github = m[1] ?? repo.github
     const key = `${github}#${m[2]}`
     if (open.has(key)) continue
-    if (tryRun('gh', ['api', `repos/${github}/issues/${m[2]}`, '--jq', '.state']) === 'open') open.set(key, { github, number: Number(m[2]) })
+    if (gh.issueState(github, m[2]!) === 'open') open.set(key, { github, number: Number(m[2]) })
   }
 
   const out: Ahead = { notes: [] }
   const here: { branch: string; pr: string; issue: number }[] = []
   for (const [key, b] of open) {
     // Merged but its issue not closed yet: the work is on the base branch already, so nothing to wait for or build on.
-    if ((tryRun('gh', ['pr', 'list', '--repo', b.github, '--head', branchFor(b.number), '--state', 'merged', '--json', 'number', '--jq', 'length']) ?? '0') !== '0') continue
+    if (gh.hasPullRequest(b.github, branchFor(b.number), 'merged') ?? false) continue
     const pr = builtPr(b.github, b.number)
     if (!pr) return { reason: `blocked by ${b.github === repo.github ? `#${b.number}` : key}, which is not built yet` }
     if (b.github === repo.github) {
       here.push({ branch: branchFor(b.number), pr, issue: b.number })
       // Work this ticket is stacked on may itself rely on unmerged work in another repo: the backend has to run that too.
-      const under = depth < 4 ? (JSON.parse(tryRun('gh', ['api', `repos/${b.github}/issues/${b.number}`]) ?? 'null') as ApiIssue | null) : null
+      const under = depth < 4 ? gh.issueOrNull(b.github, b.number) : null
       const deeper = under ? blockers(repo, under, under.body ?? '', depth + 1) : undefined
       if (deeper && !('reason' in deeper)) for (const r of deeper.relies ?? []) if (!(out.relies ??= []).some((x) => x.key === r.key && x.issue === r.issue)) out.relies.push(r)
     }
@@ -266,8 +256,7 @@ function discardLeftover(repo: RepoConfig, branch: string): void {
 }
 
 function findWork(repo: RepoConfig, me: string, only: number | undefined, retry: boolean): { ready: Issue[]; skipped: Skipped[] } {
-  const raw = sh('gh', ['api', '--paginate', '--slurp', `repos/${repo.github}/issues?state=open&labels=${READY_LABEL}&sort=created&direction=asc&per_page=100`])
-  const issues = (JSON.parse(raw) as ApiIssue[][]).flat().filter((i) => !i.pull_request)
+  const issues = gh.openIssuesLabelled(repo.github, READY_LABEL).filter((i) => !i.pull_request)
 
   // Oldest first, except that a ticket labelled as priority goes to the front of the queue.
   const first = (i: ApiIssue) => (i.labels ?? []).some((l) => l.name === PRIORITY_LABEL)
@@ -292,9 +281,35 @@ function findWork(repo: RepoConfig, me: string, only: number | undefined, retry:
  * labelled for a person when they were cut (not ones the team tried and handed back) are put to the manager once:
  * those the team can do go into the queue, the rest stay with the person and say why.
  */
+/**
+ * Do something slow with a record of when it began and when it ended, so the board can name it while it lasts.
+ * With an issue it is that ticket's wait; without, the run's own. A dry run records nothing.
+ */
+async function slow<T>(repo: string, what: string, detail: string, issue: number | undefined, work: () => T | Promise<T>): Promise<T> {
+  if (args.dryRun || args.sync) return work()
+  const about = issue === undefined ? {} : { issue }
+  const started = Date.now()
+  record({ repo, kind: 'wait', what, detail, by: 'runner', ...about })
+  try {
+    return await work()
+  } finally {
+    record({ repo, kind: 'waited', what, ms: Date.now() - started, by: 'runner', ...about })
+  }
+}
+
+/** The tokens a session used, from the last line Claude prints. Undefined when the line is not that. */
+function usageOf(line: string): FactoryEvent['usage'] {
+  if (!line.includes('"type":"result"')) return undefined
+  try {
+    const u = (JSON.parse(line) as { usage?: Record<string, number> }).usage
+    return u ? { in: u.input_tokens ?? 0, out: u.output_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0 } : undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function assignWork(repoKey: string, repo: RepoConfig, me: string, dryRun: boolean): Promise<void> {
-  const raw = tryRun('gh', ['api', `repos/${repo.github}/issues?state=open&labels=${HANDBACK_LABEL}&assignee=${me}&per_page=100`])
-  const issues = (JSON.parse(raw ?? '[]') as (ApiIssue & { updated_at?: string })[]).filter((i) => !i.pull_request)
+  const issues = gh.openIssuesAssigned(repo.github, HANDBACK_LABEL, me).filter((i) => !i.pull_request)
   if (issues.length === 0) return
   const events = readEvents().filter((e) => e.repo === repoKey)
   const browser = Boolean(repo.browser)
@@ -312,14 +327,14 @@ async function assignWork(repoKey: string, repo: RepoConfig, me: string, dryRun:
     if (mine.some((e) => e.kind === 'handback' || e.kind === 'pr' || e.kind === 'design' || e.kind === 'report')) continue
     const decided = mine.findLast((e) => e.kind === 'assigned')
     if (decided && (!i.updated_at || decided.ts >= i.updated_at)) continue
-    const comments = tryRun('gh', ['api', `repos/${repo.github}/issues/${i.number}/comments`, '--jq', '[.[].body | select(startswith("The Kiln "))] | length'])
-    if (comments !== '0') continue
-    if ((tryRun('gh', ['pr', 'list', '--repo', repo.github, '--head', branchFor(i.number), '--state', 'open', '--json', 'number', '--jq', 'length']) ?? '1') !== '0') continue
+    if (gh.hasKilnComment(repo.github, i.number)) continue
+    if (gh.hasPullRequest(repo.github, branchFor(i.number), 'open') ?? true) continue
     if ((i.sub_issues_summary?.total ?? 0) > 0) continue
     const answer = await assignTicket(i.title, i.body ?? '', roles, can)
     console.log(`  manager: #${i.number} ${i.title} -> ${answer.team ? 'the team' : 'stays with you'}. ${answer.why}`)
     if (dryRun) continue
-    if (answer.team) sh('gh', ['issue', 'edit', String(i.number), '--repo', repo.github, '--remove-label', HANDBACK_LABEL, '--add-label', READY_LABEL])
+    if (answer.unreached) record({ repo: repoKey, kind: 'fallback', issue: i.number, by: 'runner', detail: 'The manager could not be reached to decide who does this ticket.', did: 'The ticket was left with you.', act: false })
+    if (answer.team) gh.swapLabel(repo.github, i.number, HANDBACK_LABEL, READY_LABEL)
     // Recorded after the label change, so the change itself does not make the ticket look edited since.
     record({ repo: repoKey, kind: 'assigned', issue: i.number, role: 'Manager', verdict: answer.team ? 'team' : 'person', detail: answer.why })
   }
@@ -353,11 +368,10 @@ function skipReason(repo: RepoConfig, me: string, issue: ApiIssue, body: string,
 }
 
 function ticketContext(repo: RepoConfig, issue: Issue): { parentSpec: string; comments: string } {
-  const shape = '"#\\(.number): \\(.title)\\n\\n\\(.body // "")"'
   // A ticket whose spec lives in another repo names it on a line of its own: "Spec: owner/name#12".
   const far = /^\s*Spec:\s*([\w.-]+\/[\w.-]+)#(\d+)\s*$/im.exec(issue.body)
-  const parent = tryRun('gh', ['api', `repos/${repo.github}/issues/${issue.number}/parent`, '--jq', shape]) || (far ? tryRun('gh', ['api', `repos/${far[1]}/issues/${far[2]}`, '--jq', shape]) : undefined)
-  const comments = tryRun('gh', ['api', `repos/${repo.github}/issues/${issue.number}/comments`, '--jq', '.[] | "\\(.user.login): \\(.body)\\n"'])
+  const parent = gh.parentText(repo.github, issue.number) || (far ? gh.issueText(far[1]!, far[2]!) : undefined)
+  const comments = gh.commentsText(repo.github, issue.number)
   return {
     parentSpec: parent || '(This ticket has no parent spec issue.)',
     comments: comments || '(No comments.)'
@@ -383,18 +397,11 @@ function track(card: string | undefined, goal: TrackerGoal, facts: string[]): vo
 // branch, so the runner closes tickets merged into the base branch itself.
 // ---------------------------------------------------------------------------
 
-interface MergedPr {
-  number: number
-  url: string
-  headRefName: string
-  mergedAt: string
-}
-
 /** How far back a merge nobody recorded is still worth telling the tracker about. */
 const MERGE_NEWS_DAYS = 14
 
 function syncMerged(repoKey: string, repo: RepoConfig, dryRun: boolean): void {
-  const prs = JSON.parse(sh('gh', ['pr', 'list', '--repo', repo.github, '--state', 'merged', '--base', repo.baseBranch, '--limit', '100', '--json', 'number,url,headRefName,mergedAt'])) as MergedPr[]
+  const prs: MergedPr[] = gh.mergedPullRequests(repo.github, repo.baseBranch)
   const recorded = new Set(readEvents().filter((e) => e.repo === repoKey && e.kind === 'merged').map((e) => e.issue))
   const closedCards = new Map<string, string[]>()
   const closedNow = new Set<number>()
@@ -403,7 +410,7 @@ function syncMerged(repoKey: string, repo: RepoConfig, dryRun: boolean): void {
     const match = /^agent\/issue-(\d+)$/.exec(pr.headRefName)
     if (!match) continue
     const number = Number(match[1])
-    const issue = JSON.parse(tryRun('gh', ['api', `repos/${repo.github}/issues/${number}`]) ?? 'null') as ApiIssue | null
+    const issue = gh.issueOrNull(repo.github, number)
     if (!issue) continue
     if (issue.state !== 'open') {
       // GitHub closes a ticket itself when the base branch is the repository's default one. Nothing is left
@@ -417,7 +424,7 @@ function syncMerged(repoKey: string, repo: RepoConfig, dryRun: boolean): void {
     }
     console.log(`  ${dryRun ? 'would close' : 'closing'} #${number} ${issue.title} (merged in ${pr.url})`)
     if (dryRun) continue
-    sh('gh', ['issue', 'close', String(number), '--repo', repo.github, '--comment', `Merged into \`${repo.baseBranch}\` in ${pr.url}. Closed by the Kiln runner.`])
+    gh.closeIssue(repo.github, number, `Merged into \`${repo.baseBranch}\` in ${pr.url}. Closed by the Kiln runner.`)
     record({ repo: repoKey, kind: 'merged', issue: number, detail: pr.url })
     closedNow.add(number)
     note(cardOf(issue.body), `Ticket #${number} "${issue.title}" was merged into ${repo.baseBranch}: ${pr.url}`)
@@ -425,16 +432,16 @@ function syncMerged(repoKey: string, repo: RepoConfig, dryRun: boolean): void {
 
   // Listed directly, not searched: GitHub's search lags behind a close by
   // minutes. Even this list can lag, so tickets closed above are left out.
-  const open = (JSON.parse(sh('gh', ['api', '--paginate', '--slurp', `repos/${repo.github}/issues?state=open&per_page=100`])) as ApiIssue[][]).flat().filter((i) => !i.pull_request && !closedNow.has(i.number))
+  const open = gh.openIssues(repo.github).filter((i) => !i.pull_request && !closedNow.has(i.number))
 
   // A spec is finished when every one of its tickets is closed.
   for (const spec of open) {
     if ((spec.sub_issues_summary?.total ?? 0) === 0) continue
-    const tickets = JSON.parse(tryRun('gh', ['api', '--paginate', '--slurp', `repos/${repo.github}/issues/${spec.number}/sub_issues?per_page=100`]) ?? '[[{"state":"open","number":0}]]') as { number: number; state: string }[][]
-    if (!tickets.flat().every((t) => t.state === 'closed' || closedNow.has(t.number))) continue
+    const tickets = gh.subIssues(repo.github, spec.number) ?? [{ state: 'open', number: 0 }]
+    if (!tickets.every((t) => t.state === 'closed' || closedNow.has(t.number))) continue
     console.log(`  ${dryRun ? 'would close' : 'closing'} spec #${spec.number} ${spec.title} (every ticket is closed)`)
     if (dryRun) continue
-    sh('gh', ['issue', 'close', String(spec.number), '--repo', repo.github, '--comment', 'Every ticket of this spec is closed. Closed by the Kiln runner.'])
+    gh.closeIssue(repo.github, spec.number, 'Every ticket of this spec is closed. Closed by the Kiln runner.')
     closedNow.add(spec.number)
     note(cardOf(spec.body), `Spec #${spec.number} "${spec.title}" is complete: every one of its tickets is closed.`)
   }
@@ -443,7 +450,7 @@ function syncMerged(repoKey: string, repo: RepoConfig, dryRun: boolean): void {
     // A feature can have tickets in several repos. The card is finished only when none of them has one open.
     for (const [key, other] of Object.entries(repos)) {
       if (key === repoKey) continue
-      const theirs = (JSON.parse(tryRun('gh', ['api', '--paginate', '--slurp', `repos/${other.github}/issues?state=open&per_page=100`]) ?? '[]') as ApiIssue[][]).flat()
+      const theirs = gh.openIssuesOrNone(other.github)
       stillOpen.push(...theirs.filter((i) => !i.pull_request && cardOf(i.body) === card).map((i) => `${other.github}#${i.number} ${i.title}`))
     }
     if (stillOpen.length === 0) {
@@ -473,15 +480,15 @@ function ensureIgnored(repo: RepoConfig): void {
 }
 
 /** Where Playwright keeps its browsers, shared by every sandbox and kept between runs. */
-const BROWSERS = join(HERE, 'state', 'browsers')
+const BROWSERS = join(KILN_HOME, 'state', 'browsers')
 /** Kiln's own Playwright, for a repo that has none: an agent can drive a browser by hand without adding a dependency. */
-const PLAYWRIGHT = join(HERE, 'state', 'playwright')
+const PLAYWRIGHT = join(KILN_HOME, 'state', 'playwright')
 /** A folder agents may write to outside the repo: the sandbox lets them write nowhere else. */
-const SCRATCH = join(HERE, 'state', 'scratch')
+const SCRATCH = join(KILN_HOME, 'state', 'scratch')
 /** Screenshots of a ticket's work, by repo and ticket: what the board shows on its card. */
-const SHOTS = join(HERE, 'state', 'shots')
+const SHOTS = join(KILN_HOME, 'state', 'shots')
 /** Where the UI designer's mock-ups go, per ticket: the mock-up page, a picture of each frame, and an index the board reads. */
-const DESIGNS = join(HERE, 'state', 'designs')
+const DESIGNS = join(KILN_HOME, 'state', 'designs')
 const browserEnv = (repo: RepoConfig): Record<string, string> =>
   repo.browser ? { PLAYWRIGHT_BROWSERS_PATH: BROWSERS, KILN_SCRATCH: SCRATCH, NODE_PATH: join(PLAYWRIGHT, 'node_modules'), KILN_PLAYWRIGHT: join(PLAYWRIGHT, 'node_modules', '.bin', 'playwright') } : {}
 
@@ -529,7 +536,7 @@ function openSandbox(repo: RepoConfig, branch: string, install: string, baseRef 
   if (repo.browser) ensurePlaywright()
   for (const m of repo.mounts ?? []) if (m.write) mkdirSync(m.path, { recursive: true })
   const setup = repo.browser ? `export PLAYWRIGHT_BROWSERS_PATH='${BROWSERS}'; ${install}` : install
-  return createSandbox({
+  return agents.createSandbox({
     cwd: repo.path,
     branch,
     baseBranch: baseRef,
@@ -607,8 +614,8 @@ function between(text: string, tag: string): string | undefined {
 
 function handBack(repo: RepoConfig, issue: Issue, why: string, logFile?: string): void {
   const body = [`The Kiln runner picked this ticket up and stopped without opening a pull request.`, '', why, '', logFile ? `Run log on the machine that ran it: \`${logFile}\`` : '', '', `Moved from \`${READY_LABEL}\` to \`${HANDBACK_LABEL}\`.`].join('\n')
-  sh('gh', ['issue', 'comment', String(issue.number), '--repo', repo.github, '--body', body])
-  sh('gh', ['issue', 'edit', String(issue.number), '--repo', repo.github, '--remove-label', READY_LABEL, '--add-label', HANDBACK_LABEL])
+  gh.comment(repo.github, issue.number, body)
+  gh.swapLabel(repo.github, issue.number, READY_LABEL, HANDBACK_LABEL)
 }
 
 // A stage with a desk takes that many tickets at once; the others queue.
@@ -616,6 +623,8 @@ function handBack(repo: RepoConfig, issue: Issue, why: string, logFile?: string)
 // same moment.
 const desks = new Map(flow.filter((s) => s.desk).map((s) => [s.id, new Desk(s.desk!)]))
 const gitDesk = new Desk(1)
+/** Which tickets are at each desk now, to say who a waiting ticket waits for. */
+const atDesk = new Map<string, Set<number>>()
 // Backends switched for agents are put back if the run is stopped.
 const giveBack = restoreAll
 let saidNoLogin = false
@@ -669,7 +678,8 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
 
   // The manager decides which optional stages this ticket needs.
   const optional = flow.filter((s) => s.optional)
-  const plan = await planTicket(issue.title, issue.body, parentSpec, optional, flow.filter((s) => !s.optional).map((s) => s.role.toLowerCase()), Boolean(repo.browser) && liveFor(repoKey) && Boolean(liveLogin()))
+  const plan = await slow(repoKey, 'planning', 'The manager is deciding who works on this ticket.', issue.number, () => planTicket(issue.title, issue.body, parentSpec, optional, flow.filter((s) => !s.optional).map((s) => s.role.toLowerCase()), Boolean(repo.browser) && liveFor(repoKey) && Boolean(liveLogin())))
+  if (plan.unreached) record({ repo: repoKey, kind: 'fallback', issue: issue.number, by: 'runner', detail: 'The manager could not be reached to plan this ticket.', did: 'The whole team was put on the ticket.', act: false })
   // Once a design is drawn the designer stays on the ticket, whatever the manager would plan today.
   // So does a stage the ticket was sent back to by name.
   // A ticket that only asks for a check: nobody plans or writes code first. It goes straight to the roles that try
@@ -691,13 +701,14 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   say(`manager: ${teamLine}. ${plan.why}`)
   track(issue.card, 'in-progress', [`The Kiln team started on GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, `${MANAGER_TITLE}'s plan: ${teamLine}. ${plan.why}`])
 
-  const sandbox = await gitDesk.use(async () => {
+  const setup = repo.browser ? [repo.install, BROWSER_INSTALL].filter(Boolean).join(' && ') : repo.install
+  const sandbox = await slow(repoKey, 'sandbox', `Setting up the workspace${setup ? `: ${setup}` : ''}`, issue.number, () => gitDesk.use(async () => {
     if (!again && tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path) !== undefined) {
       say('discarding the empty branch left by a stopped run')
       discardLeftover(repo, branch)
     }
-    return openSandbox(repo, branch, repo.browser ? [repo.install, BROWSER_INSTALL].filter(Boolean).join(' && ') : repo.install, baseRef)
-  })
+    return openSandbox(repo, branch, setup, baseRef)
+  }))
 
   /** Pull request sections by heading, filled from each stage's output tags. */
   const sections = new Map<string, string>()
@@ -732,13 +743,13 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       }
       // A backend repo's own service runs this ticket's work once there are commits to run.
       const ownWork = Boolean(repo.service) && !repo.browser && Number(tryRun('git', ['rev-list', '--count', `origin/${repo.baseBranch}..${branch}`], repo.path) ?? 0) > 0
-      const lent = await borrow([
+      const lent = await slow(repoKey, 'backend', 'Waiting for a turn on the local backend.', issue.number, () => borrow([
         ...(on?.relies ?? []).map((r) => ({ key: r.key, repo: repos[r.key]!, issue: r.issue, branch: r.branch })),
         ...(ownWork ? [{ key: repoKey, repo, issue: issue.number, branch, local: true }] : [])
-      ])
+      ]))
       for (const line of lent.lines) say(`live backend: ${line}`)
       liveLine = ['The team had the local backend, which uses shared data, not a private copy.', ...lent.lines].join(' ')
-      const freeAddress = repo.liveUrl ? await holdAddress(repo.liveUrl) : () => {}
+      const freeAddress = repo.liveUrl ? await slow(repoKey, 'backend', `Waiting for the address ${repo.liveUrl}, which one app at a time can use.`, issue.number, () => holdAddress(repo.liveUrl!)) : () => {}
       try {
         return await work({ BROWSER: liveNote(readFileSync(template, 'utf8'), lent.lines, repo.liveUrl) }, login)
       } finally {
@@ -769,12 +780,22 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       if (draws && review?.state !== 'changes') rmSync(designDir!, { recursive: true, force: true })
       if (draws) mkdirSync(designDir!, { recursive: true })
       const designEnv: Record<string, string> = draws ? { KILN_DESIGN_OUT: designDir! } : designDir && text.includes('KILN_DESIGN') && existsSync(join(designDir, 'index.json')) ? { KILN_DESIGN: designDir } : {}
-      const result = await sandbox.run({ name, agent: claudeCode(MODEL, { env: { ...agentEnv, ...browserEnv(repo), ...(shotsDir ? { KILN_SHOTS: shotsDir } : {}), ...designEnv, ...more } }), promptFile: promptPath(s.prompt), promptArgs, maxIterations: 1 })
+      let usage: FactoryEvent['usage']
+      // Each tool call is kept as a step, so the board can show what the agent is doing while it does it.
+      const heard = (ev: { type: string; name?: string; formattedArgs?: string; line?: string }) => {
+        try {
+          if (ev.type === 'toolCall') recordStep(repoKey, issue.number, s.id, round, ev.name ?? 'Tool', `${ev.name ?? 'Tool'} ${ev.formattedArgs ?? ''}`)
+          else if (ev.type === 'raw') usage = usageOf(ev.line ?? '') ?? usage
+        } catch {
+          // Keeping steps must never stop the work.
+        }
+      }
+      const result = await sandbox.run({ name, logging: { type: 'file', path: `${logBase}-${name}.log`, onAgentStreamEvent: heard }, agent: claudeCode(MODEL, { env: { ...agentEnv, ...browserEnv(repo), ...(shotsDir ? { KILN_SHOTS: shotsDir } : {}), ...designEnv, ...more } }), promptFile: promptPath(s.prompt), promptArgs, maxIterations: 1 })
       if (draws && saveShots(designDir!, result.stdout, { from: branch, live: false, by: role }, false, 'frames')) say(`${role} drew the design`)
       // What the dashboard needs to show how the stage went.
       const outcome = s.kind === 'gate' ? verdictOf(result.stdout) : between(result.stdout, 'blocked') ? 'blocked' : 'done'
       const context = /Context window:\s*(\S+)/.exec(existsSync(result.logFilePath ?? '') ? readFileSync(result.logFilePath!, 'utf8').slice(-2000) : '')?.[1]
-      record({ repo: repoKey, kind: 'staged', stage: s.id, issue: issue.number, role, round, ms: Date.now() - started, verdict: outcome, context, commits: result.commits.length, why: outcome === 'changes' ? inShort(between(result.stdout, 'findings') ?? '') || undefined : undefined })
+      record({ repo: repoKey, kind: 'staged', stage: s.id, issue: issue.number, role, round, ms: Date.now() - started, verdict: outcome, context, commits: result.commits.length, ...(usage ? { usage } : {}), by: 'agent', why: outcome === 'changes' ? inShort(between(result.stdout, 'findings') ?? '') || undefined : undefined, ...(s.kind === 'gate' && between(result.stdout, 'findings') ? { detail: between(result.stdout, 'findings') } : {}) })
       if (shotsDir && saveShots(shotsDir, result.stdout, { from: branch, live: Object.keys(more).length > 0, by: role }, false)) say(`${role} saved screenshots of what it saw`)
       for (const [tag, heading] of Object.entries(s.prSections ?? {})) {
         const value = between(result.stdout, tag)
@@ -782,7 +803,24 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       }
       return result
     }
-    return desks.get(s.id)?.use(live) ?? live()
+    const desk = desks.get(s.id)
+    if (!desk) return live()
+    const held = atDesk.get(s.id) ?? atDesk.set(s.id, new Set()).get(s.id)!
+    return desk.use(
+      async () => {
+        held.add(issue.number)
+        try {
+          return await live()
+        } finally {
+          held.delete(issue.number)
+        }
+      },
+      () => {
+        const started = Date.now()
+        record({ repo: repoKey, kind: 'wait', what: 'desk', issue: issue.number, by: 'runner', detail: `Waiting for the ${s.role.toLowerCase()}, who is on ${[...held].map((n) => `#${n}`).join(' and ') || 'another ticket'}.` })
+        return () => record({ repo: repoKey, kind: 'waited', what: 'desk', issue: issue.number, by: 'runner', ms: Date.now() - started })
+      }
+    )
   }
   const giveUp = (reason: string, log?: string) => {
     handBack(repo, issue, reason, log)
@@ -909,8 +947,8 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     const found = checkers.flatMap((g) => Object.values(g.prSections ?? {}).flatMap((heading) => (sections.get(heading) ? [sections.get(heading)!, ''] : []))).join('\n').trim()
     const report = [unchecked.size ? 'Nothing failed, but part of this could not be checked. The report says which part.' : 'Everything the ticket lists was checked and nothing had to change.', '', found || `The ${checkers[0]!.role.toLowerCase()} left no report. Its log on the machine that ran it says what it did.`].join('\n')
     const body = ['The Kiln team checked this ticket. No code was changed, so there is no pull request.', '', `**${MANAGER_TITLE}:** ${teamLine}. ${plan.why}`, '', report, '', `Moved from \`${READY_LABEL}\` to \`${HANDBACK_LABEL}\`: read the report, then close the ticket. Checked unattended by agents, not by a person.`].join('\n')
-    sh('gh', ['issue', 'comment', String(issue.number), '--repo', repo.github, '--body', body])
-    sh('gh', ['issue', 'edit', String(issue.number), '--repo', repo.github, '--remove-label', READY_LABEL, '--add-label', HANDBACK_LABEL])
+    gh.comment(repo.github, issue.number, body)
+    gh.swapLabel(repo.github, issue.number, READY_LABEL, HANDBACK_LABEL)
     record({ repo: repoKey, kind: 'report', issue: issue.number, role: checkers[0]!.role, verdict: unchecked.size ? 'unchecked' : 'pass', detail: report })
     track(issue.card, 'comment', [`The Kiln team checked GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, unchecked.size ? 'Nothing failed, but part of it could not be checked.' : 'Everything it lists held. No code was changed.', 'The report is a comment on the ticket. It was checked by agents and not by a person.'])
     say('manager: checked, nothing to change; the report is on the ticket')
@@ -964,23 +1002,22 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   if (again) {
     // The pull request is already there: bring it up to date, and take it out of draft if the team now passes it.
     const pr = String(again.pr.number)
-    sh('gh', ['pr', 'edit', pr, '--repo', repo.github, '--body-file', bodyFile])
+    gh.editPullRequestBody(repo.github, pr, bodyFile)
     record({ repo: repoKey, kind: 'pr', issue: issue.number, role: 'Manager', detail: again.pr.url })
     if (unresolved) {
       track(issue.card, 'comment', [`The Kiln team tried GitHub ticket #${issue.number} "${issue.title}" again and it is still NOT ready to merge: ${again.pr.url}`, unresolved.split('\n')[0]!])
       return `${again.pr.url} (second try: still needs a person)`
     }
-    tryRun('gh', ['pr', 'ready', pr, '--repo', repo.github])
-    sh('gh', ['issue', 'edit', String(issue.number), '--repo', repo.github, '--remove-label', HANDBACK_LABEL, '--add-label', READY_LABEL])
+    gh.markReady(repo.github, pr)
+    gh.swapLabel(repo.github, issue.number, HANDBACK_LABEL, READY_LABEL)
     track(issue.card, 'comment', [`The Kiln team tried GitHub ticket #${issue.number} "${issue.title}" again and passed it: ${again.pr.url}`, 'It was built and checked by agents and has not been checked by a person.'])
     return `${again.pr.url} (second try: passed)`
   }
-  const create = ['pr', 'create', '--repo', repo.github, '--base', on?.stackOn?.branch ?? repo.baseBranch, '--head', branch, '--title', issue.title, '--body-file', bodyFile]
   // Draft pull requests are not available on every GitHub plan.
-  const url = (unresolved ? tryRun('gh', [...create, '--draft']) : undefined) ?? sh('gh', create)
+  const url = gh.createPullRequest(repo.github, { base: on?.stackOn?.branch ?? repo.baseBranch, head: branch, title: issue.title, bodyFile, draft: Boolean(unresolved) })
   record({ repo: repoKey, kind: 'pr', issue: issue.number, role: 'Manager', detail: url })
   if (unresolved) {
-    sh('gh', ['issue', 'edit', String(issue.number), '--repo', repo.github, '--remove-label', READY_LABEL, '--add-label', HANDBACK_LABEL])
+    gh.swapLabel(repo.github, issue.number, READY_LABEL, HANDBACK_LABEL)
     track(issue.card, 'comment', [`The Kiln team opened a pull request for GitHub ticket #${issue.number} "${issue.title}" that is NOT ready to merge: ${url}`, unresolved.split('\n')[0]!, `The ticket was moved to ${HANDBACK_LABEL} and needs a person.`])
     return `${url} (not ready: needs a person)`
   }
@@ -999,7 +1036,7 @@ if (!args.repoKey) {
   const keys = Object.keys(repos)
   if (keys.length === 0) fail('No repos yet. Add one on the board\'s Repos page.')
   // A repo with a priority ticket ready goes before the others.
-  const urgent = (key: string) => (tryRun('gh', ['api', `repos/${repos[key]!.github}/issues?state=open&labels=${READY_LABEL},${PRIORITY_LABEL}&per_page=1`, '--jq', 'length']) ?? '0') !== '0'
+  const urgent = (key: string) => gh.hasOpenIssueLabelled(repos[key]!.github, [READY_LABEL, PRIORITY_LABEL])
   const front = new Set(keys.filter(urgent))
   keys.sort((a, b) => Number(front.has(b)) - Number(front.has(a)))
   let worst = 0
@@ -1015,7 +1052,7 @@ if (!args.repoKey) {
 
   // Everything: pass after pass over the repos until one finds nothing to do. A ticket built in one repo frees a
   // ticket in another on the next pass, and a ticket the team handed back gets one more try.
-  const me = sh('gh', ['api', 'user', '--jq', '.login'])
+  const me = gh.login()
   const flags = ['--max', String(args.maxGiven ? args.max : 50), ...(args.retry ? ['--retry'] : [])]
   const triedAgain = new Set<string>()
   for (const line of liveLogin() ? await ensureUp() : []) console.log(`local backend: ${line}`)
@@ -1027,12 +1064,12 @@ if (!args.repoKey) {
       const r = repos[key]!
       tryRun('git', ['fetch', '--quiet', 'origin', r.baseBranch], r.path)
       // Second tries first: what they finish frees the tickets waiting behind them.
-      const back = JSON.parse(tryRun('gh', ['api', `repos/${r.github}/issues?state=open&labels=${HANDBACK_LABEL}&assignee=${me}&per_page=100`]) ?? '[]') as ApiIssue[]
+      const back = gh.openIssuesAssigned(r.github, HANDBACK_LABEL, me)
       for (const i of back.filter((x) => !x.pull_request)) {
         const id = `${key}#${i.number}`
         if (triedAgain.has(id)) continue
         triedAgain.add(id)
-        if ((tryRun('gh', ['pr', 'list', '--repo', r.github, '--head', branchFor(i.number), '--state', 'open', '--json', 'number', '--jq', 'length']) ?? '0') === '0') continue
+        if (!(gh.hasPullRequest(r.github, branchFor(i.number), 'open') ?? false)) continue
         // With a local backend set up but not answering, a second try would stop where the first did.
         if (r.browser && liveFor(key) && liveLogin() && !backendUp) {
           console.log(`  ${key} #${i.number}: no second try, because the local backend is not answering`)
@@ -1084,8 +1121,15 @@ if (args.show) {
   process.exit(0)
 }
 
-const me = sh('gh', ['api', 'user', '--jq', '.login'])
-syncMerged(args.repoKey, repo, args.dryRun)
+const me = gh.login()
+// A run that only catches up on merges is started by the board on its own, often: it leaves no record of itself.
+if (!args.dryRun && !args.sync) {
+  beginRun()
+  record({ repo: args.repoKey, kind: 'run', by: process.env.KILN_STARTED_BY ? 'person' : 'runner', detail: args.issue ? `Ticket #${args.issue}${args.again ? ', again' : ''}` : `Up to ${args.max} ready ticket${args.max === 1 ? '' : 's'}` })
+  // Whatever way the run ends, the log says that it did.
+  process.on('exit', (code) => record({ repo: args.repoKey, kind: 'ran', by: 'runner', verdict: code === 0 ? 'ok' : code === 130 ? 'stopped' : 'failed' }))
+}
+await slow(args.repoKey, 'merges', 'Catching up on pull requests merged since the last run.', undefined, () => syncMerged(args.repoKey, repo, args.dryRun))
 if (args.sync) {
   await Promise.all(trackerUpdates)
   process.exit(0)
@@ -1100,9 +1144,9 @@ async function showTicket(number: number): Promise<void> {
   if (!repo.browser) fail(`${args.repoKey} is not set up with a browser, so there is no screen to show.`)
   const template = promptPath('show.md')
   if (!existsSync(template)) fail('This pack has no prompts/show.md, so it cannot take screenshots.')
-  const i = JSON.parse(sh('gh', ['api', `repos/${repo.github}/issues/${number}`])) as ApiIssue
+  const i = gh.issue(repo.github, number)
   const branch = branchFor(number)
-  const merged = (tryRun('gh', ['pr', 'list', '--repo', repo.github, '--head', branch, '--state', 'merged', '--json', 'number', '--jq', 'length']) ?? '0') !== '0'
+  const merged = gh.hasPullRequest(repo.github, branch, 'merged') ?? false
   // Merged work is on the base branch. Unmerged work is on the ticket's branch as it was pushed.
   if (!merged && tryRun('git', ['fetch', '--quiet', 'origin', branch], repo.path) === undefined) fail(`#${number} has not been built yet: there is no ${branch} on GitHub.`)
   const from = merged ? `origin/${repo.baseBranch}` : `origin/${branch}`
@@ -1158,11 +1202,11 @@ async function showTicket(number: number): Promise<void> {
 
 /** A handed-back ticket to send round again: it must be yours, open, and have its pull request and branch. */
 function findAgain(number: number): { issue: Issue; again: Again } {
-  const i = JSON.parse(sh('gh', ['api', `repos/${repo.github}/issues/${number}`])) as ApiIssue
+  const i = gh.issue(repo.github, number)
   if (i.state !== 'open') fail(`#${number} is closed.`)
   if (!(i.assignees ?? []).some((a) => a.login === me)) fail(`#${number} is not assigned to you (${me}).`)
   const branch = branchFor(number)
-  const prs = JSON.parse(sh('gh', ['pr', 'list', '--repo', repo.github, '--head', branch, '--state', 'open', '--json', 'number,url,body,comments,reviews'])) as { number: number; url: string; body: string; comments: { author: { login: string }; body: string }[]; reviews: { author: { login: string }; body: string }[] }[]
+  const prs = gh.discussedPullRequests(repo.github, branch)
   if (!prs[0]) fail(`#${number} has no open pull request from ${branch}, so there is no earlier try to go on from. Build it with --issue ${number} alone.`)
   const waits = blockers(repo, i, i.body ?? '')
   if ('reason' in waits) fail(`#${number} cannot go again yet: ${waits.reason}`)
@@ -1181,8 +1225,8 @@ function findAgain(number: number): { issue: Issue; again: Again } {
 }
 const second = args.again ? findAgain(args.issue!) : undefined
 // The manager goes through the tickets labelled for a person first: what the team can do joins the queue.
-if (!second && args.issue === undefined) await assignWork(args.repoKey, repo, me, args.dryRun)
-const { ready, skipped } = second ? { ready: [second.issue], skipped: [] } : findWork(repo, me, args.issue, args.retry)
+if (!second && args.issue === undefined) await slow(args.repoKey, 'handbacks', 'The manager is deciding who does the tickets labelled for a person.', undefined, () => assignWork(args.repoKey, repo, me, args.dryRun))
+const { ready, skipped } = second ? { ready: [second.issue], skipped: [] } : await slow(args.repoKey, 'finding', 'Finding the tickets that are ready.', undefined, () => findWork(repo, me, args.issue, args.retry))
 for (const s of skipped) console.log(`  skip #${s.number} ${s.title} (${s.reason})`)
 const batch = ready.slice(0, args.max)
 if (second) console.log(`  again #${second.issue.number} ${second.issue.title} -> ${branchFor(second.issue.number)}, on the work it already has (${second.again.pr.url})`)
@@ -1201,7 +1245,7 @@ if (batch.length === 0) {
 
 const agentEnv = loadAgentEnv()
 if (Object.keys(agentEnv).length === 0) {
-  fail(`No Claude login found. Copy .env.example to .env in ${HERE} and fill in one of: ${AGENT_KEYS.join(', ')}`)
+  fail(`No Claude login found. Copy .env.example to .env in ${KILN_HOME} and fill in one of: ${AGENT_KEYS.join(', ')}`)
 }
 ensureIgnored(repo)
 
@@ -1244,7 +1288,7 @@ async function developer(worker: number): Promise<void> {
     } catch (error) {
       failures++
       const message = error instanceof Error ? error.message : String(error)
-      record({ repo: args.repoKey, kind: 'failed', issue: issue.number, detail: message })
+      record({ repo: args.repoKey, kind: 'failed', issue: issue.number, by: 'runner', detail: message, act: true, ...(error instanceof Error && error.stack ? { error: error.stack } : {}) })
       console.error(`  [#${issue.number}] failed: ${message}`)
       console.error(`  [#${issue.number}] The branch ${branchFor(issue.number)} may exist locally; inspect it, then delete it to let the factory retry.`)
     } finally {

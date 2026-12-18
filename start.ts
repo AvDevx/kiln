@@ -4,7 +4,8 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { HERE, pack, PRIORITY_LABEL, promptPath, repos, skillFile, tracker } from './config.ts'
+import { pack, PRIORITY_LABEL, promptPath, repos, skillFile, tracker } from './config.ts'
+import { KILN_HOME } from './home.ts'
 
 export interface Start {
   prompt: string
@@ -51,7 +52,7 @@ export function startOf(card: string, repoKey?: string): Start {
   }
 
   // Across repos the session starts in a folder of its own, with every repo readable, so no one repo is the default.
-  const cwd = repo?.path ?? join(HERE, 'state', 'across')
+  const cwd = repo?.path ?? join(KILN_HOME, 'state', 'across')
   if (!repo) mkdirSync(cwd, { recursive: true })
   return { prompt, cwd, dirs: repo ? [] : Object.values(repos).map((r) => r.path) }
 }
