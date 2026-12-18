@@ -36,6 +36,25 @@ useSessions({
           hear({ type: 'tool', name: 'mcp__board__send_back', input: {} })
           did = JSON.stringify(await use('send_back', { repo: open[2], issue: Number(open[1]), to: 'tester', say: text.split('\n').at(-1) }))
         }
+        const say = async (short: string) => {
+          for (const word of short.split(/(?<= )/)) { await new Promise((r) => setTimeout(r, 30)); hear({ type: 'words', text: word }) }
+          hear({ type: 'said', text: short })
+          return {}
+        }
+        // A grilling about discounts proposes two tickets, one with a screen, so the designer can be watched starting on its own.
+        if (!options.tools && !options.cwd.includes('/state/designs/') && /discount/i.test(text) && n++ === 0) {
+          const proposal = { spec: { repo: 'demo', title: 'Discount codes', body: 'A shopper types a code in the basket and the total drops.' }, tickets: [{ id: 'T1', repo: 'demo', title: 'Discount code box in the basket', body: 'A box and an Apply button above the total. SAVE5 takes 5.00 off.', screen: true }, { id: 'T2', repo: 'demo', title: 'Work out a discount', body: 'A pure function: code and subtotal in, amount off out.', blockedBy: [] }] }
+          return say('Practice board: here are the tickets for discount codes. One of them builds a screen.\n\n```kiln-proposal\n' + JSON.stringify(proposal) + '\n```')
+        }
+        // Given a whole feature, the stand-in designer draws its first version.
+        if (options.cwd.includes('/_features/') && text.includes('You are the UI designer')) {
+          const { writeFileSync } = await import('node:fs')
+          hear({ type: 'tool', name: 'Glob', input: { pattern: 'src/**/*' } })
+          await new Promise((r) => setTimeout(r, 2500))
+          hear({ type: 'tool', name: 'Write', input: { file_path: `${options.cwd}/design.html` } })
+          writeFileSync(`${options.cwd}/design.html`, `<!doctype html><meta charset=utf-8><title>Discount codes</title><style>body{font:15px system-ui;margin:0;color:#1c2430}.bar{background:#eef2f6;padding:8px 14px;font-size:13px}main{max-width:420px;margin:24px auto;padding:0 16px}li{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #dde3ea;list-style:none}ul{padding:0}.total{font-weight:700}</style><div class=bar>Design controls: <button onclick="code.value='SAVE5';go()">Valid code</button> <button onclick="code.value='NOPE';go()">Wrong code</button></div><main><h1>Your basket</h1><ul><li><span>Kettle</span><span>22.00</span></li><li><span><input id=code placeholder="Discount code"> <button onclick="go()">Apply</button></span><span id=off></span></li><li class=total><span>Total</span><span id=sum>22.00</span></li></ul></main><script>function go(){var ok=code.value==='SAVE5';off.textContent=ok?'-5.00':'That code is not valid.';sum.textContent=ok?'17.00':'22.00'}</script>`)
+          return say('Practice board. **What the person sees:** the basket with a discount code box above the total. SAVE5 takes 5.00 off; any other code says it is not valid. **To check by eye:** the total drops to 17.00. I could not open it in a browser.')
+        }
         // In the design studio the stand-in designer really writes a page, so a new version shows on the right.
         if (options.cwd.includes('/state/designs/') && /bold|bigger|change|make/i.test(text)) {
           const { readdirSync, readFileSync, writeFileSync } = await import('node:fs')

@@ -19,7 +19,7 @@
 
 import { execFileSync, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { DESIGN_MAX, takeVersion, versionsIn } from './studio.ts'
+import { DESIGN_MAX, designHold, featureDesignFor, takeVersion, versionsIn } from './studio.ts'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { claudeCode } from '@ai-hero/sandcastle'
@@ -433,6 +433,9 @@ function skipReason(repo: RepoConfig, me: string, issue: ApiIssue, body: string,
   // A drawn design is yours to approve before anything is built from it.
   const key = Object.keys(repos).find((k) => repos[k]!.github === repo.github)
   if (key && designReview(key, issue.number)?.state === 'waiting') return 'its design is waiting for you to approve it on the board'
+  // A ticket that builds a screen of a feature waits for the feature's one design.
+  const hold = key ? designHold(key, issue.number) : undefined
+  if (hold) return hold
   // Something only you can do comes first: the ticket said so when it was cut.
   const chore = key ? choreBlocking(key, issue.number) : undefined
   if (chore) return `waits for you: ${chore.text}`
@@ -799,6 +802,10 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   }
   // A person's answer on a design drawn in an earlier run: redraw it, or build from it.
   const review = again ? undefined : designReview(repoKey, issue.number)
+  // The one design of this ticket's feature, once a person has answered it: approved, it is what gets built;
+  // skipped, nothing is drawn. Either way the designer does not draw this ticket on its own.
+  const feature = featureDesignFor(repoKey, issue.number)
+  const builtTo = feature?.review.state === 'approved' && feature.versions.length ? feature : undefined
   const designer = flow.slice(0, flow.findIndex((s) => s.kind === 'build')).find((s) => readFileSync(promptPath(s.prompt), 'utf8').includes('KILN_DESIGN_OUT'))
 
   // The workspace is set up while the manager plans: neither waits for the other.
@@ -911,8 +918,8 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       // The stage that draws the design gets an empty folder to draw into. Later stages get the same folder to read,
       // once there is a design in it.
       // Every repo gets a design folder: the clickable design needs no browser to make, only to photograph.
-      const designDir: string | undefined = join(DESIGNS, repoKey, String(issue.number))
-      const draws = Boolean(designDir) && text.includes('KILN_DESIGN_OUT')
+      const designDir: string | undefined = builtTo?.dir ?? join(DESIGNS, repoKey, String(issue.number))
+      const draws = !builtTo && Boolean(designDir) && text.includes('KILN_DESIGN_OUT')
       // A redraw starts from the drawing a person saw, so that one is kept for the designer to change.
       if (draws && review?.state !== 'changes') rmSync(designDir!, { recursive: true, force: true })
       if (draws) mkdirSync(designDir!, { recursive: true })
@@ -1021,10 +1028,12 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       kept = kept.filter((n) => n.stage !== designer?.id)
       notes.push(...kept.map(noteOf))
     }
+    if (builtTo) notes.push(`### From the UI designer, for the whole feature\n\nOne design covers every screen of this feature, and a person approved version ${builtTo.review.version ?? builtTo.versions.at(-1)} of it. Build the part this ticket names, and leave the rest to its own tickets.\n\n${builtTo.review.notes.join('\n\n').slice(-12_000)}`)
     // On a second try the notes were written the first time; they are in the pull request.
     if (again) notes.push(`### From the first try\n\nThis ticket was worked before and handed to a person. Its pull request, with the earlier notes and results:\n\n${again.pr.body.slice(0, 14_000)}`)
     for (const s of again || review?.state === 'approved' ? [] : flow.slice(0, BUILD_AT)) {
       if (!used(s)) continue
+      if (s === designer && feature) continue
       // On a redraw only the designer works.
       if (review?.state === 'changes' && s !== designer) continue
       if (s === designer) drew = true

@@ -321,3 +321,56 @@ test('a redrawn design is a new version, and the earlier one is kept to compare'
   expect(existsSync(join(designDir(factory, 1), 'v2.html'))).toBe(true)
   expect(JSON.parse(readFileSync(join(designDir(factory, 1), 'index.json'), 'utf8')).design.versions).toEqual([1, 2])
 })
+
+/** A feature's design as the board keeps it: the page, the person's answer, and the tickets that wait for it. */
+function featureDesign(f: Factory, state: 'drawing' | 'waiting' | 'approved' | 'skipped', tickets: { number: number; screen: boolean }[]) {
+  const home = f.env.KILN_HOME!
+  const dir = join(home, 'state', 'designs', '_features', 'g1')
+  mkdirSync(dir, { recursive: true })
+  mkdirSync(join(home, 'state', 'design-reviews', '_features'), { recursive: true })
+  if (state !== 'drawing') {
+    writeFileSync(join(dir, 'v1.html'), '<title>the feature</title>')
+    writeFileSync(join(dir, 'index.json'), JSON.stringify({ at: 'now', live: false, note: '', shots: [], design: { versions: [1], checked: false } }))
+  }
+  writeFileSync(join(dir, 'tickets.json'), JSON.stringify(tickets.map((t) => ({ repo: REPO_KEY, ...t }))))
+  writeFileSync(join(home, 'state', 'design-reviews', '_features', 'g1.json'), JSON.stringify({ state, at: 'now', title: 'Discount codes', notes: ['Version 1: a code box above the total.'], ...(state === 'approved' ? { version: 1 } : {}) }))
+  return dir
+}
+
+test('while a feature’s design waits for you, its screen ticket is left and its other tickets are built', () => {
+  factory = makeFactory({ issues: [readyTicket(1), readyTicket(2)], stages: everyonePasses() })
+  featureDesign(factory, 'waiting', [{ number: 1, screen: true }, { number: 2, screen: false }])
+
+  const run = factory.run()
+
+  expect(run.output).toContain('the design of its feature waits for you to approve it')
+  const pulls = factory.repo().pulls
+  expect(pulls.map((p) => p.head)).toEqual(['agent/issue-2'])
+  expect(factory.agents().runs.some((r) => r.branch === 'agent/issue-1')).toBe(false)
+})
+
+test('a screen ticket is built to its feature’s approved design: the designer does not draw it again, and the developer and tester are given the design', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: everyonePasses() })
+  const dir = featureDesign(factory, 'approved', [{ number: 1, screen: true }])
+
+  const run = factory.run()
+
+  expect(run.code).toBe(0)
+  expect(factory.repo().pulls).toHaveLength(1)
+  const runs = factory.agents().runs
+  expect(runs.some((r) => r.stage === 'ui')).toBe(false)
+  expect(runs.find((r) => r.stage === 'build')).toMatchObject({ design: dir, featureNote: true })
+  expect(runs.find((r) => r.stage === 'test')).toMatchObject({ design: dir })
+  // The approved design is still there, untouched.
+  expect(readFileSync(join(dir, 'v1.html'), 'utf8')).toContain('the feature')
+})
+
+test('a feature whose design you skipped is built with no design at all', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: { ...everyonePasses(), ui: { note: 'A row.', design: '<title>drawn anyway</title>' } } })
+  featureDesign(factory, 'skipped', [{ number: 1, screen: true }])
+
+  factory.run()
+
+  expect(factory.repo().pulls).toHaveLength(1)
+  expect(factory.agents().runs.some((r) => r.stage === 'ui')).toBe(false)
+})

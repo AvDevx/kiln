@@ -14,7 +14,7 @@ import { KILN_HOME } from './home.ts'
 import { startOf, type Start } from './start.ts'
 import { github as gh } from './github.ts'
 import { sessions, type OpenSession } from './sessions.ts'
-import { designDir, studioBrief, takeVersion } from './studio.ts'
+import { designDir, featureBrief, featureDir, featureReview, linkTickets, saveFeatureReview, studioBrief, takeVersion, versionsIn } from './studio.ts'
 import { carryOut, managerGuide, managerTools, type Ask, type Board } from './controls.ts'
 import { problemsWith, PROPOSING, publish, readProposal, splitProposal, type Proposal, type Published } from './proposal.ts'
 import { LOCAL_BACKEND } from './manager.ts'
@@ -49,6 +49,8 @@ export type About =
   | { kind: 'mate'; role: string; name?: string; title: string }
   /** The design studio: the designer changes one ticket's design with the person. */
   | { kind: 'design'; repo: string; number: number; title: string }
+  /** The same studio for a whole feature's design. `grill` is the grilling the feature came from. */
+  | { kind: 'feature'; grill: string; title: string }
 
 export interface Grill {
   id: string
@@ -120,6 +122,9 @@ This is an open conversation while you work, not an interview. Most replies have
 const READS = ['ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'sed -n', 'sort', 'uniq', 'cut', 'awk', 'jq', 'echo', 'pwd', 'date', 'git -C', 'git log', 'git show', 'git grep', 'git diff', 'git status', 'git branch', 'git ls-files', 'git ls-tree', 'git rev-parse', 'git blame', 'gh issue view', 'gh issue list', 'gh label list', 'gh pr list', 'gh pr view', 'gh pr diff', 'gh pr checks', 'gh repo view']
 
 /** The command that controls the board. Only the manager's chat may run it. */
+/** Either studio: the designer on one ticket's design, or on a whole feature's. */
+const isStudio = (about?: About) => about?.kind === 'design' || about?.kind === 'feature'
+const studioDir = (about: About) => (about.kind === 'design' ? designDir(about.repo, about.number) : about.kind === 'feature' ? featureDir(about.grill) : '')
 const isManager = (about?: About) => about?.kind === 'mate' && about.role === 'manager'
 
 /**
@@ -130,7 +135,7 @@ export function allowedTools(about?: About): string {
   const t = tracker()
   // The manager changes GitHub only through the board's tools, which keep her to her levels.
   // The designer in the studio reads the app and writes the design. Nothing else: no commands, no GitHub.
-  if (about?.kind === 'design') return ['Read', 'Glob', 'Grep', 'Write', 'Edit'].join(',')
+  if (isStudio(about)) return ['Read', 'Glob', 'Grep', 'Write', 'Edit'].join(',')
   const github = about?.kind === 'ticket' ? ['gh issue edit', 'gh issue comment'] : []
   // She writes no files: her chat sits in Kiln's own folder, where the settings and her limits are kept.
   return ['Read', 'Glob', 'Grep', 'Skill', 'Agent', 'Task', 'TodoWrite', ...(isManager(about) ? [] : ['Write', 'Edit']), ...[...READS, ...github].map((c) => `Bash(${c}:*)`), ...(t ? [toolPrefix(t.connector)] : [])].join(',')
@@ -141,6 +146,16 @@ export function allowedTools(about?: About): string {
 /** What a chat's session is told before the user's first message, and where it runs. */
 function chatStart(about: About): Start {
   const t = tracker()
+  if (about.kind === 'feature') {
+    const from = grills.get(about.grill)
+    const dir = featureDir(about.grill)
+    mkdirSync(dir, { recursive: true })
+    const p = from?.proposal
+    // The repos the feature's screens are in; with none marked, the repos of all its tickets.
+    const keys = [...new Set((p?.tickets.some((t) => t.screen) ? p.tickets.filter((t) => t.screen) : (p?.tickets ?? [])).map((t) => t.repo).concat(from?.repo ? [from.repo] : []))].filter((k) => repos[k])
+    const where = (keys.length ? keys : Object.keys(repos)).map((key) => ({ key, github: repos[key]!.github, path: repos[key]!.path }))
+    return { prompt: featureBrief({ title: about.title, spec: p?.spec?.body, screens: (p?.tickets ?? []).filter((t) => t.screen).map((t) => ({ repo: t.repo, title: t.title, body: t.body })), repos: where }, dir), cwd: dir, dirs: where.map((r) => r.path) }
+  }
   if (about.kind === 'design') {
     const repo = repos[about.repo]
     if (!repo) throw new Error(`The repo "${about.repo}" is not in Kiln any more.`)
@@ -214,6 +229,12 @@ export function useBoard(b: Board): void {
 let studioMade: (repo: string, issue: number, version: number, said: string) => void = () => {}
 export function onStudioVersion(tell: typeof studioMade): void {
   studioMade = tell
+}
+
+let featureMade: (id: string, version: number) => void = () => {}
+/** Be told when the designer made a new version of a feature's design. */
+export function onFeatureVersion(tell: typeof featureMade): void {
+  featureMade = tell
 }
 
 /** The open session of each conversation, and the timer that closes one nobody has written to for a while. */
@@ -309,8 +330,8 @@ function turn(g: Grill, text: string, first: boolean): void {
       dirs: start.dirs,
       allowedTools: allowedTools(g.about).split(','),
       // The designer in the studio is offered nothing but reading and writing files: it has no command to run.
-      ...(g.about?.kind === 'design' ? { only: allowedTools(g.about).split(',') } : {}),
-      instructions: ASKING + (g.about?.kind === 'design' ? STUDIO_END : g.about ? CHAT_END : GRILL_END) + (manages ? managerGuide(manages) : ''),
+      ...(isStudio(g.about) ? { only: allowedTools(g.about).split(',') } : {}),
+      instructions: ASKING + (isStudio(g.about) ? STUDIO_END : g.about ? CHAT_END : GRILL_END) + (manages ? managerGuide(manages) : ''),
       // The manager's chat alone is given the board's tools. What needs a yes is kept with the chat for the person to answer.
       ...(manages ? { tools: managerTools(manages, () => ({ asked: g.asked !== false, hold: (ask) => { (g.asks ??= []).push(ask); save(g) } })) } : {}),
       ...(!first && g.session ? { resume: g.session } : {})
@@ -354,12 +375,26 @@ function turn(g: Grill, text: string, first: boolean): void {
     // A proposal is taken out of the message and kept with the session, where the person can change it.
     const said = splitProposal(reply.text.replace(/^\s*KILN-DONE\s*$/m, '').trimEnd())
     if (said.proposal) propose(g, said.proposal)
+    // A grilling that proposes tickets with a screen has agreed what to build: the designer starts on its own.
+    if (said.proposal && !g.about && !featureReview(g.id) && g.proposal?.tickets.some((t) => t.screen)) startDesign(g)
     Object.assign(reply, said.proposal ? { text: said.text } : splitQuestions(said.text))
     g.activity = undefined
     // In the studio a reply that wrote a new page makes a new version, even when the turn was stopped partway.
     if (g.about?.kind === 'design') {
       g.version = takeVersion(designDir(g.about.repo, g.about.number), false, { by: 'UI designer', from: 'the studio' })
       if (g.version) studioMade(g.about.repo, g.about.number, g.version, reply.text)
+    }
+    if (g.about?.kind === 'feature') {
+      const id = g.about.grill
+      g.version = takeVersion(featureDir(id), false, { by: 'UI designer', from: 'the studio' })
+      const review = featureReview(id)
+      // Whatever the first turn made, the drawing is over: the person looks, asks again or skips.
+      if (review && (g.version || review.state === 'drawing')) {
+        if (g.version) review.notes.push(`Version ${g.version}: ${reply.text.trim().slice(0, 6000)}`)
+        if (review.state === 'drawing') Object.assign(review, { state: 'waiting', at: new Date().toISOString() })
+        saveFeatureReview(id, review)
+      }
+      if (g.version) featureMade(id, g.version)
     }
     if (stopped) return save(g)
     if (error && !reply.text) Object.assign(g, { status: 'failed', error })
@@ -380,10 +415,10 @@ export function startGrill(card: string, repo?: string): Grill {
 /** Open the chat about a ticket or with a team member: the one already going, or a new one that starts on the first message. */
 export function openChat(about: About): Grill {
   const safe = (v: string | number) => String(v).replace(/[^A-Za-z0-9_-]/g, '_')
-  const id = about.kind === 'ticket' ? `t-${safe(about.repo)}-${safe(about.number)}` : about.kind === 'design' ? `d-${safe(about.repo)}-${safe(about.number)}` : `m-${safe(about.role)}`
-  const card = about.kind === 'ticket' ? `#${about.number} ${about.title}` : about.kind === 'design' ? `Design for #${about.number} ${about.title}` : about.name ? `${about.name}, ${about.title.toLowerCase()}` : about.title
+  const id = about.kind === 'ticket' ? `t-${safe(about.repo)}-${safe(about.number)}` : about.kind === 'design' ? `d-${safe(about.repo)}-${safe(about.number)}` : about.kind === 'feature' ? `f-${safe(about.grill)}` : `m-${safe(about.role)}`
+  const card = about.kind === 'ticket' ? `#${about.number} ${about.title}` : about.kind === 'design' ? `Design for #${about.number} ${about.title}` : about.kind === 'feature' ? `Design for ${about.title}` : about.name ? `${about.name}, ${about.title.toLowerCase()}` : about.title
   const now = new Date().toISOString()
-  const g = grills.get(id) ?? { id, card, ...(about.kind !== 'mate' ? { repo: about.repo } : {}), about, status: 'waiting' as const, started: now, updated: now, turns: [] }
+  const g = grills.get(id) ?? { id, card, ...(about.kind === 'ticket' || about.kind === 'design' ? { repo: about.repo } : {}), about, status: 'waiting' as const, started: now, updated: now, turns: [] }
   // Until the session has started, what it will be told can still be brought up to date.
   if (!g.session) Object.assign(g, { about, card })
   grills.set(id, g)
@@ -444,6 +479,8 @@ export function publishProposal(id: string): string | undefined {
   if (!me) return 'GitHub could not be reached, so nothing was published. Try again.'
   g.published = publish(g.proposal, { repos, readyLabel: READY_LABEL, priorityLabel: PRIORITY_LABEL, me, feature: g.card, key: g.id })
   g.untold = true
+  // Which of the published tickets wait for the feature's design.
+  if (!g.about) linkTickets(g.id, g.proposal.tickets.flatMap((t) => (t.number ? [{ repo: t.repo, number: t.number, screen: t.screen === true }] : [])))
   if (!g.published.error && !g.about) g.status = 'done'
   save(g)
   return undefined
@@ -491,5 +528,44 @@ export async function answerAsk(id: string, askId: string, yes: boolean): Promis
   const told = yes ? `Yes: ${ask.says}` : `No, do not: ${ask.says}`
   g.turns.push({ who: 'you', at: new Date().toISOString(), text: told })
   turn(g, yes ? `The user said yes on the page to: ${ask.says}\n\nThe board has carried it out. Its answer: ${ask.result}\n\nTell the user in a line or two what was done${broke ? ', and plainly what went wrong' : ''}.` : `The user said no on the page to: ${ask.says}\n\nNothing was changed. Acknowledge in one line and ask what they want instead, if anything.`, false)
+  return undefined
+}
+
+/** Put the designer on a feature: its chat is opened and given the feature to draw. */
+function startDesign(g: Grill): void {
+  const now = new Date().toISOString()
+  saveFeatureReview(g.id, { state: 'drawing', at: now, title: g.card, notes: featureReview(g.id)?.notes ?? [] })
+  const chat = openChat({ kind: 'feature', grill: g.id, title: g.card })
+  if (chat.status === 'working') return
+  const ask = featureReview(g.id)!.notes.length ? 'Draw the design again from the feature as it now stands.' : 'Draw the first design for this feature.'
+  chat.turns.push({ who: 'you', at: now, text: ask })
+  turn(chat, ask, !chat.session)
+}
+
+/**
+ * The person's word on a feature's design. ask: have one drawn, whatever was decided before. skip: build without
+ * one, and nothing waits. approve: build to the latest version. Only the board's own page reaches this.
+ */
+export function answerFeatureDesign(id: string, action: 'ask' | 'skip' | 'approve'): string | undefined {
+  const g = grills.get(id)
+  const review = featureReview(id)
+  const now = new Date().toISOString()
+  if (action === 'ask') {
+    if (!g) return 'That feature\'s grilling is not on the board any more, so there is nothing to draw from.'
+    if (review?.state === 'drawing') return 'The designer is already drawing it.'
+    startDesign(g)
+    return undefined
+  }
+  if (action === 'skip') {
+    if (review?.state === 'approved') return 'This design is already approved.'
+    stopGrill(`f-${id.replace(/[^A-Za-z0-9_-]/g, '_')}`)
+    saveFeatureReview(id, { state: 'skipped', at: now, title: review?.title ?? g?.card ?? '', notes: review?.notes ?? [] })
+    return undefined
+  }
+  if (!review || review.state !== 'waiting') return 'There is no design waiting for your answer.'
+  const latest = versionsIn(featureDir(id)).at(-1)
+  if (!latest) return 'The designer has not made a design yet. Ask for one in the studio, or skip the design.'
+  if (grills.get(`f-${id.replace(/[^A-Za-z0-9_-]/g, '_')}`)?.status === 'working') return 'The designer is still working. Approve when it has finished.'
+  saveFeatureReview(id, { ...review, state: 'approved', at: now, version: latest })
   return undefined
 }

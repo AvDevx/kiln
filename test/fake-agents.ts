@@ -44,7 +44,8 @@ export interface AgentLog {
   /** `installed`: the repo's packages were installed for it. `reused`: it took over a working copy kept from before. */
   sandboxes: { branch: string; baseBranch?: string; installed: boolean; reused: boolean }[]
   /** Every agent session that was run, in order. */
-  runs: { name: string; stage: string; branch: string; resumed?: string }[]
+  /** `design`: the design folder the session was given to read. `featureNote`: it was told of its feature's approved design. */
+  runs: { name: string; stage: string; branch: string; resumed?: string; design?: string; featureNote?: boolean }[]
 }
 
 const tag = (name: string, value: string | undefined) => (value === undefined ? [] : [`<${name}>\n${value}\n</${name}>`])
@@ -88,7 +89,8 @@ export function fakeAgents(scriptFile: string, logFile: string): Agents {
           const name = run.name ?? ''
           // The runner names a session after its stage: "review-12-r2".
           const stage = name.split('-')[0]!
-          log.runs.push({ name, stage, branch, ...(run.resumeSession ? { resumed: run.resumeSession } : {}) })
+          const env = (run.agent as { env?: Record<string, string> } | undefined)?.env
+          log.runs.push({ name, stage, branch, ...(run.resumeSession ? { resumed: run.resumeSession } : {}), ...(env?.KILN_DESIGN ? { design: env.KILN_DESIGN } : {}), ...(/for the whole feature/.test(JSON.stringify((run as { promptArgs?: unknown }).promptArgs ?? '')) ? { featureNote: true } : {}) })
           save()
           const steps = [script.stages[stage] ?? []].flat()
           const turn = times.get(stage) ?? 0

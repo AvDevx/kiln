@@ -97,7 +97,7 @@ What you may run on this machine is set out below. Read it before you plan your 
 
 {{BROWSER}}
 
-**The design, if there is one.** If the environment variable `KILN_DESIGN` is set, the UI designer drew this ticket. The folder it names holds the clickable design as numbered pages (`v1.html`, `v2.html`: the highest number is the one the person approved, and it decides where it differs from the pictures), `mockup.html` and a picture of each frame (`.png`). Look at the pictures before you build anything a person sees, and build the screen to match them, using the app's real components and tokens, not the mock-up's markup: it is a drawing, not code to copy. Where the pictures and the designer's note disagree, the note decides. Change nothing in that folder.
+**The design, if there is one.** If the environment variable `KILN_DESIGN` is set, the UI designer drew this ticket. The folder it names holds the clickable design as numbered pages (`v1.html`, `v2.html`: the highest number is the one the person approved, and it decides where it differs from the pictures), and, when the designer photographed it, `mockup.html` and a picture of each frame (`.png`). When your notes say one design covers the whole feature, the folder holds that design: build only the part this ticket names. Read the latest page and look at any pictures before you build anything a person sees, and build the screen to match, using the app's real components and tokens, not the mock-up's markup: it is a drawing, not code to copy. Where the pictures and the designer's note disagree, the note decides. Change nothing in that folder.
 
 ## Committing
 

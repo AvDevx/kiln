@@ -185,3 +185,68 @@ test('in the design studio the designer only reads and writes, and a page it wri
   expect(made).toEqual([1])
   closeGrill(chat.id)
 })
+
+test('a grilling that proposes a ticket with a screen starts the designer on its own, and its screen tickets wait until the design is approved', async () => {
+  const { writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const { designHold, featureDesignFor, featureReview, linkTickets, versionsIn, featureDir } = await import('../studio.ts')
+  const { answerFeatureDesign, startGrill } = await import('../grill.ts')
+  const { repos } = await import('../config.ts')
+  ;(repos as Record<string, unknown>).app = { path: process.env.KILN_HOME, github: 'acme/app', baseBranch: 'main' }
+  const proposal = { spec: { repo: 'app', title: 'Discount codes', body: 'A code takes money off.' }, tickets: [{ id: 'T1', repo: 'app', title: 'Code box in the basket', body: 'A box and a button.', screen: true }, { id: 'T2', repo: 'app', title: 'Work out the discount', body: 'Pure sums.' }] }
+  const fake = fakeSessions((text) => (text.includes('You are the UI designer') ? 'A code box above the total.' : 'Here are the tickets.\n\n```kiln-proposal\n' + JSON.stringify(proposal) + '\n```'))
+  useSessions({ opened: fake.opened, open(options) { const s = fake.open(options); return { ...s, get closed() { return s.closed }, async send(text, hear) { if (options.cwd.includes('_features')) writeFileSync(join(options.cwd, 'design.html'), '<p>basket</p>'); return s.send(text, hear) } } } } as never)
+
+  const g = startGrill('Discount codes', 'app')
+  await settle()
+  await settle()
+
+  // Nobody clicked: the designer was given the feature, told which ticket has a screen, and drew it.
+  const designer = fake.opened.find((o) => o.options.cwd.includes('_features'))!
+  expect(designer.heard[0]).toContain('Code box in the basket')
+  expect(designer.heard[0]).not.toContain('Work out the discount')
+  expect(designer.options.only).toEqual(['Read', 'Glob', 'Grep', 'Write', 'Edit'])
+  expect(versionsIn(featureDir(g.id))).toEqual([1])
+  expect(featureReview(g.id)).toMatchObject({ state: 'waiting', notes: ['Version 1: A code box above the total.'] })
+
+  // Once published, only the ticket with a screen waits.
+  linkTickets(g.id, [{ repo: 'app', number: 31, screen: true }, { repo: 'app', number: 32, screen: false }])
+  expect(designHold('app', 31)).toBe('the design of its feature waits for you to approve it')
+  expect(designHold('app', 32)).toBeUndefined()
+
+  expect(answerFeatureDesign(g.id, 'approve')).toBeUndefined()
+  expect(featureReview(g.id)).toMatchObject({ state: 'approved', version: 1 })
+  expect(designHold('app', 31)).toBeUndefined()
+  expect(featureDesignFor('app', 31)!.review.notes[0]).toContain('A code box')
+  expect(answerFeatureDesign(g.id, 'approve')).toBe('There is no design waiting for your answer.')
+  closeGrill(`f-${g.id}`)
+  closeGrill(g.id)
+})
+
+test('a feature with no screen gets no designer; skipping a design lets its tickets go; asking draws one after all', async () => {
+  const { designHold, featureReview, linkTickets } = await import('../studio.ts')
+  const { answerFeatureDesign, startGrill } = await import('../grill.ts')
+  const proposal = { tickets: [{ id: 'T1', repo: 'app', title: 'Work out the discount', body: 'Pure sums.' }] }
+  const fake = fakeSessions((text) => (text.includes('You are the UI designer') ? 'Drawn.' : 'Tickets.\n\n```kiln-proposal\n' + JSON.stringify(proposal) + '\n```'))
+  useSessions(fake)
+
+  const g = startGrill('Sums only', 'app')
+  await settle()
+  await settle()
+  expect(fake.opened).toHaveLength(1)
+  expect(featureReview(g.id)).toBeUndefined()
+
+  // The person overrules: a design after all.
+  expect(answerFeatureDesign(g.id, 'ask')).toBeUndefined()
+  await settle()
+  expect(fake.opened).toHaveLength(2)
+  linkTickets(g.id, [{ repo: 'app', number: 41, screen: true }])
+  expect(designHold('app', 41)).toBeDefined()
+
+  // And overrules again: no design, nothing waits.
+  expect(answerFeatureDesign(g.id, 'skip')).toBeUndefined()
+  expect(featureReview(g.id)!.state).toBe('skipped')
+  expect(designHold('app', 41)).toBeUndefined()
+  closeGrill(`f-${g.id}`)
+  closeGrill(g.id)
+})

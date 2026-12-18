@@ -99,3 +99,11 @@ How a clickable design is shown. It may run its own scripts, so it can be clicke
 ## Studio
 
 The view where the person changes a design with the designer: their conversation on the left, the clickable design on the right. Each change the designer makes is a new version. It is open while the design waits for the person's answer.
+
+## Feature design
+
+The one clickable design of a whole feature: every screen and state it adds. The designer starts on it, unasked, when a grilling proposes a ticket that builds a screen. The person can ask for one where none was started, or choose to build without it.
+
+## Screen ticket
+
+A ticket that builds or changes something a person sees. It waits for its feature's design to be approved, and is then built to it. The feature's other tickets do not wait.
