@@ -1,0 +1,157 @@
+// What a session on the board may run: a grilling can read GitHub and nothing more.
+
+import { afterAll, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const dir = mkdtempSync(join(tmpdir(), 'kiln-grill-'))
+process.env.KILN_HOME = dir
+const { CONFIG } = await import('./harness/factory.ts')
+writeFileSync(join(dir, 'kiln.config.json'), JSON.stringify(CONFIG))
+writeFileSync(join(dir, 'kiln.local.json'), JSON.stringify({ tracker: null, repos: {} }))
+const { allowedTools, closeGrill, getGrill, openChat, replyGrill, stopGrill } = await import('../grill.ts')
+const { useSessions } = await import('../sessions.ts')
+const { fakeSessions } = await import('./fake-sessions.ts')
+afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+const tools = (about?: Parameters<typeof allowedTools>[0]) => allowedTools(about).split(',')
+
+test('a grilling session can read tickets and pull requests but has no way to create or change one', () => {
+  const t = tools()
+  expect(t).toContain('Bash(gh issue list:*)')
+  expect(t).toContain('Bash(gh issue view:*)')
+  expect(t).toContain('Bash(gh pr list:*)')
+  // Any of these would let it publish: the whole of `gh issue`, the raw API, or the write subcommands.
+  for (const door of ['Bash(gh issue:*)', 'Bash(gh api:*)', 'Bash(gh issue create:*)', 'Bash(gh issue edit:*)', 'Bash(gh label:*)', 'Bash(gh:*)', 'Bash']) expect(t).not.toContain(door)
+})
+
+test('a chat about a ticket can edit and comment on tickets, but cannot create one', () => {
+  const t = tools({ kind: 'ticket', repo: 'app', number: 1, title: 'A ticket' })
+  expect(t).toContain('Bash(gh issue edit:*)')
+  expect(t).toContain('Bash(gh issue comment:*)')
+  for (const door of ['Bash(gh issue:*)', 'Bash(gh api:*)', 'Bash(gh issue create:*)']) expect(t).not.toContain(door)
+})
+
+const MANAGER = { kind: 'mate', role: 'manager', title: 'Manager' } as const
+const settle = () => new Promise((r) => setTimeout(r, 20))
+
+test('a second message goes to the session that is already open: nothing is started again', async () => {
+  const fake = fakeSessions((_, n) => `Answer ${n}.`)
+  useSessions(fake)
+  const chat = openChat(MANAGER)
+
+  replyGrill(chat.id, 'Where is ticket 12?')
+  await settle()
+  replyGrill(chat.id, 'And 13?')
+  await settle()
+
+  expect(fake.opened).toHaveLength(1)
+  // The first message carries what the session is told about itself; the second is only what was typed.
+  expect(fake.opened[0]!.heard[0]).toContain('Where is ticket 12?')
+  expect(fake.opened[0]!.heard[1]).toBe('And 13?')
+  expect(getGrill(chat.id)!.turns.filter((t) => t.who === 'team').map((t) => t.text)).toEqual(['Answer 1.', 'Answer 2.'])
+  expect(getGrill(chat.id)!.status).toBe('waiting')
+  closeGrill(chat.id)
+})
+
+test('the answer shows on the page while it is still being written', async () => {
+  const fake = fakeSessions(() => 'It is with the tester now.', true)
+  useSessions(fake)
+  const chat = openChat(MANAGER)
+
+  replyGrill(chat.id, 'Where is ticket 12?')
+  await settle()
+  // The turn has not ended, and the words so far are already there.
+  expect(getGrill(chat.id)!.status).toBe('working')
+  expect(getGrill(chat.id)!.turns.at(-1)!.text).toBe('It is with the tester now.')
+
+  fake.opened[0]!.finish()
+  await settle()
+  expect(getGrill(chat.id)!.status).toBe('waiting')
+  closeGrill(chat.id)
+})
+
+test('stopping cuts the turn short and keeps the session, and what was written, for the next message', async () => {
+  const fake = fakeSessions((_, n) => `Answer ${n}.`, true)
+  useSessions(fake)
+  const chat = openChat(MANAGER)
+  replyGrill(chat.id, 'Tell me everything.')
+  await settle()
+
+  stopGrill(chat.id)
+  await settle()
+
+  expect(fake.opened[0]).toMatchObject({ interrupted: 1, closed: false })
+  expect(getGrill(chat.id)!.status).toBe('waiting')
+  expect(getGrill(chat.id)!.turns.at(-1)!.text).toBe('Answer 1.')
+  closeGrill(chat.id)
+  expect(fake.opened[0]!.closed).toBe(true)
+})
+
+test('a conversation whose session has gone is carried on from where it was, not started over', async () => {
+  const fake = fakeSessions((_, n) => `Answer ${n}.`)
+  useSessions(fake)
+  const chat = openChat(MANAGER)
+  replyGrill(chat.id, 'Where is ticket 12?')
+  await settle()
+
+  // As after a long quiet spell: the session ended on its own.
+  fake.opened[0]!.closed = true
+  replyGrill(chat.id, 'And 13?')
+  await settle()
+
+  expect(fake.opened).toHaveLength(2)
+  expect(fake.opened[1]!.options.resume).toBe('session-1')
+  expect(fake.opened[1]!.heard).toEqual(['And 13?'])
+  closeGrill(chat.id)
+})
+
+test("the manager's chat alone gets the board's tools, and has no way to GitHub but through them", async () => {
+  const fake = fakeSessions(() => 'Hello.')
+  useSessions(fake)
+  const { useBoard } = await import('../grill.ts')
+  useBoard({ repos: () => ['app'], roles: () => ['developer'] } as never)
+  const manager = openChat(MANAGER)
+  const reviewer = openChat({ kind: 'mate', role: 'review', title: 'Reviewer' })
+  replyGrill(manager.id, 'Hi')
+  replyGrill(reviewer.id, 'Hi')
+  await settle()
+
+  const [hers, theirs] = fake.opened
+  expect(hers!.options.tools!.map((t) => t.name)).toContain('change_tickets')
+  expect(theirs!.options.tools).toBeUndefined()
+  expect(hers!.options.allowedTools.filter((t) => /gh api|control\.ts/.test(t) || ['Write', 'Edit'].includes(t) || (/gh (issue|label)/.test(t) && !/gh (issue view|issue list|label list)/.test(t)))).toEqual([])
+  closeGrill(manager.id)
+  closeGrill(reviewer.id)
+})
+
+test('what she asks to do is kept with her chat, done only on a yes, and she is told the answer either way', async () => {
+  const fake = fakeSessions((_, n) => `Answer ${n}.`)
+  useSessions(fake)
+  const { answerAsk, useBoard } = await import('../grill.ts')
+  const closed: number[] = []
+  useBoard({ repos: () => ['app'], roles: () => ['developer'], issue: () => ({ title: 'Old', body: 'old text', state: 'open' }), closeIssue: (_: string, n: number) => void closed.push(n), did: () => {} } as never)
+  const chat = openChat(MANAGER)
+  replyGrill(chat.id, 'Close 12 and 13, they are done another way.')
+  await settle()
+  const change = fake.opened[0]!.options.tools!.find((t) => t.name === 'change_tickets')!
+  for (const issue of [12, 13]) await change.run({ repo: 'app', why: `Close #${issue}.`, changes: [{ do: 'close', issue, why: 'Done another way.' }] })
+  const [first, second] = getGrill(chat.id)!.asks!
+  expect(closed).toEqual([])
+
+  expect(await answerAsk(chat.id, first!.id, true)).toBeUndefined()
+  await settle()
+  expect(closed).toEqual([12])
+  expect(first!.state).toBe('yes')
+  expect(fake.opened[0]!.heard.at(-1)).toContain('The user said yes on the page to: Close #12.')
+  // A second click does nothing.
+  expect(await answerAsk(chat.id, first!.id, true)).toBe('That was already answered.')
+
+  expect(await answerAsk(chat.id, second!.id, false)).toBeUndefined()
+  await settle()
+  expect(closed).toEqual([12])
+  expect(second!.state).toBe('no')
+  expect(fake.opened[0]!.heard.at(-1)).toContain('The user said no')
+  closeGrill(chat.id)
+})

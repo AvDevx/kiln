@@ -12,6 +12,9 @@
 
 import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 /** An issue as GitHub's REST API gives it. */
 export interface ApiIssue {
@@ -139,6 +142,14 @@ export interface GitHub {
   labels(repo: string): string[]
   /** Create a label. False when GitHub refuses. */
   createLabel(repo: string, label: string): boolean
+  /** Open an issue and answer with its number and address. Throws. */
+  createIssue(repo: string, issue: { title: string; body: string; labels: string[]; assignee: string }): { number: number; url: string }
+  /** Replace an issue's title and text. Throws. */
+  updateIssue(repo: string, number: number, issue: { title: string; body: string }): void
+  /** Put one issue under another as a sub-issue. False when GitHub refuses, as it can across repositories. */
+  linkSubIssue(parentRepo: string, parent: number, repo: string, number: number): boolean
+  /** Record that an issue is blocked by another. False when GitHub refuses. */
+  addBlocker(repo: string, number: number, blockerRepo: string, blocker: number): boolean
 
   // --- For the board and onboarding: each returns a promise. ---
 
@@ -169,6 +180,18 @@ const run = promisify(execFile)
 /** For the runner: throws when gh fails. */
 function sh(args: string[]): string {
   return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024 }).trim()
+}
+
+/** Hand a long text to gh as a file, which is how it takes one safely, and remove the file afterwards. */
+function withBody<T>(body: string, use: (file: string) => T): T {
+  const dir = mkdtempSync(join(tmpdir(), 'kiln-body-'))
+  const file = join(dir, 'body.md')
+  writeFileSync(file, body)
+  try {
+    return use(file)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 function tryRun(args: string[]): string | undefined {
@@ -273,6 +296,25 @@ const ghCli: GitHub = {
 
   labels: (repo) => (tryQuick(LABEL_NAMES(repo)) ?? '').split('\n'),
   createLabel: (repo, label) => tryQuick(['label', 'create', label, '--repo', repo]) !== undefined,
+  createIssue(repo, issue) {
+    const url = withBody(issue.body, (file) => sh(['issue', 'create', '--repo', repo, '--title', issue.title, '--body-file', file, '--assignee', issue.assignee, ...issue.labels.flatMap((l) => ['--label', l])]))
+      .split('\n').findLast((line) => /\/issues\/\d+/.test(line)) ?? ''
+    const number = Number(/\/issues\/(\d+)/.exec(url)?.[1])
+    if (!number) throw new Error(`GitHub created an issue in ${repo} but did not say which: ${url}`)
+    return { number, url: url.trim() }
+  },
+  updateIssue(repo, number, issue) {
+    withBody(issue.body, (file) => sh(['issue', 'edit', String(number), '--repo', repo, '--title', issue.title, '--body-file', file]))
+  },
+  linkSubIssue(parentRepo, parent, repo, number) {
+    // GitHub links by an issue's own id, not its number.
+    const id = tryRun(['api', `repos/${repo}/issues/${number}`, '--jq', '.id'])
+    return Boolean(id) && tryRun(['api', '-X', 'POST', `repos/${parentRepo}/issues/${parent}/sub_issues`, '-F', `sub_issue_id=${id}`]) !== undefined
+  },
+  addBlocker(repo, number, blockerRepo, blocker) {
+    const id = tryRun(['api', `repos/${blockerRepo}/issues/${blocker}`, '--jq', '.id'])
+    return Boolean(id) && tryRun(['api', '-X', 'POST', `repos/${repo}/issues/${number}/dependencies/blocked_by`, '-F', `issue_id=${id}`]) !== undefined
+  },
 
   loginLater: () => ask(['api', 'user', '--jq', '.login']),
   async boardSnapshot(repo) {

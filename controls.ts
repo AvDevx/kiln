@@ -1,0 +1,220 @@
+// What the manager can see and do on the board, as tools the board gives her chat.
+//
+// Every tool has a level, and the level is kept here, by the board, not by her instructions:
+//
+//   see   she reads it. Nothing changes.
+//   tell  easily undone. She does it at once and tells the person.
+//   pass  the person's own decision (a design). She may only pass on their words, in a turn they started.
+//   ask   changes GitHub or how the factory works. It is held until the person says yes on the page.
+//
+// What she must never do (merge, approve on her own judgement, delete unmerged work, change her own limits, touch
+// credentials) has no tool at all.
+
+import { z } from 'zod'
+import type { SessionTool } from './sessions.ts'
+
+export type Level = 'see' | 'tell' | 'pass' | 'ask'
+
+/** One thing shown to the person before they say yes: what a ticket is now and what it would become. */
+export interface Shown {
+  title: string
+  before?: string
+  after?: string
+}
+
+/** Something she wants to do that waits for the person's yes. */
+export interface Ask {
+  id: string
+  at: string
+  tool: string
+  args: Record<string, unknown>
+  /** What would happen, in a line. */
+  says: string
+  shows: Shown[]
+  state: 'open' | 'yes' | 'no' | 'failed'
+  /** What came of it once the person said yes. */
+  result?: string
+}
+
+export interface IssueNow {
+  title: string
+  body: string
+  state: string
+}
+
+export type TicketChange =
+  | { do: 'create'; title: string; body: string }
+  | { do: 'edit'; issue: number; title?: string; body?: string }
+  | { do: 'close'; issue: number; why: string }
+
+/** What the board lets the controls reach. board.ts gives the real ones; a test gives its own. */
+export interface Board {
+  /** Where every ticket stands, the runs going, the queue, and what waits for the person. */
+  overview(): Promise<object>
+  /** One ticket in full: its status and reason, what happened to it, the latest steps, its pull request. */
+  ticket(repo: string, issue: number): Promise<object>
+  /** The latest lines of the factory's log, newest last. */
+  log(filter: { repo?: string; issue?: number; last: number }): object[]
+  /** The grilling sessions and chats, and the questions in them that wait for the person. */
+  chats(): object[]
+  roles(): string[]
+  repos(): string[]
+  startRun(body: Record<string, unknown>): Promise<object>
+  stopRun(pid: number): string | undefined
+  design(repo: string, issue: number, answer: 'approve' | 'changes', say: string): object
+  unqueue(id: string): boolean
+  queueFirst(id: string): boolean
+  startGrilling(repo: string, idea: string): object
+  issue(repo: string, number: number): IssueNow | undefined
+  createIssue(repo: string, title: string, body: string): { number: number; url: string }
+  updateIssue(repo: string, number: number, title: string, body: string): void
+  closeIssue(repo: string, number: number, why: string): void
+  /** Write in the log, under her name, something she did. */
+  did(detail: string, repo?: string, issue?: number): void
+}
+
+/** The turn a tool is called in. */
+export interface Turn {
+  /** True when the person's own message started this turn. False when the board woke her. */
+  asked: boolean
+  /** Keep something for the person's yes. */
+  hold(ask: Ask): void
+}
+
+interface Control {
+  name: string
+  level: Level
+  description: string
+  input: z.ZodRawShape
+  /** For 'ask': what the person is shown before they answer. */
+  shows?(args: any): { says: string; shows: Shown[] }
+  run(args: any): Promise<object> | object
+}
+
+const repo = z.string().describe('The short name the board uses for the repo.')
+const issue = z.number().int().positive().describe('The ticket number.')
+
+function list(board: Board): Control[] {
+  const checked = (key: string) => (board.repos().includes(key) ? undefined : { error: `No repo called "${key}". The repos are: ${board.repos().join(', ') || 'none yet'}.` })
+  return [
+    { name: 'board', level: 'see', description: 'Where every ticket stands and why, who has it, its pull request, the runs going now, the queue, and what waits for the user. Call it before you move anything, and again to answer "where is X".', input: {}, run: () => board.overview() },
+    { name: 'ticket', level: 'see', description: 'One ticket in full: its status and the reason for it, everything that happened to it in order, the latest steps of the agent on it, where its logs are, its design and its pull request text.', input: { repo, issue }, run: (a) => checked(a.repo) ?? board.ticket(a.repo, a.issue) },
+    { name: 'log', level: 'see', description: "The factory's log, newest last: every start, wait, failure, fallback and action, with who caused it. Give a repo and ticket to see only theirs.", input: { repo: repo.optional(), issue: issue.optional(), last: z.number().int().min(1).max(200).optional() }, run: (a) => ({ events: board.log({ repo: a.repo, issue: a.issue, last: a.last ?? 40 }) }) },
+    { name: 'chats', level: 'see', description: 'The grilling sessions and chats on the board, and the questions in them that wait for the user. You may say which questions wait. You never answer one for the user.', input: {}, run: () => ({ chats: board.chats() }) },
+
+    { name: 'send_back', level: 'tell', description: `Send a ticket that has an open pull request back to one team member, with the user's instruction in plain words. Sent to the developer, the work is changed and goes through every check again. Sent to a later role, that role and the ones after it check the work as it stands.`, input: { repo, issue, to: z.string().describe('The role to send it to.'), say: z.string().describe('What to do, in the words the user used.') }, run: (a) => checked(a.repo) ?? (board.roles().includes(a.to) ? board.startRun({ repo: a.repo, issue: a.issue, again: true, from: a.to, say: a.say }) : { error: `No role called "${a.to}". The roles are: ${board.roles().join(', ')}.` }) },
+    { name: 'build', level: 'tell', description: 'Start the team on a ticket that has no pull request yet.', input: { repo, issue }, run: (a) => checked(a.repo) ?? board.startRun({ repo: a.repo, issue: a.issue }) },
+    { name: 'try_again', level: 'tell', description: 'Start a ticket again after a run failed or was stopped and left it half done. What was pushed is kept.', input: { repo, issue }, run: (a) => checked(a.repo) ?? board.startRun({ repo: a.repo, issue: a.issue, retry: true }) },
+    { name: 'run', level: 'tell', description: 'Run the ready tickets. With no repo: every repo, until nothing is left. With a repo: that many ready tickets there.', input: { repo: repo.optional(), max: z.number().int().min(1).max(20).optional() }, run: (a) => (a.repo ? checked(a.repo) ?? board.startRun({ repo: a.repo, max: a.max ?? '' }) : board.startRun({ everything: true })) },
+    { name: 'stop', level: 'tell', description: 'Stop a run, by the pid the board tool shows. What it had pushed is kept and it can be tried again.', input: { pid: z.number().int().positive() }, run: (a) => { const refusal = board.stopRun(a.pid); return refusal ? { error: refusal } : { stopped: true } } },
+    { name: 'screenshots', level: 'tell', description: 'Have a built ticket photographed for the user.', input: { repo, issue }, run: (a) => checked(a.repo) ?? board.startRun({ repo: a.repo, issue: a.issue, show: true }) },
+    { name: 'queue_take_out', level: 'tell', description: 'Take a waiting run out of the queue, by the id the board tool shows.', input: { id: z.string() }, run: (a) => (board.unqueue(a.id) ? (board.did('took a run out of the queue'), { done: true }) : { error: 'Nothing in the queue has that id.' }) },
+    { name: 'queue_first', level: 'tell', description: 'Move a waiting run to the front of the queue, by its id.', input: { id: z.string() }, run: (a) => (board.queueFirst(a.id) ? (board.did('moved a run to the front of the queue'), { done: true }) : { error: 'Nothing in the queue has that id.' }) },
+    { name: 'start_grilling', level: 'tell', description: 'Open a grilling session for a new feature the user describes. The session asks the user its questions on the board; you never answer them.', input: { repo, idea: z.string().describe('The feature, in the words the user used.') }, run: (a) => checked(a.repo) ?? board.startGrilling(a.repo, a.idea) },
+
+    { name: 'design_answer', level: 'pass', description: "Pass on the user's answer on a design that waits for approval. Approving a design is the user's decision, never yours: use this only with their own words.", input: { repo, issue, answer: z.enum(['approve', 'changes']), say: z.string().optional().describe('For changes: what to change, in their words.') }, run: (a) => checked(a.repo) ?? board.design(a.repo, a.issue, a.answer, a.say ?? '') },
+
+    {
+      name: 'change_tickets',
+      level: 'ask',
+      description: 'Create, rewrite or close tickets on GitHub: one call for one tidy-up, however many tickets it touches. To merge two tickets, edit the one that stays and close the other. To split one, edit it down and create the rest. Nothing is done when you call this: the user is shown each ticket before and after, and it happens only if they say yes on the page.',
+      input: {
+        repo,
+        why: z.string().describe('One line for the user: what this tidy-up is for.'),
+        changes: z.array(z.union([
+          z.object({ do: z.literal('create'), title: z.string(), body: z.string() }),
+          z.object({ do: z.literal('edit'), issue, title: z.string().optional(), body: z.string().optional() }),
+          z.object({ do: z.literal('close'), issue, why: z.string() })
+        ])).min(1).max(12)
+      },
+      shows(a: { repo: string; why: string; changes: TicketChange[] }) {
+        return {
+          says: a.why,
+          shows: a.changes.map((c) => {
+            if (c.do === 'create') return { title: `New ticket: ${c.title}`, after: c.body }
+            const now = board.issue(a.repo, c.issue)
+            if (!now) throw new Error(`There is no ticket #${c.issue} in ${a.repo}.`)
+            if (c.do === 'close') return { title: `Close #${c.issue}: ${now.title}`, before: now.body, after: `Closed. ${c.why}` }
+            return { title: c.title && c.title !== now.title ? `Rewrite #${c.issue}: "${now.title}" becomes "${c.title}"` : `Rewrite #${c.issue}: ${now.title}`, before: now.body, after: c.body ?? now.body }
+          })
+        }
+      },
+      run(a: { repo: string; changes: TicketChange[] }) {
+        const done: string[] = []
+        for (const c of a.changes) {
+          if (c.do === 'create') {
+            const made = board.createIssue(a.repo, c.title, c.body)
+            done.push(`created #${made.number}`)
+            board.did(`created ticket #${made.number} "${c.title}", with your yes`, a.repo, made.number)
+          } else if (c.do === 'edit') {
+            const now = board.issue(a.repo, c.issue)
+            if (!now) return { error: `There is no ticket #${c.issue} in ${a.repo}.`, done }
+            board.updateIssue(a.repo, c.issue, c.title ?? now.title, c.body ?? now.body)
+            done.push(`rewrote #${c.issue}`)
+            board.did(`rewrote ticket #${c.issue}, with your yes`, a.repo, c.issue)
+          } else {
+            board.closeIssue(a.repo, c.issue, c.why)
+            done.push(`closed #${c.issue}`)
+            board.did(`closed ticket #${c.issue}, with your yes: ${c.why}`, a.repo, c.issue)
+          }
+        }
+        return { done }
+      }
+    }
+  ]
+}
+
+const text = (out: object) => ({ content: [{ type: 'text' as const, text: JSON.stringify(out) }] })
+const failed = (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) })
+
+/** Her tools for one turn, each kept to its level. */
+export function managerTools(board: Board, turn: () => Turn): SessionTool[] {
+  return list(board).map((c) => ({
+    name: c.name,
+    description: c.description,
+    input: c.input,
+    async run(args) {
+      try {
+        const t = turn()
+        if (c.level === 'see') return text(await c.run(args))
+        if (c.level === 'tell') return text(t.asked ? await c.run(args) : { error: 'Refused: nobody asked for this. Unasked, you only look and report.' })
+        if (!t.asked) return text({ error: 'Refused: this needs the user, and they are not in this conversation right now. Report it and leave it.' })
+        if (c.level === 'pass') return text(await c.run(args))
+        const { says, shows } = c.shows!(args)
+        t.hold({ id: `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, at: new Date().toISOString(), tool: c.name, args, says, shows, state: 'open' })
+        return text({ held: true, note: 'Nothing has been done. The user now sees this on the page, each ticket before and after, with Yes and No. Say in one line what you asked for, then stop and wait: you will be told their answer.' })
+      } catch (error) {
+        return text(failed(error))
+      }
+    }
+  }))
+}
+
+/** Do what the person said yes to. The result is kept on the ask. */
+export async function carryOut(board: Board, ask: Ask): Promise<Ask> {
+  const c = list(board).find((x) => x.name === ask.tool && x.level === 'ask')
+  let out: object
+  try {
+    out = c ? await c.run(ask.args) : { error: 'That action no longer exists.' }
+  } catch (error) {
+    out = failed(error)
+  }
+  return Object.assign(ask, { state: 'error' in out ? 'failed' : 'yes', result: JSON.stringify(out) })
+}
+
+/** What her instructions say about the tools: the names, and the rules the board keeps whatever she does. */
+export function managerGuide(board: Board): string {
+  const of = (level: Level) => list(board).filter((c) => c.level === level).map((c) => `\`${c.name}\``).join(', ')
+  return `
+
+You run the board. Of the whole team, only you can move work on it, and you do it with the board's own tools (their names start with mcp__board__). You see everything the board shows.
+
+- To look: ${of('see')}. Look before you answer or move anything; never answer "where is X" from memory.
+- Done at once, then you tell the user in a line or two what you started: ${of('tell')}. When the user tells you plainly to move a ticket ("send 12 back to the tester, the empty state is wrong"), that is the yes. Ask first only when it is unclear which ticket or role they mean, or when the move would stop work that is running.
+- The user's own decision, which you only pass on in their words: ${of('pass')}.
+- Held for the user's yes on the page, every time: ${of('ask')}. Calling one does nothing by itself; the page shows the user what would change, before and after. Do not ask them again in words.
+
+The board keeps these rules whatever you do, so do not look for a way round them: you cannot merge, approve anything on your own judgement, delete work that is not merged, change your own limits, or read or change credentials. You have no direct way to change GitHub: use the tools.
+
+The repos: ${board.repos().join(', ') || 'none yet'}. The roles: ${board.roles().join(', ')}. Only one run goes in a repo at a time: if one is going, what you start is put in the queue behind it and starts on its own. The answer then has "queued" and says what it is behind: tell the user that.`
+}

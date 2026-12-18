@@ -18,6 +18,8 @@ export interface FakeIssue {
   comments: { author: string; body: string }[]
   /** Numbers of the issues in the same repo that block this one. */
   blockedBy?: number[]
+  /** The spec it was put under, as "owner/name#number". */
+  parent?: string
 }
 
 export interface FakePull {
@@ -53,6 +55,8 @@ export function fakeGitHub(file: string): GitHub {
     writeFileSync(file, JSON.stringify(state, null, 2))
   }
 
+  /** Another process may have written since this one read: the board publishes while a run is going. */
+  const fresh = () => void Object.assign(state, JSON.parse(readFileSync(file, 'utf8')) as FakeGitHubState)
   const repoOf = (repo: string) => state.repos[repo]
   const find = (repo: string, number: number | string) => repoOf(repo)?.issues.find((i) => i.number === Number(number))
   /** As GitHub does for a write to something that is not there. */
@@ -71,7 +75,7 @@ export function fakeGitHub(file: string): GitHub {
     assignees: i.assignees.map((login) => ({ login })),
     labels: i.labels.map((name) => ({ name })),
     issue_dependencies_summary: { blocked_by: openBlockers(repo, i).length },
-    sub_issues_summary: { total: 0 }
+    sub_issues_summary: { total: (repoOf(repo)?.issues ?? []).filter((x) => x.parent === `${repo}#${i.number}`).length }
   })
   const open = (repo: string) => (repoOf(repo)?.issues ?? []).filter((i) => i.state === 'open')
   const text = (i: FakeIssue | undefined) => (i ? `#${i.number}: ${i.title}\n\n${i.body}` : undefined)
@@ -88,8 +92,7 @@ export function fakeGitHub(file: string): GitHub {
     },
     issueState: (repo, number) => find(repo, number)?.state,
     issueText: (repo, number) => text(find(repo, number)),
-    // No ticket in the stand-in has a parent spec.
-    parentText: () => undefined,
+    parentText: (repo, number) => text((repoOf(repo)?.issues ?? []).find((x) => find(repo, number)?.parent === `${repo}#${x.number}`)),
     commentsText: (repo, number) => find(repo, number)?.comments.map((c) => `${c.author}: ${c.body}\n`).join('\n'),
     hasKilnComment: (repo, number) => find(repo, number)?.comments.some((c) => c.body.startsWith('The Kiln ')) ?? true,
     blockedBy(repo, number) {
@@ -97,7 +100,7 @@ export function fakeGitHub(file: string): GitHub {
       return issue ? (issue.blockedBy ?? []).flatMap((n) => find(repo, n) ?? []).map((b) => ({ number: b.number, state: b.state })) : null
     },
     // Nor any tickets under it.
-    subIssues: () => [],
+    subIssues: (repo, number) => (repoOf(repo)?.issues ?? []).filter((x) => x.parent === `${repo}#${number}`).map((x) => ({ number: x.number, state: x.state })),
 
     openIssues: (repo) => open(repo).map((i) => api(repo, i)),
     openIssuesOrNone: (repo) => open(repo).map((i) => api(repo, i)),
@@ -110,6 +113,35 @@ export function fakeGitHub(file: string): GitHub {
     discussedPullRequests: missing('discussedPullRequests'),
     mergedPullRequests: (repo, base) => (repoOf(repo)?.pulls ?? []).filter((p) => p.state === 'merged' && p.base === base).map((p) => ({ number: p.number, url: p.url, headRefName: p.head, mergedAt: p.mergedAt ?? new Date().toISOString() })),
 
+    createIssue(repo, issue) {
+      fresh()
+      const at = (state.repos[repo] ??= { issues: [], pulls: [] })
+      const number = Math.max(0, ...at.issues.map((i) => i.number), ...at.pulls.map((p) => p.number)) + 1
+      at.issues.push({ number, title: issue.title, body: issue.body, state: 'open', labels: [...issue.labels], assignees: [issue.assignee], comments: [] })
+      changed(`create ${repo}#${number}: ${issue.title}`)
+      return { number, url: `https://github.test/${repo}/issues/${number}` }
+    },
+    updateIssue(repo, number, issue) {
+      fresh()
+      Object.assign(must(repo, number), { title: issue.title, body: issue.body })
+      changed(`edit ${repo}#${number}`)
+    },
+    linkSubIssue(parentRepo, parent, repo, number) {
+      // As on GitHub, a sub-issue has to be in its parent's repository.
+      if (parentRepo !== repo) return false
+      fresh()
+      must(repo, number).parent = `${parentRepo}#${parent}`
+      changed(`${repo}#${number} under ${parentRepo}#${parent}`)
+      return true
+    },
+    addBlocker(repo, number, blockerRepo, blocker) {
+      if (blockerRepo !== repo) return false
+      fresh()
+      const issue = must(repo, number)
+      issue.blockedBy = [...(issue.blockedBy ?? []), blocker]
+      changed(`${repo}#${number} blocked by #${blocker}`)
+      return true
+    },
     swapLabel(repo, number, remove, add) {
       const issue = must(repo, number)
       issue.labels = [...issue.labels.filter((l) => l !== remove && l !== add), add]
@@ -147,10 +179,14 @@ export function fakeGitHub(file: string): GitHub {
     async boardSnapshot(repo) {
       const now = (JSON.parse(readFileSync(file, 'utf8')) as FakeGitHubState).repos[repo] ?? { issues: [], pulls: [] }
       const at = '2026-01-01T00:00:00.000Z'
+      const parentOf = (i: FakeIssue) => {
+        const up = now.issues.find((x) => i.parent === `${repo}#${x.number}`)
+        return up ? { number: up.number, title: up.title, url: `https://github.test/${repo}/issues/${up.number}`, body: up.body, repository: { nameWithOwner: repo } } : null
+      }
       return {
         issues: now.issues.map((i) => ({
           number: i.number, title: i.title, state: i.state === 'open' ? ('OPEN' as const) : ('CLOSED' as const), url: `https://github.test/${repo}/issues/${i.number}`, createdAt: at, updatedAt: at, closedAt: i.state === 'open' ? null : at, body: i.body,
-          labels: { nodes: i.labels.map((name) => ({ name })) }, assignees: { nodes: i.assignees.map((login) => ({ login })) }, parent: null, subIssues: { totalCount: 0 },
+          labels: { nodes: i.labels.map((name) => ({ name })) }, assignees: { nodes: i.assignees.map((login) => ({ login })) }, parent: parentOf(i), subIssues: { totalCount: now.issues.filter((x) => x.parent === `${repo}#${i.number}`).length },
           blockedBy: { nodes: (i.blockedBy ?? []).map((n) => ({ number: n, state: now.issues.find((x) => x.number === n)?.state === 'open' ? 'OPEN' : 'CLOSED', repository: { nameWithOwner: repo } })) }
         })),
         prs: [...now.pulls].reverse().map((p) => ({ number: p.number, state: p.state === 'open' ? ('OPEN' as const) : p.state === 'merged' ? ('MERGED' as const) : ('CLOSED' as const), url: p.url, headRefName: p.head, createdAt: at, mergedAt: p.mergedAt ?? null, baseRefName: p.base, isDraft: p.draft, commits: { nodes: [] } }))

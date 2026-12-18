@@ -2,8 +2,10 @@
 // and a throwaway repo. Each test checks what a person would see afterwards:
 // the events in the log, and what was or was not done on GitHub.
 
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, expect, test } from 'bun:test'
-import { BASE, CONFIG, everyonePasses, makeFactory, readyTicket, type Factory } from './harness/factory.ts'
+import { BASE, CONFIG, everyonePasses, makeFactory, readyTicket, REPO_KEY, type Factory } from './harness/factory.ts'
 
 const READY = CONFIG.labels.ready
 const HAND_BACK = CONFIG.labels.handBack
@@ -168,4 +170,125 @@ test('why a ticket was left is recorded once, not again on every run', () => {
   expect(skipped).toHaveLength(1)
   expect(skipped[0]).toMatchObject({ issue: 1 })
   expect(skipped[0]!.detail).toBeTruthy()
+})
+
+test('a ticket that waits for something only you can do is left until you tick it off', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: everyonePasses() })
+  const file = join(factory.dir, 'home', 'state', 'chores.json')
+  const chore = { id: 'g1:C1', feature: 'Gift wrapping', text: 'Create the courier API key.', done: false, blocks: [{ repo: REPO_KEY, number: 1 }], at: '2026-01-01T00:00:00.000Z' }
+  mkdirSync(join(factory.dir, 'home', 'state'), { recursive: true })
+  writeFileSync(file, JSON.stringify([chore]))
+
+  const held = factory.run()
+  expect(held.output).toMatch(/skip #1 .*waits for you: Create the courier API key\./)
+  expect(factory.agents().runs).toEqual([])
+
+  writeFileSync(file, JSON.stringify([{ ...chore, done: true }]))
+  factory.run()
+  expect(factory.repo().pulls).toHaveLength(1)
+})
+
+test('a published spec is never built as one piece, and its ticket is built with the spec to read', () => {
+  factory = makeFactory({ issues: [readyTicket(1, { title: 'The spec' }), { ...readyTicket(2), parent: 'acme/demo#1' }], stages: everyonePasses() })
+
+  const out = factory.run()
+
+  expect(out.output).toMatch(/skip #1 .*a spec with 1 ticket under it/)
+  expect(factory.repo().pulls.map((p) => p.head)).toEqual(['agent/issue-2'])
+})
+
+test('sent work back, the developer and the reviewer each carry on in the session they had', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: { ...everyonePasses(), review: [{ verdict: 'changes', findings: 'The empty case is not handled.' }, { verdict: 'pass' }] } })
+
+  factory.run()
+
+  const runs = factory.agents().runs
+  const of = (name: string) => runs.find((r) => r.name === name)
+  // The first time round, nobody has a session to carry on from.
+  expect(of('build-1')?.resumed).toBeUndefined()
+  expect(of('review-1')?.resumed).toBeUndefined()
+  expect(of('build-1-r2')?.resumed).toBe('session-of-build-1')
+  expect(of('review-1-r2')?.resumed).toBe('session-of-review-1')
+})
+
+test('the workspace is set up while the manager plans, not after', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: everyonePasses() })
+
+  factory.run()
+
+  const mine = factory.events().filter((e) => e.issue === 1)
+  const at = (find: (e: (typeof mine)[number]) => boolean) => mine.findIndex(find)
+  expect(at((e) => e.kind === 'wait' && e.what === 'sandbox')).toBeGreaterThanOrEqual(0)
+  expect(at((e) => e.kind === 'wait' && e.what === 'sandbox')).toBeLessThan(at((e) => e.kind === 'planned'))
+})
+
+test('a run the board started does no housekeeping: merges and handed-back tickets are dealt with apart from it', () => {
+  factory = makeFactory({ issues: [readyTicket(1), { ...readyTicket(2), labels: [HAND_BACK] }], stages: everyonePasses() })
+
+  factory.run([], { KILN_TIDY: 'done' })
+
+  const waits = factory.events().filter((e) => e.kind === 'wait').map((e) => e.what)
+  expect(waits).not.toContain('merges')
+  expect(waits).not.toContain('handbacks')
+  expect(factory.events().some((e) => e.kind === 'assigned')).toBe(false)
+  expect(factory.repo().pulls).toHaveLength(1)
+
+  // The housekeeping run, which the board starts on its own, is where the manager decides on #2.
+  factory.run(['--sync'])
+  expect(factory.events().filter((e) => e.kind === 'assigned').map((e) => e.issue)).toEqual([2])
+})
+
+const workspace = (f: Factory, issue: number) => join(f.repoPath, '.sandcastle', 'worktrees', `agent-issue-${issue}`)
+
+test('a ticket prepared ahead starts with nothing to install and no question to the manager', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: everyonePasses() })
+
+  // The housekeeping run, which the board starts on its own, prepares the ticket.
+  factory.run(['--sync'])
+  expect(factory.agents().sandboxes).toEqual([expect.objectContaining({ branch: 'agent/issue-1', installed: true, reused: false })])
+  expect(factory.agents().asked).toBe(1)
+  expect(factory.agents().runs).toEqual([])
+  expect(existsSync(workspace(factory, 1))).toBe(true)
+
+  // Preparing again changes nothing.
+  factory.run(['--sync'])
+  expect(factory.agents().sandboxes).toHaveLength(1)
+  expect(factory.agents().asked).toBe(1)
+
+  const out = factory.run([], { KILN_TIDY: 'done' })
+  expect(factory.agents().sandboxes[1]).toMatchObject({ installed: false, reused: true })
+  expect(factory.agents().asked).toBe(1)
+  expect(factory.events().some((e) => e.kind === 'wait' && e.what === 'planning')).toBe(false)
+  expect(out.output).toContain('using the plan the manager made ahead')
+  expect(factory.repo().pulls).toHaveLength(1)
+})
+
+test('a plan made ahead is not used once the ticket has been rewritten', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: everyonePasses() })
+  factory.run(['--sync'])
+
+  const file = join(factory.dir, 'github.json')
+  const state = JSON.parse(readFileSync(file, 'utf8'))
+  state.repos['acme/demo'].issues[0].body += '\n\nAlso handle the empty basket.'
+  writeFileSync(file, JSON.stringify(state))
+
+  factory.run([], { KILN_TIDY: 'done' })
+  expect(factory.agents().asked).toBe(2)
+})
+
+test('a ticket keeps its workspace until it is merged or closed, and loses it then', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: everyonePasses() })
+  factory.run()
+  expect(existsSync(workspace(factory, 1))).toBe(true)
+
+  // Still open, with a pull request waiting: housekeeping leaves it.
+  factory.run(['--sync'])
+  expect(existsSync(workspace(factory, 1))).toBe(true)
+
+  const file = join(factory.dir, 'github.json')
+  const state = JSON.parse(readFileSync(file, 'utf8'))
+  state.repos['acme/demo'].issues[0].state = 'closed'
+  writeFileSync(file, JSON.stringify(state))
+  factory.run(['--sync'])
+  expect(existsSync(workspace(factory, 1))).toBe(false)
 })

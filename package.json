@@ -18,7 +18,9 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.352",
     "@dicebear/core": "11.2.0",
-    "@dicebear/styles": "11.2.0"
+    "@dicebear/styles": "11.2.0",
+    "zod": "4.6.7"
   }
 }

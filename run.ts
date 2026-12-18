@@ -25,12 +25,14 @@ import { claudeCode } from '@ai-hero/sandcastle'
 import { seatbelt } from '@ai-hero/sandcastle/sandboxes/seatbelt'
 import { allRepos, repos, trackerOn, config, MANAGER_TITLE, flow, flowProblems, HANDBACK_LABEL, HERE, MODEL, pack, packDir, promptPath, READY_LABEL, PRIORITY_LABEL, repoOrFail, type RepoConfig, type Stage } from './config.ts'
 import { KILN_HOME } from './home.ts'
-import { assignTicket, Desk, planTicket } from './manager.ts'
+import { assignTicket, Desk, planTicket, type TicketPlan } from './manager.ts'
+import { createHash } from 'node:crypto'
 import { agents } from './agents.ts'
 import { cardOf, updateTracker, type TrackerGoal } from './tracker.ts'
-import { beginRun, designReview, readEvents, record, recordStep, saidEnough, saveDesignReview, saySoFar, type FactoryEvent } from './state.ts'
+import { beginRun, designReview, readEvents, readSteps, record, recordStep, saidEnough, saveDesignReview, saySoFar, type FactoryEvent } from './state.ts'
 import { borrow, ensureUp, gatewayUp, holdAddress, liveFor, liveLogin, liveNote, restoreAll } from './live.ts'
 import { github as gh, type ApiIssue, type MergedPr } from './github.ts'
+import { choreBlocking } from './proposal.ts'
 
 const AGENT_KEYS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']
 
@@ -165,6 +167,88 @@ const branchFor = (issue: number) => `agent/issue-${issue}`
 
 const worktreeFor = (repo: RepoConfig, branch: string) => join(repo.path, '.sandcastle', 'worktrees', branch.replaceAll('/', '-'))
 
+// A ticket keeps its working copy, with the packages installed in it, until it is merged or closed. A note beside
+// it says what was installed, and whether the last thing done there ended properly ("resting"): a prepared ticket
+// and one whose design waits for an answer rest, a run that was stopped does not.
+interface Kept {
+  install: string
+  at: string
+  resting: boolean
+}
+const keptFile = (repo: RepoConfig, branch: string) => join(repo.path, '.sandcastle', 'kept', `${branch.replaceAll('/', '-')}.json`)
+function kept(repo: RepoConfig, branch: string): Kept | undefined {
+  try {
+    return existsSync(worktreeFor(repo, branch)) ? (JSON.parse(readFileSync(keptFile(repo, branch), 'utf8')) as Kept) : undefined
+  } catch {
+    return undefined
+  }
+}
+function keep(repo: RepoConfig, branch: string, note: Kept): void {
+  mkdirSync(dirname(keptFile(repo, branch)), { recursive: true })
+  writeFileSync(keptFile(repo, branch), JSON.stringify(note))
+}
+/** Mark whether the work in a kept working copy ended properly. Nothing to mark when none is kept. */
+function rest(repo: RepoConfig, branch: string, resting: boolean): void {
+  const note = kept(repo, branch)
+  if (note) keep(repo, branch, { ...note, resting })
+}
+
+/** The manager's plan for a ticket, made ahead of the click. Good only while the ticket reads the same. */
+const planFile = (repoKey: string, issue: number) => join(KILN_HOME, 'state', 'plans', repoKey, `${issue}.json`)
+const ticketMark = (title: string, body: string) => createHash('sha1').update(`${title}\n${body}`).digest('hex')
+const askForPlan = (repoKey: string, repo: RepoConfig, issue: Issue, parentSpec: string) =>
+  planTicket(issue.title, issue.body, parentSpec, flow.filter((s) => s.optional), flow.filter((s) => !s.optional).map((s) => s.role.toLowerCase()), Boolean(repo.browser) && liveFor(repoKey) && Boolean(liveLogin()))
+function plannedAhead(repoKey: string, issue: Issue): TicketPlan | undefined {
+  try {
+    const saved = JSON.parse(readFileSync(planFile(repoKey, issue.number), 'utf8')) as { mark: string; plan: TicketPlan }
+    return saved.mark === ticketMark(issue.title, issue.body) ? saved.plan : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Get the next ready tickets set up before anyone clicks: a workspace with the packages installed, and the manager's
+ * plan. As many as one run builds. A ticket already prepared is left alone.
+ */
+async function prepareAhead(repoKey: string, repo: RepoConfig, me: string): Promise<void> {
+  for (const issue of findWork(repo, me, undefined, false).ready.slice(0, config.team.ticketsPerRun)) {
+    const branch = branchFor(issue.number)
+    const on = ahead.get(issue.number)
+    const setup = repo.browser ? [repo.install, BROWSER_INSTALL].filter(Boolean).join(' && ') : repo.install
+    if (kept(repo, branch)?.install !== setup) {
+      // Only a ticket nobody has started: a branch that is there already belongs to a run.
+      if (tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path) !== undefined) continue
+      console.log(`  preparing #${issue.number} ${issue.title}: the workspace`)
+      const sandbox = await openSandbox(repo, branch, setup, on?.stackOn ? `origin/${on.stackOn.branch}` : `origin/${repo.baseBranch}`, true)
+      await sandbox.close()
+      rest(repo, branch, true)
+    }
+    if (!plannedAhead(repoKey, issue)) {
+      console.log(`  preparing #${issue.number} ${issue.title}: the manager's plan`)
+      const plan = await askForPlan(repoKey, repo, issue, ticketContext(repo, issue).parentSpec)
+      // A plan she could not be reached for is not kept: she is asked again when the ticket is built.
+      if (!plan.unreached) {
+        mkdirSync(dirname(planFile(repoKey, issue.number)), { recursive: true })
+        writeFileSync(planFile(repoKey, issue.number), JSON.stringify({ mark: ticketMark(issue.title, issue.body), plan }))
+      }
+    }
+  }
+}
+
+/** Clear the workspace of every ticket that is merged or closed: it is kept only while the ticket is open. */
+function clearKept(repo: RepoConfig): void {
+  const dir = join(repo.path, '.sandcastle', 'worktrees')
+  for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+    const number = /^agent-issue-(\d+)$/.exec(name)?.[1]
+    if (!number || gh.issueState(repo.github, number) === 'open') continue
+    console.log(`  clearing the workspace kept for #${number}, which is no longer open`)
+    tryRun('git', ['worktree', 'remove', '--force', join(dir, name)], repo.path)
+    rmSync(keptFile(repo, branchFor(Number(number))), { force: true })
+  }
+  tryRun('git', ['worktree', 'prune'], repo.path)
+}
+
 /**
  * A branch left by a run that was stopped before the agent committed anything:
  * it exists only locally and has no commits beyond the base branch.
@@ -250,6 +334,7 @@ function blockers(repo: RepoConfig, issue: ApiIssue, body: string, depth = 0): {
 }
 
 function discardLeftover(repo: RepoConfig, branch: string): void {
+  rmSync(keptFile(repo, branch), { force: true })
   tryRun('git', ['worktree', 'remove', '--force', worktreeFor(repo, branch)], repo.path)
   tryRun('git', ['worktree', 'prune'], repo.path)
   sh('git', ['branch', '-D', branch], repo.path)
@@ -347,6 +432,9 @@ function skipReason(repo: RepoConfig, me: string, issue: ApiIssue, body: string,
   // A drawn design is yours to approve before anything is built from it.
   const key = Object.keys(repos).find((k) => repos[k]!.github === repo.github)
   if (key && designReview(key, issue.number)?.state === 'waiting') return 'its design is waiting for you to approve it on the board'
+  // Something only you can do comes first: the ticket said so when it was cut.
+  const chore = key ? choreBlocking(key, issue.number) : undefined
+  if (chore) return `waits for you: ${chore.text}`
   // A spec is built through its tickets, never as one piece of work.
   const tickets = issue.sub_issues_summary?.total ?? 0
   if (tickets > 0) return `a spec with ${tickets} ticket${tickets === 1 ? '' : 's'} under it; the team builds the tickets, not the spec`
@@ -358,6 +446,8 @@ function skipReason(repo: RepoConfig, me: string, issue: ApiIssue, body: string,
   const branch = branchFor(issue.number)
   if (tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path) !== undefined) {
     if (!isLeftover(repo, branch, from)) return `local branch ${branch} already exists and has work on it`
+    // Prepared ahead, or waiting on a design answer: the empty branch is there on purpose.
+    if (kept(repo, branch)?.resting) return undefined
     if (!retry) return `a stopped run left an empty branch ${branch}; add --retry to discard it and start again`
     return undefined
   }
@@ -469,6 +559,11 @@ function syncMerged(repoKey: string, repo: RepoConfig, dryRun: boolean): void {
 // Working one ticket
 // ---------------------------------------------------------------------------
 
+/** What the install prints is kept in the working copy while it runs, so the board can show it as it goes. Never committed. */
+const INSTALL_FILES = ['.kiln-install.log', '.kiln-install.code']
+/** Run the install so that its output is also written to a file, and it still fails when the install fails. */
+const showing = (install: string) => (install.trim() ? `{ { ${install} ; } ; echo $? > ${INSTALL_FILES[1]} ; } 2>&1 | tee ${INSTALL_FILES[0]} ; [ "$(cat ${INSTALL_FILES[1]})" = 0 ]` : install)
+
 function ensureIgnored(repo: RepoConfig): void {
   // Sandcastle keeps its logs and working copies in <repo>/.sandcastle/.
   // Ignore it locally so the repo's git status stays clean.
@@ -476,7 +571,7 @@ function ensureIgnored(repo: RepoConfig): void {
   const file = exclude.startsWith('/') ? exclude : join(repo.path, exclude)
   const current = existsSync(file) ? readFileSync(file, 'utf8') : ''
   // Also what the repo's install writes into the working copy and must not be committed.
-  const missing = ['.sandcastle/', ...(repo.exclude ?? [])].filter((entry) => !current.split('\n').some((l) => l.trim().replace(/\/$/, '') === entry.replace(/\/$/, '')))
+  const missing = ['.sandcastle/', ...INSTALL_FILES, ...(repo.exclude ?? [])].filter((entry) => !current.split('\n').some((l) => l.trim().replace(/\/$/, '') === entry.replace(/\/$/, '')))
   if (missing.length) {
     mkdirSync(dirname(file), { recursive: true })
     appendFileSync(file, `${current.endsWith('\n') || current === '' ? '' : '\n'}${missing.join('\n')}\n`)
@@ -530,7 +625,9 @@ function browserNote(repo: RepoConfig): string {
   return existsSync(file) ? readFileSync(file, 'utf8').trim() : 'A headless browser is available through Playwright (Chromium). Never sign in or reach a real backend: stub every server call.'
 }
 
-function openSandbox(repo: RepoConfig, branch: string, install: string, baseRef = `origin/${repo.baseBranch}`) {
+async function openSandbox(repo: RepoConfig, branch: string, install: string, baseRef = `origin/${repo.baseBranch}`, keeping = false) {
+  // A working copy kept from before has its packages already: nothing is copied or installed again.
+  const ready = keeping && kept(repo, branch)?.install === install
   if (repo.browser) mkdirSync(BROWSERS, { recursive: true })
   if (repo.browser) mkdirSync(SCRATCH, { recursive: true })
   // Node looks upward for a package.json; one here stops it at a folder the sandbox lets it read.
@@ -539,8 +636,8 @@ function openSandbox(repo: RepoConfig, branch: string, install: string, baseRef 
   if (repo.browser) mkdirSync(DESIGNS, { recursive: true })
   if (repo.browser) ensurePlaywright()
   for (const m of repo.mounts ?? []) if (m.write) mkdirSync(m.path, { recursive: true })
-  const setup = repo.browser ? `export PLAYWRIGHT_BROWSERS_PATH='${BROWSERS}'; ${install}` : install
-  return agents.createSandbox({
+  const setup = repo.browser ? `export PLAYWRIGHT_BROWSERS_PATH='${BROWSERS}'; ${showing(install)}` : showing(install)
+  const sandbox = await agents.createSandbox({
     cwd: repo.path,
     branch,
     baseBranch: baseRef,
@@ -555,10 +652,12 @@ function openSandbox(repo: RepoConfig, branch: string, install: string, baseRef 
       // Chromium cannot start under the sandbox without these two.
       ...(repo.browser ? { machServices: { register: ['org.chromium.*'], lookup: ['org.chromium.Chromium.MachPortRendezvousServer.*'] } } : {})
     }),
-    copyToWorktree: [...repo.copyToWorktree],
+    copyToWorktree: ready ? [] : [...repo.copyToWorktree],
     timeouts: { copyToWorktreeMs: 300_000 },
-    hooks: { sandbox: { onSandboxReady: [{ command: setup, timeoutMs: 900_000 }] } }
-  })
+    ...(ready ? {} : { hooks: { sandbox: { onSandboxReady: [{ command: setup, timeoutMs: 900_000 }] } } })
+  }, keeping)
+  if (keeping) keep(repo, branch, { install, at: new Date().toISOString(), resting: false })
+  return sandbox
 }
 
 // Starts the sandbox on a throwaway branch and runs the repo's install and
@@ -627,6 +726,8 @@ function handBack(repo: RepoConfig, issue: Issue, why: string, logFile?: string)
 // same moment.
 const desks = new Map(flow.filter((s) => s.desk).map((s) => [s.id, new Desk(s.desk!)]))
 const gitDesk = new Desk(1)
+/** Past this many steps in a round, a role sent work back starts a new session and reads the notes. */
+const FRESH_AFTER_STEPS = config.team.freshAfterSteps ?? 150
 /** Which tickets are at each desk now, to say who a waiting ticket waits for. */
 const atDesk = new Map<string, Set<number>>()
 // Backends switched for agents are put back if the run is stopped.
@@ -680,9 +781,25 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   const review = again ? undefined : designReview(repoKey, issue.number)
   const designer = flow.slice(0, flow.findIndex((s) => s.kind === 'build')).find((s) => readFileSync(promptPath(s.prompt), 'utf8').includes('KILN_DESIGN_OUT'))
 
+  // The workspace is set up while the manager plans: neither waits for the other.
+  const setup = repo.browser ? [repo.install, BROWSER_INSTALL].filter(Boolean).join(' && ') : repo.install
+  const opening = slow(repoKey, 'sandbox', `Setting up the workspace${setup ? `: ${setup}` : ''}`, issue.number, () => gitDesk.use(async () => {
+    if (!again && !kept(repo, branch)?.resting && tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path) !== undefined) {
+      say('discarding the empty branch left by a stopped run')
+      discardLeftover(repo, branch)
+    }
+    if (kept(repo, branch)?.install === setup) say('using the workspace kept for this ticket: nothing to install')
+    return openSandbox(repo, branch, setup, baseRef, true)
+  }))
+  // If the plan fails first, this is not left as an unheard failure.
+  opening.catch(() => {})
+
   // The manager decides which optional stages this ticket needs.
   const optional = flow.filter((s) => s.optional)
-  const plan = await slow(repoKey, 'planning', 'The manager is deciding who works on this ticket.', issue.number, () => planTicket(issue.title, issue.body, parentSpec, optional, flow.filter((s) => !s.optional).map((s) => s.role.toLowerCase()), Boolean(repo.browser) && liveFor(repoKey) && Boolean(liveLogin())))
+  // A plan made ahead of the click is used as it is, so long as the ticket still reads the same.
+  const early = plannedAhead(repoKey, issue)
+  if (early) say('using the plan the manager made ahead')
+  const plan = early ?? (await slow(repoKey, 'planning', 'The manager is deciding who works on this ticket.', issue.number, () => askForPlan(repoKey, repo, issue, parentSpec)))
   if (plan.unreached) record({ repo: repoKey, kind: 'fallback', issue: issue.number, by: 'runner', detail: 'The manager could not be reached to plan this ticket.', did: 'The whole team was put on the ticket.', act: false })
   // Once a design is drawn the designer stays on the ticket, whatever the manager would plan today.
   // So does a stage the ticket was sent back to by name.
@@ -705,15 +822,10 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   say(`manager: ${teamLine}. ${plan.why}`)
   track(issue.card, 'in-progress', [`The Kiln team started on GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, `${MANAGER_TITLE}'s plan: ${teamLine}. ${plan.why}`])
 
-  const setup = repo.browser ? [repo.install, BROWSER_INSTALL].filter(Boolean).join(' && ') : repo.install
-  const sandbox = await slow(repoKey, 'sandbox', `Setting up the workspace${setup ? `: ${setup}` : ''}`, issue.number, () => gitDesk.use(async () => {
-    if (!again && tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path) !== undefined) {
-      say('discarding the empty branch left by a stopped run')
-      discardLeftover(repo, branch)
-    }
-    return openSandbox(repo, branch, setup, baseRef)
-  }))
+  const sandbox = await opening
 
+  /** Each role's last session on this ticket, to carry on from when work is sent back. */
+  const sessions = new Map<string, string>()
   /** Pull request sections by heading, filled from each stage's output tags. */
   const sections = new Map<string, string>()
   // Going again, a stage that does not work this time keeps what it wrote in the pull request the first time.
@@ -804,7 +916,20 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
           // Keeping steps must never stop the work.
         }
       }
-      const result = await sandbox.run({ name, logging: { type: 'file', path: `${logBase}-${name}.log`, onAgentStreamEvent: heard }, agent: claudeCode(MODEL, { env: { ...agentEnv, ...browserEnv(repo), ...(shotsDir ? { KILN_SHOTS: shotsDir } : {}), ...designEnv, ...more } }), promptFile: promptPath(s.prompt), promptArgs, maxIterations: 1 }).finally(() => saidEnough(repoKey, issue.number))
+      // Sent work back, a team member carries on in the session they had, so they remember what they did and why.
+      // A session that has grown long starts afresh from the notes instead.
+      const had = round > 1 ? sessions.get(s.id) : undefined
+      const long = had ? readSteps(repoKey, issue.number, s.id, round - 1).length > FRESH_AFTER_STEPS : false
+      const session = (resumeSession?: string) => sandbox.run({ name, logging: { type: 'file', path: `${logBase}-${name}.log`, onAgentStreamEvent: heard }, agent: claudeCode(MODEL, { env: { ...agentEnv, ...browserEnv(repo), ...(shotsDir ? { KILN_SHOTS: shotsDir } : {}), ...designEnv, ...more } }), promptFile: promptPath(s.prompt), promptArgs, maxIterations: 1, ...(resumeSession ? { resumeSession } : {}) })
+      const result = await (had && !long
+        ? session(had).catch((error: unknown) => {
+            record({ repo: repoKey, kind: 'fallback', issue: issue.number, by: 'runner', detail: `The ${role.toLowerCase()}'s earlier session could not be carried on: ${inShort(error instanceof Error ? error.message : String(error))}`, did: 'They started afresh from the notes.', act: false })
+            return session()
+          })
+        : session()
+      ).finally(() => saidEnough(repoKey, issue.number))
+      if (had && !long) say(`${role} carried on from their last session`)
+      if (result.sessionId) sessions.set(s.id, result.sessionId)
       if (draws && saveShots(designDir!, result.stdout, { from: branch, live: false, by: role }, false, 'frames')) say(`${role} drew the design`)
       // What the dashboard needs to show how the stage went.
       const outcome = s.kind === 'gate' ? verdictOf(result.stdout) : between(result.stdout, 'blocked') ? 'blocked' : 'done'
@@ -952,8 +1077,10 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     clean = checkOnly && commits === 0
   } finally {
     await sandbox.close()
-    // Nothing was committed, so the branch is empty: clear it, and the next run starts the ticket clean.
-    if (waiting || clean) try { discardLeftover(repo, branch) } catch { /* already gone */ }
+    // A design that waits for your answer keeps its workspace, so the redraw or the build starts without installing.
+    if (waiting) rest(repo, branch, true)
+    // A check that changed nothing leaves an empty branch: clear it, and the next run starts the ticket clean.
+    if (clean) try { discardLeftover(repo, branch) } catch { /* already gone */ }
   }
 
   // Checked, and nothing had to change: there is no code to put in a pull request, so the result is a written report.
@@ -1143,8 +1270,15 @@ if (!args.dryRun && !args.sync) {
   // Whatever way the run ends, the log says that it did.
   process.on('exit', (code) => record({ repo: args.repoKey, kind: 'ran', by: 'runner', verdict: code === 0 ? 'ok' : code === 130 ? 'stopped' : 'failed' }))
 }
-await slow(args.repoKey, 'merges', 'Catching up on pull requests merged since the last run.', undefined, () => syncMerged(args.repoKey, repo, args.dryRun))
+// Started from the board, a run does no housekeeping: the board has it done in the background when it sees the
+// change on GitHub, so the ticket you clicked never waits for it.
+const tidied = process.env.KILN_TIDY === 'done' && !args.sync
+if (!tidied) await slow(args.repoKey, 'merges', 'Catching up on pull requests merged since the last run.', undefined, () => syncMerged(args.repoKey, repo, args.dryRun))
 if (args.sync) {
+  // The other half of the housekeeping: the manager decides who does the tickets labelled for a person.
+  await assignWork(args.repoKey, repo, me, false)
+  clearKept(repo)
+  await prepareAhead(args.repoKey, repo, me)
   await Promise.all(trackerUpdates)
   process.exit(0)
 }
@@ -1239,7 +1373,7 @@ function findAgain(number: number): { issue: Issue; again: Again } {
 }
 const second = args.again ? findAgain(args.issue!) : undefined
 // The manager goes through the tickets labelled for a person first: what the team can do joins the queue.
-if (!second && args.issue === undefined) await slow(args.repoKey, 'handbacks', 'The manager is deciding who does the tickets labelled for a person.', undefined, () => assignWork(args.repoKey, repo, me, args.dryRun))
+if (!second && args.issue === undefined && !tidied) await slow(args.repoKey, 'handbacks', 'The manager is deciding who does the tickets labelled for a person.', undefined, () => assignWork(args.repoKey, repo, me, args.dryRun))
 const { ready, skipped } = second ? { ready: [second.issue], skipped: [] } : await slow(args.repoKey, 'finding', 'Finding the tickets that are ready.', undefined, () => findWork(repo, me, args.issue, args.retry))
 for (const s of skipped) console.log(`  skip #${s.number} ${s.title} (${s.reason})`)
 // Why a ticket was left is kept, once per reason: the same answer on every run would only fill the log.

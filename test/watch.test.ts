@@ -1,0 +1,90 @@
+// What the manager does when nobody asked: two repairs, once each, then the ticket is the person's.
+import { expect, test } from 'bun:test'
+import { decide, freshMemory, type Now } from '../watch.ts'
+import type { FactoryEvent } from '../state.ts'
+
+let n = 0
+const ev = (kind: FactoryEvent['kind'], more: Partial<FactoryEvent> = {}): FactoryEvent => ({ ts: '2026-12-18T10:00:00.000Z', n: ++n, repo: 'app', kind, pid: 1, by: 'runner', ...more })
+const now = (more: Partial<Now> = {}): Now => ({ at: new Date('2026-12-18T12:00:00.000Z'), idle: false, ready: [], waiting: [], remindAfterMs: 4 * 3600_000, ...more })
+/** A memory that has already had its first look, so what follows is news. */
+const awake = (mode: 'asked' | 'watch' | 'build' = 'watch') => Object.assign(freshMemory(), { mode, seen: n })
+
+test('what is already in the log when she starts watching is history: she does nothing about it', () => {
+  const m = freshMemory()
+  expect(decide([ev('failed', { issue: 12, detail: 'npm install failed' })], m, now())).toEqual([])
+})
+
+test('a failure that was not the work is tried again once, with the reason', () => {
+  const m = awake()
+  const steps = decide([ev('failed', { issue: 12, detail: 'Command failed (exit 1): npm install' })], m, now())
+  expect(steps).toEqual([{ do: 'retry', repo: 'app', issue: 12, why: 'Tried #12 again: it failed for a reason that was not the work (Command failed (exit 1): npm install).' }])
+})
+
+test('when the repair does not hold she stops, leaves the ticket with the person and says what she tried', () => {
+  const m = awake()
+  decide([ev('failed', { issue: 12, detail: 'fetch failed' })], m, now())
+  const steps = decide([ev('failed', { issue: 12, detail: 'fetch failed' })], m, now())
+  expect(steps.map((s) => s.do)).toEqual(['needs', 'notify'])
+  expect(m.needs['app#12']).toContain('failed again after I tried it again once')
+  // And never a third time.
+  expect(decide([ev('failed', { issue: 12, detail: 'fetch failed' })], m, now()).some((s) => s.do === 'retry')).toBe(false)
+})
+
+test('a failure that is the work itself is not tried again: it goes to the person', () => {
+  const m = awake()
+  const steps = decide([ev('failed', { issue: 12, detail: 'The tester found the total is wrong after 3 rounds' })], m, now())
+  expect(steps.map((s) => s.do)).toEqual(['needs', 'notify'])
+})
+
+test('a failure about the login or the usage limit is not tried again', () => {
+  const m = awake()
+  expect(decide([ev('failed', { issue: 12, detail: 'Command failed: 401 OAuth token is invalid' })], m, now())[0]!.do).toBe('needs')
+})
+
+test('a stuck agent is restarted once', () => {
+  const m = awake()
+  expect(decide([ev('stuck', { issue: 7, pid: 4242, detail: 'no step for 12 min' })], m, now())[0]).toMatchObject({ do: 'restart', issue: 7, pid: 4242 })
+  expect(decide([ev('stuck', { issue: 7, pid: 4243 })], m, now()).map((s) => s.do)).toEqual(['needs', 'notify'])
+})
+
+test('a ticket that reached a pull request may be repaired again later', () => {
+  const m = awake()
+  decide([ev('failed', { issue: 12, detail: 'fetch failed' })], m, now())
+  decide([ev('pr', { issue: 12 })], m, now())
+  expect(decide([ev('failed', { issue: 12, detail: 'fetch failed' })], m, now())[0]!.do).toBe('retry')
+})
+
+test('in "only when asked" she does nothing at all', () => {
+  const m = awake('asked')
+  expect(decide([ev('failed', { issue: 12, detail: 'npm install failed' }), ev('stuck', { issue: 7 })], m, now({ idle: true, ready: ['app'] }))).toEqual([])
+})
+
+test('she does not act on what she started herself failing to start', () => {
+  const m = awake()
+  expect(decide([ev('failed', { issue: 12, by: 'manager', detail: 'npm install failed' })], m, now())).toEqual([])
+})
+
+test('a hand-back and a fallback that needs the person are told; a fallback that does not is only noted', () => {
+  const m = awake()
+  const steps = decide([ev('handback', { issue: 3, detail: 'could not pass the tests' }), ev('fallback', { detail: 'The card was not updated.', did: 'The work went on.', act: false }), ev('fallback', { detail: 'No login.', did: 'Stopped.', act: true })], m, now())
+  expect(steps.map((s) => s.do)).toEqual(['notify', 'note', 'note', 'notify'])
+})
+
+test('something that has waited on the person past the set time is told once', () => {
+  const m = awake()
+  const waiting = [{ key: 'design app#9', since: '2026-12-18T07:00:00.000Z', text: 'the design for #9' }, { key: 'design app#10', since: '2026-12-18T11:30:00.000Z', text: 'the design for #10' }]
+  expect(decide([], m, now({ waiting }))).toEqual([{ do: 'notify', text: 'Still waiting for you: the design for #9' }])
+  expect(decide([], m, now({ waiting }))).toEqual([])
+})
+
+test('in "keep building" she starts the next ready ticket when nothing is going, up to the day\'s limit, then says so once', () => {
+  const m = Object.assign(awake('build'), { dailyStarts: 2 })
+  const idle = now({ idle: true, ready: ['app'] })
+  expect(decide([], m, now({ idle: false, ready: ['app'] }))).toEqual([])
+  expect(decide([], m, idle)[0]).toMatchObject({ do: 'start', repo: 'app' })
+  expect(decide([], m, idle)[0]).toMatchObject({ do: 'start' })
+  expect(decide([], m, idle).map((s) => s.do)).toEqual(['notify'])
+  expect(decide([], m, idle)).toEqual([])
+  // In "watch" she never starts work on her own.
+  expect(decide([], awake('watch'), idle)).toEqual([])
+})

@@ -71,7 +71,7 @@ export interface Factory {
   dir: string
   env: Record<string, string | undefined>
   /** Start the runner with these arguments and wait for it to end. */
-  run(args?: string[]): RunResult
+  run(args?: string[], more?: Record<string, string>): RunResult
   /** The stand-in GitHub as it is now. */
   github(): FakeGitHubState
   /** The test repo on the stand-in GitHub. */
@@ -151,8 +151,8 @@ export function makeFactory(setup: { issues: FakeIssue[]; stages?: AgentScript['
     repoPath,
     dir,
     env,
-    run(args = []) {
-      const done = spawnSync(process.execPath, [ENTRY, REPO_KEY, ...args], { cwd: dir, env, encoding: 'utf8', timeout: 60_000 })
+    run(args = [], more = {}) {
+      const done = spawnSync(process.execPath, [ENTRY, REPO_KEY, ...args], { cwd: dir, env: { ...env, ...more }, encoding: 'utf8', timeout: 60_000 })
       const output = `${done.stdout ?? ''}${done.stderr ?? ''}`
       // Checked after every run, so a call site that slipped past the stand-ins fails the test that found it.
       if (existsSync(realCalls)) throw new Error(`The runner started a real command line tool:\n${readFileSync(realCalls, 'utf8')}\n${output}`)

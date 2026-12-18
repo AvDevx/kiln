@@ -68,6 +68,8 @@ export interface FactoryEvent {
   ms?: number
   /** For 'staged' at a gate: pass, changes or none. At other stages: done or blocked. */
   verdict?: string
+  /** For 'action' by the manager: nobody asked her to. */
+  unasked?: boolean
   /** For 'staged': how full the agent's session got, as the sandbox reports it (for example "40k"). */
   context?: string
   /** For 'staged': commits the stage made. */

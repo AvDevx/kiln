@@ -7,28 +7,32 @@
 
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { timingSafeEqual } from 'node:crypto'
-import { CONTROL_KEY } from './controlkey.ts'
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, watch, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { cardOf, toolsLimited } from './tracker.ts'
-import { allRepos, tracker, flow, live, loadRepos, LOCAL_FILE, localRepos, HERE, pack, promptPath, repos, config, type Need, type RepoConfig } from './config.ts'
+import { allRepos, READY_LABEL, tracker, flow, live, loadRepos, LOCAL_FILE, localRepos, HERE, pack, promptPath, repos, config, type Need, type RepoConfig } from './config.ts'
 import { KILN_HOME } from './home.ts'
 import { liveLogin, saveLogin } from './live.ts'
 import { faceSvg, tileOf } from './faces.ts'
-import { clearOldSteps, designReview, eventsSize, isAlive, lastStep, readEvents, readSteps, record, saveDesignReview, saying, STATE_FILES, type FactoryEvent } from './state.ts'
+import { clearOldSteps, masked, designReview, eventsSize, isAlive, lastStep, readEvents, readSteps, record, saveDesignReview, saying, STATE_FILES, type FactoryEvent } from './state.ts'
 import { statusOf, type Facts, type Status } from './status.ts'
 import { docsWaiting, inspectFolder, jobFor, openDocsPr, setUp } from './onboard.ts'
 import { github as gh, type GqlIssue, type GqlPr } from './github.ts'
-import { closeGrill, getGrill, listGrills, loadGrills, onGrillChange, openChat, replyGrill, startGrill, stopGrill } from './grill.ts'
+import { answerAsk, useBoard, closeGrill, editProposal, getGrill, listGrills, loadGrills, onGrillChange, openChat, publishProposal, replyGrill, startGrill, stopGrill } from './grill.ts'
+import { choreBlocking, chores, setChore } from './proposal.ts'
+import { canStart, dequeue, enqueue, queued, toFront, type Queued } from './queue.ts'
+import type { Board } from './controls.ts'
+import { decide, freshMemory, MODES, type Memory, type Mode } from './watch.ts'
 
 const PORT = Number(process.env.KILN_BOARD_PORT ?? 4180)
 const run = promisify(execFile)
 
 // How long a finished feature stays on the board.
 const KEEP_DONE_DAYS = 7
+const PAGES = ['floor', 'team', 'insights', 'runs', 'repos', 'settings']
 
 /** 'grilling', 'tickets', one id per stage of the configured flow, 'your-review' or 'merged'. */
 export type Station = string
@@ -85,6 +89,8 @@ interface Ticket {
   repo?: string
   /** Labelled to go to the front of the queue. */
   priority?: boolean
+  /** Got ready before anyone clicked: its workspace is installed and the manager's plan is made. */
+  prepared?: boolean
   /** Open tickets this one is blocked by, as owner/name#number. */
   waits?: string[]
   /** Its open pull request is one the team passed, not a draft handed back. */
@@ -554,6 +560,63 @@ function restoreRole(id: string): string | undefined {
 
 const lines = (v: unknown) => (Array.isArray(v) ? v : String(v ?? '').split('\n')).map((x) => String(x).trim()).filter(Boolean)
 
+// ---------------------------------------------------------------------------
+// Kept workspaces. A ticket keeps its working copy, with packages installed,
+// until it is merged or closed. That costs disk, so the Repos page shows how
+// much and can clear it.
+// ---------------------------------------------------------------------------
+
+const keptDir = (path: string) => join(path, '.sandcastle', 'worktrees')
+const keptNames = (path: string) => (existsSync(keptDir(path)) ? readdirSync(keptDir(path)).filter((n) => /^agent-issue-\d+$/.test(n)) : [])
+const keptSizes = new Map<string, { at: number; mb?: number }>()
+/** How much disk a repo's kept workspaces use, measured in the background at most once a minute. Undefined until measured. */
+function keptMb(key: string, path: string): number | undefined {
+  const had = keptSizes.get(key)
+  if (!had || Date.now() - had.at > 60_000) {
+    keptSizes.set(key, { at: Date.now(), mb: had?.mb })
+    execFile('du', ['-sk', keptDir(path)], { timeout: 60_000 }, (error, out) => {
+      const kb = Number(String(out).split(/\s/)[0])
+      if (!error && Number.isFinite(kb)) keptSizes.set(key, { at: Date.now(), mb: Math.round(kb / 1024) })
+    })
+  }
+  return had?.mb
+}
+/** A ticket that was got ready before anyone clicked: workspace installed and the manager's plan made. */
+function isPrepared(key: string, number: number): boolean {
+  const path = repos[key]?.path
+  if (!path || !existsSync(join(keptDir(path), `agent-issue-${number}`)) || !existsSync(join(KILN_HOME, 'state', 'plans', key, `${number}.json`))) return false
+  try {
+    return (JSON.parse(readFileSync(join(path, '.sandcastle', 'kept', `agent-issue-${number}.json`), 'utf8')) as { resting?: boolean }).resting === true
+  } catch {
+    return false
+  }
+}
+/** Remove a repo's kept workspaces. Branches and their commits stay; the next run of a ticket installs again. */
+function clearKept(key: string): { error: string } | { cleared: number } {
+  const repo = repos[key]
+  if (!repo) return { error: `Unknown repo "${key}".` }
+  const busy = busyRepos()
+  if (busy.everything || busy.repos.has(key)) return { error: 'A run is going in this repo and is using a workspace. Clear them when it has ended.' }
+  const names = keptNames(repo.path)
+  for (const name of names) {
+    try {
+      execFileSync('git', ['worktree', 'remove', '--force', join(keptDir(repo.path), name)], { cwd: repo.path, stdio: 'ignore' })
+    } catch {
+      // Git no longer knows it: the folder is what takes the space.
+      rmSync(join(keptDir(repo.path), name), { recursive: true, force: true })
+    }
+    rmSync(join(repo.path, '.sandcastle', 'kept', `${name}.json`), { force: true })
+  }
+  try {
+    execFileSync('git', ['worktree', 'prune'], { cwd: repo.path, stdio: 'ignore' })
+  } catch {
+    // Nothing to prune.
+  }
+  keptSizes.delete(key)
+  record({ repo: key, kind: 'action', by: 'person', detail: `cleared ${names.length} kept workspace${names.length === 1 ? '' : 's'}` })
+  return { cleared: names.length }
+}
+
 function repoList(): object {
   return {
     file: relative(HERE, LOCAL_FILE),
@@ -571,6 +634,7 @@ function repoList(): object {
       removable: key in localRepos && !(key in (config.repos ?? {})),
       ready: key in repos,
       checkout: Boolean(r.path) && existsSync(join(r.path!, '.git')),
+      kept: r.path ? { count: keptNames(r.path).length, mb: keptNames(r.path).length ? keptMb(key, r.path) : 0 } : { count: 0, mb: 0 },
       // The automatic setup, while it runs and after: one entry per step.
       setup: jobFor(key)
     }))
@@ -843,7 +907,23 @@ function restingStatus(t: Ticket, last: FactoryEvent | undefined): Status {
 }
 
 /** Give every ticket its status, and note in the log the first time an agent is seen quiet or stuck. */
+/** True while some ticket's packages are being installed: the page is then told to look again every two seconds. */
+let installing = false
+/** The latest line the install has printed in a ticket's workspace, with known secrets hidden. */
+function installLine(repo: string, number: number): string | undefined {
+  const path = repos[repo]?.path
+  if (!path) return undefined
+  try {
+    const text = readFileSync(join(keptDir(path), `agent-issue-${number}`, '.kiln-install.log'), 'utf8').slice(-2000)
+    const line = text.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).at(-1)
+    return line ? masked(line).slice(0, 160) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function giveStatuses(all: FactoryEvent[], features: Feature[]): void {
+  installing = false
   const byTicket = new Map<string, FactoryEvent[]>()
   for (const e of all) {
     if (e.issue === undefined) continue
@@ -858,6 +938,12 @@ function giveStatuses(all: FactoryEvent[], features: Feature[]): void {
       const last = mine.findLast((e) => !LIVE_ONLY.has(e.kind) || e.kind === 'wait' || e.kind === 'waited')
       const live = last && IN_HAND.has(last.kind) && isAlive(last.pid) && t.stage !== 'merged' && t.stage !== 'closed' ? statusOf(mine, now) : undefined
       t.status = live ? { ...live, live: true } : restingStatus(t, last)
+      // While the workspace is being set up, the card shows what the install is printing.
+      if (live && last?.kind === 'wait' && last.what === 'sandbox') {
+        installing = true
+        const line = installLine(repo, t.number)
+        if (line) t.status.step = line
+      }
       if (!live || !last || last.kind !== 'stage') continue
       // Stuck and quiet are events too, written once each per stage.
       for (const mark of ['quiet', 'stuck'] as const) {
@@ -937,6 +1023,8 @@ interface NextStep {
   /** A link to open, or a board action: 'runall' or 'newfeature'. */
   href?: string
   act?: string
+  /** One of the person's own chores: the button ticks it off. */
+  chore?: string
   label?: string
 }
 
@@ -950,8 +1038,17 @@ function nextSteps(features: Feature[], running: number): NextStep[] {
   const short = (text: string, most = 160) => (text.length > most ? `${text.slice(0, most - 1).trimEnd()}…` : text)
   const first = (note?: string) => short((note ?? '').replace(/\s+/g, ' ').split(/(?<=[.!?])\s/)[0] ?? '')
 
+  // 0. What the manager tried to fix, could not, and left here.
+  for (const [key, why] of Object.entries(remembered().needs)) steps.push({ text: why, href: `#ticket/${encodeURIComponent(key.split('#')[0]!)}/${key.split('#')[1]}`, label: 'Open' })
+
   // 1. The team is waiting on an answer: nothing moves on that feature until it comes.
-  for (const f of features) if (f.grill && f.note?.startsWith('Your move')) steps.push({ text: `Answer the questions on "${short(f.title, 70)}". The feature cannot be written up until you do.`, href: `#grill/${f.grill}`, label: 'Answer' })
+  for (const f of features) {
+    if (!f.grill || !f.note?.startsWith('Your move')) continue
+    if (f.note.startsWith('Your move: tickets')) steps.push({ text: `The tickets for "${short(f.title, 70)}" are proposed. Look them over, change what you wish, and publish. Nothing is on GitHub until you do.`, href: `#grill/${f.grill}`, label: 'Look them over' })
+    else steps.push({ text: `Answer the questions on "${short(f.title, 70)}". The feature cannot be written up until you do.`, href: `#grill/${f.grill}`, label: 'Answer' })
+  }
+  // What only the person can do, and the tickets held back until they have.
+  for (const c of chores()) if (!c.done) steps.push({ text: `Only you can do this, for "${short(c.feature, 50)}": ${short(c.text, 200)}${c.blocks.length ? ` ${c.blocks.map((b) => `#${b.number}`).join(', ')} wait${c.blocks.length === 1 ? 's' : ''} for it.` : ''}`, chore: c.id, label: 'I have done it' })
   // 2. Work that died partway.
   for (const { t } of all) if (t.stage === 'stopped') steps.push({ text: `The run on #${t.number} stopped partway. ${first(t.note)} Start a run on it with "discard and restart" ticked.`, href: t.url, label: `Open #${t.number}` })
   // 3. Designs to approve, then tickets the team handed back.
@@ -1000,6 +1097,7 @@ async function snapshot(): Promise<string> {
     }
   }
   catchUpOnMerges(features, events)
+  const waiting = queued()
   // A ticket waits for its blocker to be built, not merged: once the team has passed the blocker and opened its
   // pull request, the runner builds the next ticket on top of that work. So such a ticket is ready, not blocked.
   const everyTicket = new Map<string, Ticket>(features.flatMap((f) => f.tickets.map((t) => [`${repos[t.repo ?? f.repo]?.github}#${t.number}`, t] as const)))
@@ -1024,6 +1122,14 @@ async function snapshot(): Promise<string> {
         t.note = `The design is drawn${t.designReview.round > 1 ? ' again, with the changes you asked for' : ''}. Approve it or ask for changes. Nothing is built until you do.`
       }
       t.station = stationOf([t])
+    }
+    // Something only the person can do comes first. The runner holds the ticket too, so the board must say why.
+    for (const t of f.tickets) {
+      const chore = t.stage === 'queued' || t.stage === 'blocked' ? choreBlocking(t.repo ?? f.repo, t.number) : undefined
+      if (chore) Object.assign(t, { stage: 'blocked', note: `Waits for you: ${chore.text}` })
+      // Asked for while a run was going: it has a place in the queue, and the card says so.
+      if (t.stage === 'queued' && isPrepared(t.repo ?? f.repo, t.number)) t.prepared = true
+      if (!chore && waiting.some((q) => q.repo === (t.repo ?? f.repo) && Number(q.body.issue) === t.number)) t.note = `In the queue: it starts when the run going in ${t.repo ?? f.repo} ends.`
     }
     if (f.tickets.length) f.station = stationOf(f.tickets)
   }
@@ -1058,7 +1164,7 @@ async function snapshot(): Promise<string> {
   for (const g of listGrills()) {
     if (g.status === 'done' || g.about) continue
     const asks = g.turns.at(-1)?.questions?.length ?? 0
-    const note = g.status === 'working' ? `Working: ${g.activity ?? 'thinking'}` : g.status === 'failed' ? `Stopped: ${g.error ?? 'the last turn failed'}` : asks ? `Your move: ${asks} question${asks === 1 ? '' : 's'} to answer` : 'Your move'
+    const note = g.status === 'working' ? `Working: ${g.activity ?? 'thinking'}` : g.status === 'failed' ? `Stopped: ${g.error ?? 'the last turn failed'}` : asks ? `Your move: ${asks} question${asks === 1 ? '' : 's'} to answer` : g.proposal && !g.published ? `Your move: tickets to look over and publish (${g.proposal.tickets.length})` : 'Your move'
     features.push({ id: `grill:${g.id}`, grill: g.id, repo: g.repo ?? 'several repos', title: g.card, card: /^[A-Z][A-Z0-9]*-\d+$/.test(g.card) ? g.card : undefined, station: 'grilling', note, tickets: [], updated: g.updated })
   }
   features.sort((a, b) => b.updated.localeCompare(a.updated))
@@ -1066,7 +1172,7 @@ async function snapshot(): Promise<string> {
   giveStatuses(all, features)
   const team = roster(events, features, runsNow().length > 0)
   giveSteps(team, features)
-  const body = JSON.stringify({ happening: happening(all, team), lastEvent: all.length, next: nextSteps(features, busyNow), runsNow: runsNow(), ticketsPerRun: config.team.ticketsPerRun, generatedAt: new Date().toISOString(), me, repos: Object.keys(repos), features, team, managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
+  const body = JSON.stringify({ manager: managerNow(all), happening: happening(all, team), lastEvent: all.length, next: nextSteps(features, busyNow), runsNow: runsNow(), ticketsPerRun: config.team.ticketsPerRun, generatedAt: new Date().toISOString(), me, forYou: chores(), queue: queued().map((q) => ({ id: q.id, what: q.what, at: q.at })), repos: Object.keys(repos), features, team, managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
   // Turned away for asking too often: keep what was last read on screen and leave GitHub alone for a minute.
   if (errors.some((e) => /limiting requests/.test(e))) {
     quietUntil = Date.now() + 60_000
@@ -1138,13 +1244,33 @@ const caughtUp = new Map<string, number>()
  * A pull request merged into another ticket's branch is not on the base branch yet, and the runner records
  * nothing for it: counting it as news would start a run every ten minutes that finds nothing to do.
  */
+const askedAbout = new Set<string>()
 function catchUpOnMerges(features: Feature[], events: FactoryEvent[]): void {
   const recorded = new Set(events.filter((e) => e.kind === 'merged').map((e) => `${e.repo}#${e.issue}`))
+  const judged = new Set(events.filter((e) => ['assigned', 'handback', 'pr', 'design', 'report'].includes(e.kind)).map((e) => `${e.repo}#${e.issue}`))
   const news = new Set<string>()
+  const asking = new Map<string, string[]>()
+  const readyIn = new Map<string, number>()
   for (const f of features) {
     for (const t of f.tickets) {
       const key = t.repo ?? f.repo
       if (t.stage === 'merged' && t.pr?.merged && Date.now() - Date.parse(t.pr.merged) < 14 * 86_400_000 && !recorded.has(`${key}#${t.number}`) && !t.pr.into) news.add(key)
+      // A ready ticket that is not prepared yet: its workspace and plan are made in the background, once.
+      if (t.stage === 'queued' && (readyIn.get(key) ?? 0) < config.team.ticketsPerRun) {
+        readyIn.set(key, (readyIn.get(key) ?? 0) + 1)
+        if (!isPrepared(key, t.number) && !askedAbout.has(`prepare ${key}#${t.number}`)) {
+          asking.set(key, [...(asking.get(key) ?? []), `prepare ${key}#${t.number}`])
+          news.add(key)
+          caughtUp.delete(key)
+        }
+      }
+      // A ticket labelled for a person that the manager has not looked at yet: she decides who does it, in the background.
+      // Asked once per ticket while the board is up: one she may not judge (not yours, say) is not asked about for ever.
+      if (t.stage === 'needs-you' && !t.pr && t.designReview?.state !== 'waiting' && !judged.has(`${key}#${t.number}`) && !askedAbout.has(`${key}#${t.number}`)) {
+        asking.set(key, [...(asking.get(key) ?? []), `${key}#${t.number}`])
+        news.add(key)
+        caughtUp.delete(key)
+      }
     }
   }
   if (!news.size) return
@@ -1153,19 +1279,32 @@ function catchUpOnMerges(features: Feature[], events: FactoryEvent[]): void {
     if (!repos[key] || Date.now() - (caughtUp.get(key) ?? 0) < 600_000) continue
     // Two runs in one repo would fight over it; the run that is going catches up on merges itself next time.
     if (running.some((r) => r.what.startsWith('every repo') || r.what.startsWith(`${key}:`))) continue
+    // Housekeeping never goes ahead of something the person asked for.
+    if (queued().some((q) => !q.repo || q.repo === key)) continue
     caughtUp.set(key, Date.now())
+    for (const ticket of asking.get(key) ?? []) askedAbout.add(ticket)
     mkdirSync(RUNS_DIR, { recursive: true })
     const stamp = `${new Date().toISOString().replace(/[:.]/g, '-')}-${key}`
     const log = join(RUNS_DIR, `${stamp}.log`)
     const out = openSync(log, 'a')
-    const child = spawn(join(HERE, 'node_modules', '.bin', 'tsx'), [join(HERE, 'run.ts'), key, '--sync'], { cwd: HERE, detached: true, stdio: ['ignore', out, out], env: { ...process.env, KILN_STARTED_BY: 'the board, after a merge' } })
+    const child = spawn(RUNNER[0]!, [...RUNNER.slice(1), key, '--sync'], { cwd: HERE, detached: true, stdio: ['ignore', out, out], env: { ...process.env, KILN_STARTED_BY: 'the board, on its own' } })
     closeSync(out)
     child.unref()
-    if (child.pid) writeFileSync(join(RUNS_DIR, `${stamp}.json`), JSON.stringify({ pid: child.pid, at: new Date().toISOString(), what: `${key}: recording what you merged`, log } satisfies StartedRun))
+    if (child.pid) writeFileSync(join(RUNS_DIR, `${stamp}.json`), JSON.stringify({ pid: child.pid, at: new Date().toISOString(), what: `${key}: housekeeping (merges, handed-back tickets, preparing the next tickets)`, log } satisfies StartedRun))
   }
 }
 
-function startRun(body: Record<string, unknown>): { error: string } | StartedRun {
+/** How the runner is started. Only the practice board (test/harness) sets the stand-in, to run its scripted agents. */
+const RUNNER: string[] = process.env.KILN_RUNNER_STAND_IN ? (JSON.parse(process.env.KILN_RUNNER_STAND_IN) as string[]) : [join(HERE, 'node_modules', '.bin', 'tsx'), join(HERE, 'run.ts')]
+
+/** Which repos have a run going now. */
+function busyRepos(): { everything: boolean; repos: Set<string> } {
+  const going = runsNow()
+  return { everything: going.some((r) => r.what.startsWith('every repo')), repos: new Set(going.flatMap((r) => (r.what.startsWith('every repo') ? [] : [r.what.split(':')[0]!]))) }
+}
+
+/** Start a run, or put it in the queue when a run is already going in that repo. `turn` is set when its turn in the queue has come. */
+function startRun(body: Record<string, unknown>, turn = false): { error: string } | StartedRun | { queued: Queued; behind: string; already: boolean } {
   const repo = String(body.repo ?? '')
   if (repo && !repos[repo]) return { error: `Unknown repo "${repo}".` }
   const whole = (v: unknown, most: number) => (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= most ? Number(v) : undefined)
@@ -1173,9 +1312,6 @@ function startRun(body: Record<string, unknown>): { error: string } | StartedRun
   const issue = body.issue === undefined || body.issue === '' ? undefined : whole(body.issue, 10_000_000)
   if (body.max !== undefined && body.max !== '' && !max) return { error: 'The number of tickets must be a whole number from 1 to 50.' }
   if (issue && !repo) return { error: 'Name the repo to build one ticket.' }
-  // Two runs in one repo would fight over its branches and working copies.
-  const busy = runsNow().find((r) => !repo || r.what.startsWith('every repo') || r.what.startsWith(`${repo}:`))
-  if (busy) return { error: `A run is already going (${busy.what}). Wait for it, or stop it first.` }
   const again = body.again === true && Boolean(issue)
   // Sent back to one role by name, with what to do in the manager's words.
   const back = again && body.from !== undefined && body.from !== '' ? flow.slice(flow.findIndex((f) => f.kind === 'build')).find((f) => f.id === String(body.from).toLowerCase() || f.role.toLowerCase() === String(body.from).toLowerCase()) : undefined
@@ -1186,21 +1322,63 @@ function startRun(body: Record<string, unknown>): { error: string } | StartedRun
   if (show && !repos[repo]?.browser) return { error: `${repo} is not set up with a browser, so there is no screen to show.` }
   const everything = body.everything === true && !repo && !issue
   const args = everything ? ['--everything'] : [...(repo ? [repo] : []), ...(max ? ['--max', String(max)] : []), ...(issue ? ['--issue', String(issue)] : []), ...(again ? ['--again'] : []), ...(back ? ['--from', back.id] : []), ...(show ? ['--show'] : []), ...(!show && body.retry === true ? ['--retry'] : [])]
+  const what = everything ? 'every repo, until nothing is left' : `${repo ? `${repo}: ` : 'every repo, '}${issue ? `ticket #${issue}${show ? ', screenshots' : back ? `, back to the ${back.role.toLowerCase()}` : again ? ', second try' : ''}` : `up to ${max ?? config.team.ticketsPerRun} tickets${repo ? '' : ' each'}`}`
+  // Two runs in one repo would fight over its branches and working copies. So a click during a run is not refused:
+  // it waits its turn, behind the run that is going and anything asked for before it.
+  const inTheWay = () => runsNow().find((r) => !repo || r.what.startsWith('every repo') || r.what.startsWith(`${repo}:`))
+  let busy = inTheWay()
+  // Housekeeping gives way to anything that was asked for: it is stopped, and done again later.
+  let interrupted = false
+  while (busy?.what.includes(': housekeeping')) {
+    try {
+      process.kill(busy.pid, 'SIGINT')
+    } catch {
+      // It had just ended.
+    }
+    for (let i = 0; i < 30 && isAlive(busy.pid); i++) execFileSync('sleep', ['0.1'])
+    if (isAlive(busy.pid)) break
+    interrupted = true
+    caughtUp.delete(busy.what.split(':')[0]!)
+    busy = inTheWay()
+  }
+  // What it was in the middle of preparing may be half made: the run starts that ticket clean.
+  if (interrupted && !show && !everything && !args.includes('--retry')) args.push('--retry')
+  const ahead = queued().find((q) => !q.repo || !repo || q.repo === repo)
+  if (busy || (ahead && !turn)) {
+    const behind = busy?.what ?? ahead!.what
+    const added = enqueue({ repo, what, body })
+    if (!added.already) record({ repo: repo || '*', kind: 'action', by: by ? 'manager' : 'person', ...(issue ? { issue } : {}), detail: `put a run in the queue (${what}), behind ${behind}` })
+    forget()
+    return { queued: added.item, behind, already: added.already }
+  }
   mkdirSync(RUNS_DIR, { recursive: true })
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const log = join(RUNS_DIR, `${stamp}.log`)
   const out = openSync(log, 'a')
   // Its own process group, so it carries on when the board is restarted.
-  const child = spawn(join(HERE, 'node_modules', '.bin', 'tsx'), [join(HERE, 'run.ts'), ...args], { cwd: HERE, detached: true, stdio: ['ignore', out, out], env: { ...process.env, KILN_SAY: say, KILN_STARTED_BY: by ?? (everything ? 'Run everything' : again ? 'Try again on the board' : 'a run from the board') } })
+  const child = spawn(RUNNER[0]!, [...RUNNER.slice(1), ...args], { cwd: HERE, detached: true, stdio: ['ignore', out, out], env: { ...process.env, KILN_TIDY: 'done', KILN_SAY: say, KILN_STARTED_BY: by ?? (everything ? 'Run everything' : again ? 'Try again on the board' : 'a run from the board') } })
   closeSync(out)
   child.unref()
   if (!child.pid) return { error: 'The run could not be started.' }
-  const run: StartedRun = { pid: child.pid, at: new Date().toISOString(), what: everything ? 'every repo, until nothing is left' : `${repo ? `${repo}: ` : 'every repo, '}${issue ? `ticket #${issue}${show ? ', screenshots' : back ? `, back to the ${back.role.toLowerCase()}` : again ? ', second try' : ''}` : `up to ${max ?? config.team.ticketsPerRun} tickets${repo ? '' : ' each'}`}`, log }
+  const run: StartedRun = { pid: child.pid, at: new Date().toISOString(), what, log }
   writeFileSync(join(RUNS_DIR, `${stamp}.json`), JSON.stringify(run))
   // Written before the run has done anything, so the click shows on the board at once.
-  record({ repo: repo || '*', kind: 'action', by: by ? 'manager' : 'person', ...(issue ? { issue } : {}), detail: `started a run (${run.what})` })
+  record({ repo: repo || '*', kind: 'action', by: turn ? 'runner' : by ? 'manager' : 'person', ...(issue ? { issue } : {}), detail: turn ? `started the next run in the queue (${run.what})` : `started a run (${run.what})` })
   forget()
   return run
+}
+
+/** Start whatever in the queue can start now. Called when a run ends, and every few seconds in case that was missed. */
+function drainQueue(): void {
+  const list = queued()
+  if (!list.length) return
+  for (const q of canStart(list, busyRepos())) {
+    dequeue(q.id)
+    const out = startRun(q.body, true)
+    // What it waited for is gone, and it still cannot start: say so, never drop it silently.
+    if ('error' in out) record({ repo: q.repo || '*', kind: 'fallback', by: 'runner', detail: `The queued run (${q.what}) could not be started: ${out.error}`, did: 'It was taken out of the queue.', act: true })
+  }
+  forget()
 }
 
 /** Stop a run this board started. The runner puts borrowed services back and leaves branches as they are. */
@@ -1217,34 +1395,64 @@ function answerDesign(key: string, number: number, action: unknown, said: string
   forget()
   // The answer is saved either way. If another run is going in this repo, the next run picks the ticket up.
   const run = startRun({ repo: key, issue: number, retry: true })
-  return { code: 200, body: { saved: true, ...('error' in run ? { later: run.error } : { started: true }) } }
+  return { code: 200, body: { saved: true, ...('error' in run ? { later: run.error } : 'queued' in run ? { later: `A run is going (${run.behind}), so this ticket is in the queue behind it.` } : { started: true }) } }
 }
 
 // The manager controls the board from her chat through one command, control.ts, which shows the board a key that
 // only her chat is given. Only her chat is allowed to run that command.
 
-async function control(body: Record<string, unknown>): Promise<object> {
-  const by = `${named('manager', 0) ?? 'the manager'}, from the chat`
-  const repo = String(body.repo ?? '')
-  const issue = Number(body.issue)
-  switch (body.do) {
-    case 'board': {
-      // Where every ticket stands, short enough to read in one go.
-      const state = JSON.parse(await snapshot()) as { features: Feature[] }
-      return { runs: runsNow().map((r) => ({ pid: r.pid, what: r.what, since: r.at })), tickets: state.features.flatMap((f) => f.tickets.map((t) => ({ repo: t.repo ?? f.repo, issue: t.number, title: t.title, feature: f.title, card: f.card, stage: t.stage, with: t.role, at: t.label, pr: t.pr?.number, design: t.designReview?.state, note: t.note }))) }
+/** What the manager's tools reach: the same actions the page has, done in her name. */
+const managerBoard: Board = {
+  async overview() {
+    const state = JSON.parse(await snapshot()) as { features: Feature[]; forYou?: unknown }
+    return {
+      runs: runsNow().map((r) => ({ pid: r.pid, what: r.what, since: r.at })),
+      queue: queued().map((q) => ({ id: q.id, what: q.what, since: q.at })),
+      waitsForYou: state.forYou,
+      tickets: state.features.flatMap((f) => f.tickets.map((t) => ({ repo: t.repo ?? f.repo, issue: t.number, title: t.title, feature: f.title, card: f.card, stage: t.stage, with: t.role, at: t.label, status: t.status, prepared: t.prepared, pr: t.pr?.number, design: t.designReview?.state, note: t.note })))
     }
-    case 'send': return startRun({ repo, issue, again: true, from: body.to, say: body.say, by })
-    case 'build': return startRun({ repo, issue, retry: body.restart === true, by })
-    case 'run': return startRun(repo ? { repo, max: body.max, by } : { everything: true })
-    case 'screens': return startRun({ repo, issue, show: true })
-    case 'stop': {
-      const refusal = stopRun(Number(body.pid), 'manager')
-      return refusal ? { error: refusal } : { stopped: true }
+  },
+  async ticket(key, number) {
+    const repo = repos[key]!
+    const state = JSON.parse(await snapshot()) as { features: Feature[] }
+    const t = state.features.flatMap((f) => f.tickets.map((x) => ({ ...x, repo: x.repo ?? f.repo, feature: f.title }))).find((x) => x.repo === key && x.number === number)
+    const mine = readEvents().filter((e) => e.repo === key && e.issue === number)
+    return {
+      ticket: t ?? 'Not on the board: it may be closed, or not labelled for the team.',
+      text: gh.issueText(repo.github, number)?.slice(0, 6000),
+      history: mine.filter((e) => !LIVE_ONLY.has(e.kind)).slice(-60).map(({ ts, kind, by, role, stage, detail, error, verdict, what }) => ({ ts, kind, by, role, stage, detail, error, verdict, what })),
+      latestSteps: ((last) => (last ? readSteps(key, number, last.stage ?? '', last.round ?? 1).slice(-15) : []))(mine.findLast((e) => e.kind === 'stage')),
+      logs: mine.flatMap((e) => (e.log ? [e.log] : [])).filter((l, i, all) => all.indexOf(l) === i).slice(-8),
+      pullRequest: await prText(repo.github, number)
     }
-    case 'design': return answerDesign(repo, issue, body.answer, String(body.say ?? ''), 'manager').body
-    default: return { error: 'Unknown action.' }
+  },
+  log: ({ repo, issue, last }) => readEvents().filter((e) => !LIVE_ONLY.has(e.kind) && (!repo || e.repo === repo) && (issue === undefined || e.issue === issue)).slice(-last).map(({ ts, kind, by, repo: r, issue: i, role, detail, error, what, did }) => ({ ts, kind, by, repo: r, issue: i, role, detail, error, what, did })),
+  chats: () => listGrills().map((g) => ({ id: g.id, about: g.about ? (g.about.kind === 'ticket' ? `ticket #${g.about.number}` : `chat with the ${g.about.title}`) : `grilling: ${g.card}`, repo: g.repo, status: g.status, waitingQuestions: g.status === 'waiting' ? (g.turns.at(-1)?.questions ?? []).map((q) => q.title) : [], ticketsToPublish: g.proposal && !g.published ? g.proposal.tickets.length : 0 })),
+  roles: () => flow.map((f) => f.role.toLowerCase()),
+  repos: () => Object.keys(repos),
+  startRun: async (body) => startRun({ ...body, by: `${named('manager', 0) ?? 'the manager'}, from the chat` }),
+  stopRun: (pid) => stopRun(pid, 'manager'),
+  design: (key, number, answer, say) => answerDesign(key, number, answer, say, 'manager').body,
+  unqueue: (id) => dequeue(id),
+  queueFirst: (id) => toFront(id),
+  startGrilling(key, idea) {
+    const g = startGrill(idea, key)
+    record({ repo: key, kind: 'action', by: 'manager', detail: `opened a grilling session: ${idea.slice(0, 80)}` })
+    return { opened: true, note: 'The session is on the board under Grilling. It will ask the user its questions there.', id: g.id }
+  },
+  issue(key, number) {
+    const i = gh.issueOrNull(repos[key]!.github, number)
+    return i ? { title: i.title, body: i.body ?? '', state: i.state } : undefined
+  },
+  createIssue: (key, title, body) => gh.createIssue(repos[key]!.github, { title, body, labels: [READY_LABEL], assignee: gh.login() }),
+  updateIssue: (key, number, title, body) => gh.updateIssue(repos[key]!.github, number, { title, body }),
+  closeIssue: (key, number, why) => gh.closeIssue(repos[key]!.github, number, why),
+  did(detail, repo, issue) {
+    record({ repo: repo ?? '*', kind: 'action', by: 'manager', ...(issue ? { issue } : {}), detail })
+    forget()
   }
 }
+useBoard(managerBoard)
 
 function stopRun(pid: number, who: 'person' | 'manager' = 'person'): string | undefined {
   const run = runsNow().find((r) => r.pid === pid)
@@ -1294,8 +1502,11 @@ function logChanged(): void {
     pending = undefined
     const all = readEvents()
     if (all.slice(toldAt).some((e) => TOUCHES_GITHUB.has(e.kind))) fromGitHub.clear()
+    const ended = all.slice(toldAt).some((e) => e.kind === 'ran')
     toldAt = all.length
     cache = undefined
+    // A run has ended: whatever waited behind it starts now.
+    if (ended) drainQueue()
     for (const res of listeners) res.write(`event: change\nid: ${all.length}\ndata: {}\n\n`)
   }, 80)
 }
@@ -1330,6 +1541,77 @@ const clearSteps = () => {
 }
 clearSteps()
 setInterval(clearSteps, 86_400_000).unref()
+// A run that was killed leaves no last line, so the queue is also looked at every few seconds.
+setInterval(drainQueue, 3000).unref()
+
+// ---- What the manager does unasked (watch.ts decides, this does it) ----
+const MEMORY_FILE = join(KILN_HOME, 'state', 'manager.json')
+const REMIND_AFTER_MS = 4 * 3600_000
+let memory: Memory | undefined
+function remembered(): Memory {
+  if (memory) return memory
+  try {
+    memory = { ...freshMemory(), ...(JSON.parse(readFileSync(MEMORY_FILE, 'utf8')) as Partial<Memory>), seen: undefined }
+  } catch {
+    memory = freshMemory()
+  }
+  return memory
+}
+function remember(): void {
+  mkdirSync(dirname(MEMORY_FILE), { recursive: true })
+  writeFileSync(MEMORY_FILE, JSON.stringify(memory, null, 1))
+}
+/** A Mac notification, only for what needs the person. Never on a practice board. */
+function notify(text: string): void {
+  record({ repo: '*', kind: 'action', by: 'manager', unasked: true, act: true, detail: text })
+  if (process.platform !== 'darwin' || process.env.KILN_RUNNER_STAND_IN || process.env.KILN_NO_NOTIFY) return
+  execFile('osascript', ['-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title (item 2 of argv)', '-e', 'end run', text.slice(0, 240), `Kiln: ${named('manager', 0) ?? 'the manager'}`], () => {})
+}
+let watching = false
+async function lookAround(): Promise<void> {
+  if (watching) return
+  watching = true
+  try {
+    const m = remembered()
+    const before = JSON.stringify(m)
+    const state = lastBody ? (JSON.parse(lastBody) as { features: Feature[] }) : { features: [] }
+    const tickets = state.features.flatMap((f) => f.tickets.map((t) => ({ t, repo: t.repo ?? f.repo })))
+    const events = readEvents()
+    const steps = decide(events, m, {
+      at: new Date(),
+      idle: runsNow().length === 0 && queued().length === 0,
+      ready: [...new Set(tickets.filter(({ t }) => t.stage === 'queued').map((x) => x.repo))],
+      waiting: tickets.filter(({ t }) => t.stage === 'needs-you').map(({ t, repo }) => ({ key: `${repo}#${t.number}`, since: events.findLast((e) => e.repo === repo && e.issue === t.number)?.ts ?? new Date().toISOString(), text: `#${t.number} "${t.title}" (${t.label ?? 'needs you'})` })),
+      remindAfterMs: REMIND_AFTER_MS
+    })
+    if (JSON.stringify(m) !== before) remember()
+    const by = `${named('manager', 0) ?? 'the manager'}, unasked`
+    for (const s of steps) {
+      if (s.do === 'notify') { notify(s.text); continue }
+      record({ repo: s.repo, kind: 'action', by: 'manager', unasked: true, ...('issue' in s && s.issue !== undefined ? { issue: s.issue } : {}), detail: s.why })
+      if (s.do === 'restart') stopRun(s.pid, 'manager')
+      if (s.do === 'retry' || s.do === 'restart') startRun({ repo: s.repo, issue: s.issue, retry: true, by })
+      if (s.do === 'start') startRun({ repo: s.repo, max: 1, by })
+    }
+    if (steps.length) forget()
+  } catch (error) {
+    console.error('manager watch:', error)
+  } finally {
+    watching = false
+  }
+}
+setInterval(() => void lookAround(), 3000).unref()
+/** What the page shows of her: the mode, what she did unasked, and what she left with the person. */
+function managerNow(all: FactoryEvent[]): object {
+  const m = remembered()
+  return { mode: m.mode, dailyStarts: m.dailyStarts, startedToday: m.starts.day === new Date().toISOString().slice(0, 10) ? Math.min(m.starts.n, m.dailyStarts) : 0, did: all.filter((e) => e.unasked).slice(-30).map((e) => ({ ts: e.ts, repo: e.repo, issue: e.issue, text: e.detail, needsYou: e.act === true })) }
+}
+// An install writes no events, so while one runs the page is told to look again, to show its latest line.
+setInterval(() => {
+  if (!installing) return
+  cache = undefined
+  for (const res of listeners) res.write(`event: change\nid: ${toldAt}\ndata: {}\n\n`)
+}, 2000).unref()
 let lastSize = eventsSize()
 let beats = 0
 setInterval(() => {
@@ -1406,6 +1688,23 @@ createServer(async (req, res) => {
     } else if (url.pathname === '/api/connectors' && req.method === 'GET') {
       res.writeHead(own(req) ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' })
       res.end(JSON.stringify(own(req) ? { connectors: await connectorList() } : { error: 'Not found.' }))
+    } else if (url.pathname === '/api/manager' && req.method === 'POST') {
+      // How much the manager does unasked. Only the person sets it: she has no tool for it.
+      if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
+      const body = await readBody(req)
+      const m = remembered()
+      const limit = Number(body.dailyStarts)
+      const bad = body.mode !== undefined && !MODES.includes(body.mode as Mode) ? 'No such mode.' : body.dailyStarts !== undefined && !(Number.isInteger(limit) && limit >= 1 && limit <= 100) ? 'The daily limit is a whole number from 1 to 100.' : undefined
+      if (!bad) {
+        if (body.mode !== undefined && body.mode !== m.mode) {
+          m.mode = body.mode as Mode
+          record({ repo: '*', kind: 'action', by: 'person', detail: `set the manager to "${m.mode === 'asked' ? 'only when asked' : m.mode === 'watch' ? 'watch' : 'keep building'}"` })
+        }
+        if (body.dailyStarts !== undefined) m.dailyStarts = limit
+        remember()
+        forget()
+      }
+      res.writeHead(bad ? 400 : 200, { 'content-type': 'application/json' }).end(JSON.stringify(bad ? { error: bad } : { mode: m.mode, dailyStarts: m.dailyStarts }))
     } else if (url.pathname === '/api/settings' && req.method === 'POST') {
       if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
       const refusal = await saveSettings(await readBody(req))
@@ -1492,8 +1791,29 @@ createServer(async (req, res) => {
             out = openChat({ kind: 'ticket', repo, number: t.number, title: t.title, stage, pr: t.pr?.url, logs: t.logs?.map((l) => l.path) })
           }
         }
+      } else if (url.pathname.endsWith('/proposal')) {
+        // The list as the person changed it on the page. Still nothing on GitHub.
+        refusal = editProposal(id, body.proposal)
+        if (!refusal) out = getGrill(id)!
+      } else if (url.pathname.endsWith('/publish')) {
+        // The one place a proposal becomes GitHub issues, and only the person's own press reaches it.
+        refusal = publishProposal(id)
+        const g = getGrill(id)
+        if (!refusal && g) {
+          out = g
+          const made = g.published?.issues ?? []
+          record({ repo: g.repo ?? '*', kind: 'action', by: 'person', detail: `published ${made.length} issue${made.length === 1 ? '' : 's'} for "${g.card.slice(0, 80)}"${g.published?.error ? ', and it stopped partway' : ''}` })
+        }
       } else if (url.pathname.endsWith('/reply')) {
-        refusal = text ? replyGrill(id, text.slice(0, 20_000)) : 'Write an answer first.'
+        // Written from the manager's box on another page: she is told what the person has open, so "send this back" means that ticket.
+        const at = body.open as { repo?: unknown; number?: unknown; page?: unknown } | undefined
+        const key = String(at?.repo ?? '')
+        const seen = repos[key] && Number.isInteger(Number(at?.number)) ? `ticket #${Number(at?.number)} in the repo "${key}"` : PAGES.includes(String(at?.page)) ? `the ${String(at?.page)} page` : ''
+        refusal = text ? replyGrill(id, text.slice(0, 20_000), seen ? `[From the board: the user wrote this with ${seen} open. "This" and "it" mean that, unless they say otherwise.]\n\n` : '') : 'Write an answer first.'
+        if (!refusal) out = getGrill(id)!
+      } else if (url.pathname.endsWith('/ask')) {
+        // The person's yes or no to something the manager asked to do. Only a press on this page reaches here.
+        refusal = await answerAsk(id, String(body.ask ?? ''), body.yes === true)
         if (!refusal) out = getGrill(id)!
       } else {
         refusal = url.pathname.endsWith('/stop') ? stopGrill(id) : url.pathname.endsWith('/close') ? closeGrill(id) : 'Not found.'
@@ -1502,6 +1822,20 @@ createServer(async (req, res) => {
       forget()
       res.writeHead(refusal ? 400 : 200, { 'content-type': 'application/json' })
       res.end(JSON.stringify(refusal ? { error: refusal } : out))
+    } else if (url.pathname === '/api/workspaces/clear' && req.method === 'POST') {
+      if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
+      const out = clearKept(String((await readBody(req)).repo ?? ''))
+      forget()
+      res.writeHead('error' in out ? 400 : 200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(out))
+    } else if (url.pathname === '/api/chore' && req.method === 'POST') {
+      if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
+      const body = await readBody(req)
+      const refusal = setChore(String(body.id ?? ''), body.done !== false)
+      if (!refusal) record({ repo: '*', kind: 'action', by: 'person', detail: body.done !== false ? 'ticked off something only they could do' : 'put something back on their own list' })
+      forget()
+      res.writeHead(refusal ? 400 : 200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(refusal ? { error: refusal } : { ok: true }))
     } else if (url.pathname === '/api/design' && req.method === 'POST') {
       // Your answer on a design: approve it, or ask the designer for changes. Then the team is started on the ticket.
       if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
@@ -1511,19 +1845,19 @@ createServer(async (req, res) => {
       const text = String(body.text ?? '').trim().slice(0, 6000)
       const out = answerDesign(String(body.repo ?? ''), Number(body.number), body.action, String(body.text ?? ''))
       res.writeHead(out.code, { 'content-type': 'application/json' }).end(JSON.stringify(out.body))
-    } else if (url.pathname === '/api/control' && req.method === 'POST') {
-      // The manager's own way in, from her chat: the control command sends the key this board wrote when it started.
-      const given = Buffer.from(String(req.headers['x-kiln-control'] ?? ''))
-      const key = Buffer.from(CONTROL_KEY)
-      const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')
-      if (!local || !own(req) || req.headers.origin || given.length !== key.length || !timingSafeEqual(given, key)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused.' }))
-      const out = await control(await readBody(req))
-      res.writeHead('error' in out ? 400 : 200, { 'content-type': 'application/json' }).end(JSON.stringify(out))
     } else if ((url.pathname === '/api/run' || url.pathname === '/api/run/stop') && req.method === 'POST') {
       if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
       const body = await readBody(req)
       const refusal = url.pathname.endsWith('/stop') ? stopRun(Number(body.pid)) : undefined
-      const out = url.pathname.endsWith('/stop') ? (refusal ? { error: refusal } : { stopped: true }) : startRun(body)
+      let out: object
+      if (url.pathname.endsWith('/stop')) out = refusal ? { error: refusal } : { stopped: true }
+      else if (body.unqueue !== undefined) {
+        // Changed their mind about something still waiting its turn.
+        const q = queued().find((x) => x.id === String(body.unqueue))
+        out = q && dequeue(q.id) ? { removed: true } : { error: 'That is not in the queue any more.' }
+        if (q && 'removed' in out) record({ repo: q.repo || '*', kind: 'action', by: 'person', detail: `took a run out of the queue (${q.what})` })
+        forget()
+      } else out = startRun(body)
       res.writeHead('error' in out ? 400 : 200, { 'content-type': 'application/json' })
       res.end(JSON.stringify(out))
     } else if (url.pathname === '/api/role' && req.method === 'GET') {

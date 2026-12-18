@@ -337,6 +337,21 @@
   .btn:focus-visible, .choice:focus-within, .ask textarea:focus-visible, .say textarea:focus-visible { outline: 2px solid var(--paint); outline-offset: 2px; }
   .next { margin: 0 28px 14px; padding: 12px 16px; background: var(--rivet); border: 1px solid var(--steel); border-radius: 10px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 14px; align-items: start; }
   .next:empty { display: none; }
+  .mgr { margin: 0 28px 14px; font-size: 13.5px; } .mgr:empty { display: none; }
+  .mgr-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+  .mgr-label { color: #a9bac9; }
+  .mgr-modes { display: inline-flex; border: 1px solid var(--steel); border-radius: 6px; overflow: hidden; }
+  .mgr-modes button { padding: 5px 11px; border: 0; border-right: 1px solid var(--steel); background: none; color: inherit; font: inherit; cursor: pointer; } .mgr-modes button:last-child { border-right: 0; }
+  .mgr-modes button[aria-checked="true"] { background: var(--paint); color: #1a1405; font-weight: 700; }
+  .mgr-modes button:focus-visible, .mgr-did:focus-visible { outline: 2px solid var(--paint); outline-offset: 2px; }
+  .mgr-limit input { width: 56px; padding: 3px 6px; border: 1px solid var(--steel); border-radius: 4px; background: #0e151c; color: inherit; font: inherit; }
+  .mgr-did { margin-left: auto; padding: 5px 11px; border: 1px solid var(--steel); border-radius: 6px; background: none; color: #9cc7ff; font: inherit; cursor: pointer; } .mgr-did:disabled { color: #6f8294; cursor: default; }
+  .mgr-what { margin: 6px 0 0; color: #8fa3b5; max-width: 110ch; }
+  .mgr-away { margin: 8px 0 0; padding: 8px 12px; border-left: 3px solid var(--paint); background: var(--rivet); color: #fff; }
+  .mgr-list { list-style: none; margin: 10px 0 0; padding: 0; border: 1px solid var(--steel); border-radius: 8px; max-height: 300px; overflow: auto; }
+  .mgr-list li { display: flex; gap: 12px; align-items: baseline; padding: 8px 12px; border-bottom: 1px solid var(--steel); } .mgr-list li:last-child { border-bottom: 0; }
+  .mgr-list li.new { background: #17212b; } .mgr-list li.you span { color: var(--paint); }
+  .mgr-list time { flex: none; color: #8fa3b5; font-size: 12.5px; } .mgr-list span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .mgr-list a { flex: none; color: #9cc7ff; }
   .next > img { width: 44px; height: 44px; border-radius: 50%; background: var(--paint); }
   .next .from { margin: 0; font-size: 12.5px; font-weight: 600; color: #a9bac9; }
   .next .now { margin: 2px 0 0; font-size: 15.5px; line-height: 1.45; color: #fff; max-width: 105ch; }
@@ -536,6 +551,25 @@
   .seat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-bottom: 18px; }
   .seat-head h1 { margin: 0; font: 700 30px/1.05 var(--sign); color: #fff; flex: 1 1 320px; overflow-wrap: anywhere; padding-top: 4px; }
   .seat-head .back { color: #9cc7ff; font-size: 13px; flex-basis: 100%; }
+  .held { margin: 0 0 18px; padding: 14px 16px; border: 1px solid #5a4a1c; border-left: 4px solid var(--paint); border-radius: 6px; background: #1d1a10; }
+  .held h3 { margin: 0 0 4px; font: 700 14px/1.3 var(--body, inherit); color: var(--paint); }
+  .held-why { margin: 0 0 10px; color: #fff; }
+  .held-one { margin: 0 0 8px; border: 1px solid var(--steel); border-radius: 5px; background: var(--floor); }
+  .held-one summary { padding: 8px 10px; cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+  .held-text { padding: 8px 10px; border-top: 1px solid var(--steel); font-size: 13.5px; max-height: 220px; overflow: auto; }
+  .held-text b { display: block; margin-bottom: 4px; font-size: 12px; color: #8fa3b5; } .held-text.after b { color: var(--go); }
+  .held .row { display: flex; gap: 8px; margin-top: 10px; }
+  .dock { position: fixed; right: 18px; bottom: 18px; z-index: 40; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+  .dock-btn { padding: 10px 16px 9px; border: 0; border-radius: 22px; background: var(--paint); color: #1a1405; font: 700 15px var(--sign); cursor: pointer; box-shadow: 0 6px 18px #0009; }
+  .dock-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .dock-panel { width: min(420px, calc(100vw - 36px)); max-height: min(620px, calc(100vh - 120px)); display: flex; flex-direction: column; border: 1px solid var(--steel); border-radius: 10px; background: var(--floor); box-shadow: 0 12px 40px #000c; }
+  .dock-panel[hidden] { display: none; }
+  .dock-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--steel); } .dock-head b { flex: 1; color: #fff; } .dock-head a { color: #9cc7ff; font-size: 13px; }
+  .dock-turns { flex: 1; min-height: 120px; overflow: auto; padding: 14px; font-size: 14px; } .dock-turns .turn { margin-bottom: 12px; } .dock-turns .turn.you { margin-left: 10%; }
+  .dock-hint { margin: 0; color: #8fa3b5; font-size: 13.5px; }
+  .dock-say { display: flex; gap: 8px; align-items: flex-end; padding: 10px 14px 14px; border-top: 1px solid var(--steel); }
+  .dock-say textarea { flex: 1; resize: none; padding: 8px 10px; border: 1px solid var(--steel); border-radius: 6px; background: #0e151c; color: inherit; font: inherit; }
+  .dock-say textarea:focus-visible { outline: 2px solid var(--paint); outline-offset: 1px; }
   .turn { margin: 0 0 18px; }
   .turn.you { margin-left: 15%; background: var(--steel); border-radius: 10px 10px 2px 10px; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .turn.you::before { content: "You"; display: block; font: 700 13px/1 var(--sign); color: #c9d6e2; margin-bottom: 5px; }
@@ -571,6 +605,28 @@
   .seat .stop-note { border-left: 3px solid var(--halt); padding: 6px 12px; color: #ffcbc5; margin: 0 0 16px; }
   .seat .done-note { border-left: 3px solid var(--go); padding: 8px 12px; margin: 0 0 16px; }
   .seat .done-note .row { display: flex; gap: 10px; margin-top: 10px; }
+  .seat .done-note ul { margin: 8px 0 0; padding-left: 18px; } .seat .done-note li { margin: 3px 0; } .seat .done-note a { color: #9fd0ff; }
+  .prop-head { margin: 22px 0 12px; } .prop-head h2 { margin: 0 0 4px; font: 700 26px/1.1 var(--sign); color: #fff; }
+  .prop-head p { margin: 0; color: #a9bac9; font-size: 14px; max-width: 70ch; }
+  .prop .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+  .prop .tag { font: 700 12.5px/1 var(--sign); border-radius: 3px; padding: 4px 7px 2px; background: var(--paper-2); color: var(--ink); }
+  .prop .tag.new { background: #d6efdf; color: #12512f; } .prop .tag.change { background: #ffe3bd; color: #6a3a00; } .prop .tag.first { background: var(--paint); color: var(--paint-ink); }
+  .prop dl { margin: 0 0 10px; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 14px; line-height: 1.45; }
+  .prop dt { color: var(--faded); } .prop dd { margin: 0; max-width: 68ch; }
+  .prop details { margin: 0 0 12px; } .prop summary { cursor: pointer; font-size: 13.5px; color: #3a4552; text-decoration: underline; text-underline-offset: 2px; }
+  .prop .md { padding: 10px 0 0; max-height: none; color: var(--ink); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+  .prop .acts { display: flex; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--rule); padding-top: 10px; }
+  .prop .acts button, .prop .small { font: 600 12.5px var(--body); padding: 5px 10px; border-radius: 5px; cursor: pointer; border: 1.5px solid var(--rule); background: #fbf8ef; color: var(--ink); }
+  .prop .acts button:hover, .prop .small:hover { border-color: #9a927e; } .prop .acts button:disabled { opacity: 0.4; cursor: default; }
+  .prop .acts .drop { color: #a3261c; margin-left: auto; } .prop .acts .keep { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .prop button:focus-visible, .prop input:focus-visible, .prop textarea:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .prop label { display: block; font-size: 13px; color: var(--faded); margin: 10px 0 4px; }
+  .prop input[type=text], .prop textarea { display: block; width: 100%; border: 1.5px solid var(--rule); border-radius: 6px; background: #fff; color: var(--ink); font: 14px/1.45 var(--body); padding: 7px 9px; }
+  .prop textarea { height: 260px; resize: vertical; font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+  .prop .tick { display: flex; gap: 8px; align-items: baseline; font-size: 14px; color: var(--ink); margin: 4px 0; } .prop .tick input { accent-color: var(--ink); }
+  .prop ul.yours { list-style: none; margin: 0 0 10px; padding: 0; } .prop ul.yours li { display: flex; gap: 10px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--rule); font-size: 14.5px; }
+  .prop ul.yours li span { flex: 1; } .prop .add { display: flex; gap: 8px; }
+  .prop-stop { border-left: 3px solid var(--halt); padding: 6px 12px; color: #ffcbc5; margin: 0 0 12px; } .prop-stop ul { margin: 4px 0 0; padding-left: 18px; }
 
   dialog { width: min(920px, 92vw); border: 1px solid var(--steel); border-radius: 8px; background: #0f161d; color: #d5e0ea; padding: 0; }
   dialog::backdrop { background: rgb(8 12 16 / 0.6); }
@@ -616,6 +672,7 @@
 
 <section class="page" id="page-floor">
   <section class="next" id="next" aria-live="polite"></section>
+      <div class="mgr" id="mgr"></div>
   <div class="scroller">
     <div class="line">
       <div class="belt" aria-hidden="true"></div>
@@ -1067,6 +1124,15 @@ async function loadRepoPage(list) {
       field('readOnlyFromCheckout', 'Readable from your checkout', 'One path per line.', r.readOnlyFromCheckout.join('\n'), { area: true }),
       el('label', { class: 'wide' }, 'Browser testing', el('small', {}, 'Gives the developer and tester a headless browser (Playwright) to reproduce and test what a user sees. Server replies are stubbed: agents never sign in or reach a real backend.'),
         el('select', { name: 'browser' }, el('option', { value: '' }, 'Off'), el('option', r.browser ? { value: 'on', selected: '' } : { value: 'on' }, 'On: agents may use a browser'))),
+      !isNew && r.kept?.count > 0 && el('p', { class: 'wide', style: 'margin:0;font-size:13.5px' },
+        r.kept.count + ' kept workspace' + (r.kept.count === 1 ? '' : 's') + (r.kept.mb === undefined ? ', size being measured' : ', about ' + (r.kept.mb >= 1024 ? (r.kept.mb / 1024).toFixed(1) + ' GB' : r.kept.mb + ' MB')) + ' on disk. A ticket keeps its workspace until it is merged or closed, so a second try does not install again. ',
+        el('button', { type: 'button', onclick: async () => {
+          if (!confirm('Clear the kept workspaces of ' + r.key + '? Branches and pull requests stay. The next run of each ticket installs its packages again.')) return
+          const res = await fetch('/api/workspaces/clear', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ repo: r.key }) })
+          const out = await res.json()
+          if (!res.ok) return say(out.error, 'err')
+          loadRepoPage()
+        } }, 'Clear them')),
       el('div', { class: 'acts' }, status,
         isNew ? el('button', { type: 'button', onclick: () => { repoDraft = false; loadRepoPage() } }, 'Cancel')
           : r.removable ? el('button', { type: 'button', class: 'danger', onclick: async () => {
@@ -1431,12 +1497,13 @@ function jobTicket(c, manyRepos, moved) {
   const refs = el('div', { class: 'refs' },
     el('span', { class: 'where' }, t?.repo ?? f.repo, t && ' ', t && el('a', { href: t.url, target: '_blank', rel: 'noopener', title: 'Open the issue on GitHub' }, '#' + t.number)),
     t?.priority && el('span', { class: 'first' }, 'Priority'),
+    t?.prepared && el('span', { class: 'radar', title: 'Its workspace is installed and the plan is made, so an agent starts within seconds of Build this now.' }, 'Prepared'),
     f.card && el('span', { class: 'radar' }, f.card),
     t?.status && t.status.state !== 'done' && since(t.status.since))
   const yours = (tone === 'you' || tone === 'halt') && el('span', { class: 'mine' }, 'You')
   if (!t) return el('article', { class: 'job' + (moved ? ' arrive' : ''), 'data-tone': tone },
     refs, el('h3', {}, f.grill ? el('a', { href: '#grill/' + f.grill }, f.title) : f.url ? link(f.url, f.title) : f.title), f.note && el('p', { class: 'note' }, f.note),
-    el('div', { class: 'foot' }, f.grill ? el('a', { class: 'act', href: '#grill/' + f.grill }, f.note?.startsWith('Your move') ? 'Answer' : 'Open') : el('span', { class: 'nopr' }, 'No tickets yet'), f.note?.startsWith('Your move') && yours))
+    el('div', { class: 'foot' }, f.grill ? el('a', { class: 'act', href: '#grill/' + f.grill }, f.note?.startsWith('Your move: tickets') ? 'Look them over' : f.note?.startsWith('Your move') ? 'Answer' : 'Open') : el('span', { class: 'nopr' }, 'No tickets yet'), f.note?.startsWith('Your move') && yours))
   const [name, stampTone] = STAGES[t.stage] ?? [t.stage, 'idle']
   const label = live?.stuck ? 'Stuck' : live?.quiet ? 'Quiet' : t.stage === 'working' && t.label ? t.label : name
   const who = live?.role && (live.state === 'working' || live.stuck) ? memberOf(live.role) : null
@@ -1761,7 +1828,35 @@ addEventListener('hashchange', () => { if (onTicket()) { scrollTo(0, 0); pos.sho
 let managerName = 'Manager'
 let managerFace = 0
 const MOST = 6
+// How much the manager does unasked, and what she did. What is newer than the last look is counted and marked.
+const MODE_WORDS = { asked: ['Only when asked', 'She never acts on her own.'], watch: ['Watch', 'She tries a failed ticket again once when the failure was not the work, restarts a stuck agent once, and tells you when something needs you.'], build: ['Keep building', 'As Watch, and she starts the next ready ticket whenever nothing is running, up to the daily limit.'] }
+let didOpen = false
+function renderManager(state) {
+  const m = state.manager
+  if (!m) return $('mgr').replaceChildren()
+  const seen = localStorage.getItem('kiln.didSeen') ?? ''
+  const fresh = m.did.filter((d) => d.ts > seen)
+  const setMode = async (body) => { const [ok, out] = await send('/api/manager', body); if (!ok) alert(out.error); refresh() }
+  const modes = el('div', { class: 'mgr-modes', role: 'radiogroup', 'aria-label': 'What ' + managerName + ' does without being asked' },
+    Object.entries(MODE_WORDS).map(([id, [label, what]]) => el('button', { type: 'button', role: 'radio', 'aria-checked': String(m.mode === id), title: what, onclick: () => m.mode !== id && setMode({ mode: id }) }, label)))
+  const limit = m.mode === 'build' && el('label', { class: 'mgr-limit' }, 'Starts at most ',
+    el('input', { type: 'number', min: '1', max: '100', value: String(m.dailyStarts), 'aria-label': 'Runs she may start in a day', onchange: (e) => setMode({ dailyStarts: Number(e.target.value) }) }), ' runs a day (' + m.startedToday + ' so far today)')
+  const toggle = el('button', { type: 'button', class: 'mgr-did', 'aria-expanded': String(didOpen), onclick: () => {
+    didOpen = !didOpen
+    if (!didOpen && m.did.length) localStorage.setItem('kiln.didSeen', m.did.at(-1).ts)
+    renderManager(state)
+  } }, m.did.length ? 'What ' + managerName + ' did' + (fresh.length ? ' (' + fresh.length + ' new)' : '') : managerName + ' has done nothing unasked')
+  if (!m.did.length) toggle.disabled = true
+  const away = !didOpen && fresh.length > 0 && el('p', { class: 'mgr-away' }, 'While you were away: ' + fresh.length + ' thing' + (fresh.length === 1 ? '' : 's') + (fresh.some((d) => d.needsYou) ? ', and something needs you. ' : '. ') + fresh.at(-1).text)
+  const list = didOpen && el('ol', { class: 'mgr-list' }, m.did.slice().reverse().map((d) => el('li', { class: (d.ts > seen ? 'new' : '') + (d.needsYou ? ' you' : '') },
+    el('time', { datetime: d.ts }, new Date(d.ts).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })),
+    el('span', {}, d.text),
+    d.issue && el('a', { href: '#ticket/' + encodeURIComponent(d.repo) + '/' + d.issue }, 'Open #' + d.issue))))
+  $('mgr').replaceChildren(...[el('div', { class: 'mgr-row' }, el('span', { class: 'mgr-label' }, 'Unasked, ' + managerName + ' may:'), modes, limit, toggle), el('p', { class: 'mgr-what' }, MODE_WORDS[m.mode][1]), away, list].filter(Boolean))
+}
+
 function renderNext(steps, state) {
+  renderManager(state)
   const [now] = steps ?? []
   if (!now) return $('next').replaceChildren()
   const tickets = state.features.flatMap((f) => f.tickets)
@@ -1778,7 +1873,9 @@ function renderNext(steps, state) {
     fresh ? fresh + ' pull request' + (fresh === 1 ? ' was' : 's were') + ' merged in the last day.' : ''
   ].filter(Boolean).join(' ')
   const open = localStorage.getItem('kiln.reportList') !== 'closed'
-  const button = (st, first) => st.act
+  const button = (st, first) => st.chore
+    ? el('button', { type: 'button', class: 'do' + (first ? ' first' : ''), onclick: async () => { if (!confirm('Done? The tickets that waited for this can be built from the next run.')) return; const [ok, out] = await send('/api/chore', { id: st.chore, done: true }); if (!ok) alert(out.error); refresh() } }, st.label)
+    : st.act
     ? el('button', { type: 'button', class: 'do' + (first ? ' first' : ''), onclick: () => $(st.act).click() }, st.label)
     : el('a', { class: 'do' + (first ? ' first' : ''), href: st.href, ...(st.href.startsWith('#') ? {} : { target: '_blank', rel: 'noopener' }) }, st.label)
   $('next').replaceChildren(...[
@@ -1793,6 +1890,7 @@ function renderNext(steps, state) {
 
 function render(state) {
   managerName = (state.team ?? []).find((m) => m.id === 'manager')?.name ?? state.managerTitle ?? 'Manager'
+  if (!dockOpen) $('dockbtn').textContent = 'Ask ' + managerName
   renderNext(state.next, state)
   const manyRepos = state.repos.length > 1
   const cards = cardsOf(state.features)
@@ -1925,8 +2023,10 @@ function renderRunsNow(state) {
       refresh()
     } }, 'Stop')]))
   if (!runs.length) $('going').replaceChildren(el('span', { class: 'dot', 'aria-hidden': 'true' }), el('span', {}, 'Nothing running'))
-  $('newrun').disabled = runs.some((run) => run.what.startsWith('every repo'))
-  $('runall').disabled = runs.length > 0
+  // What was asked for during a run waits its turn here, in order, and can be taken out again.
+  $('going').append(...(state.queue ?? []).flatMap((q, i) => [
+    el('span', { class: 'dot', 'aria-hidden': 'true' }), el('span', {}, (i === 0 ? 'Next: ' : 'Then: ') + q.what),
+    el('button', { type: 'button', class: 'btn', onclick: async () => { const [ok, out] = await send('/api/run', { unqueue: q.id }); if (!ok) alert(out.error); refresh() } }, 'Take out')]))
 }
 
 // ---- The hot seat: one feature's grilling ----
@@ -1985,6 +2085,214 @@ function mateSide() {
     el('p', { class: 'hint' }, at === team.findIndex((m) => m.id === 'manager') ? 'She runs the board. Tell her to send a ticket back to a team member, start or stop a run, or ask where a ticket is.' : 'Press the card to read or rewrite the instructions they work to.'))
 }
 
+// The id of the proposed ticket being edited, if any.
+let propEdit = ''
+/** The session's proposed tickets, to change and publish. Nothing here is on GitHub until Publish. */
+function proposalPart(g, say) {
+  const p = g.proposal
+  const live = !g.published || Boolean(g.published.error)
+  const copy = () => JSON.parse(JSON.stringify(p))
+  const put = async (next) => {
+    const [ok, out] = await send('/api/grill/proposal', { id: g.id, proposal: next })
+    if (!ok) return alert(out.error)
+    propEdit = ''
+    renderSeat(out)
+  }
+  // Take a ticket out. What it blocked is then blocked by `into`, or by nothing.
+  const without = (next, id, into) => {
+    next.tickets = next.tickets.filter((t) => t.id !== id)
+    for (const t of next.tickets) t.blockedBy = [...new Set(t.blockedBy.map((b) => (b === id ? into : b)).filter((b) => b && b !== t.id))]
+    return next
+  }
+  const name = (id) => { const i = p.tickets.findIndex((t) => t.id === id); return i < 0 ? id : 'Ticket ' + (i + 1) + ', ' + p.tickets[i].title }
+  const chore = (id) => p.forYou.find((c) => c.id === id)?.text ?? id
+
+  const editing = (t, i) => {
+    const title = el('input', { type: 'text', id: 'pt-title', value: t.title })
+    const body = el('textarea', { id: 'pt-body' }); body.value = t.body
+    const why = el('input', { type: 'text', id: 'pt-why', value: t.why ?? '' })
+    const screen = el('input', { type: 'checkbox', checked: t.screen ? '' : undefined })
+    const after = p.tickets.filter((o) => o.id !== t.id).map((o) => [o.id, el('input', { type: 'checkbox', checked: t.blockedBy.includes(o.id) ? '' : undefined })])
+    const waits = p.forYou.map((c) => [c.id, el('input', { type: 'checkbox', checked: t.waitsFor.includes(c.id) ? '' : undefined })])
+    return el('article', { class: 'ask prop' },
+      el('div', { class: 'n' }, 'Ticket ' + (i + 1) + ' of ' + p.tickets.length + ', in ' + t.repo),
+      el('label', { for: 'pt-title' }, 'Title'), title,
+      el('label', { for: 'pt-body' }, 'What the agent is told to build. It cannot ask questions, so this must stand on its own.'), body,
+      i > 0 && el('label', { for: 'pt-why' }, 'Why it is a ticket of its own'), i > 0 && why,
+      el('label', {}, 'Screen'), el('label', { class: 'tick' }, screen, 'It builds or changes a screen, so its design waits for your approval'),
+      after.length > 0 && el('label', {}, 'Built only after'), after.map(([id, box]) => el('label', { class: 'tick' }, box, name(id))),
+      waits.length > 0 && el('label', {}, 'Waits for you to do'), waits.map(([id, box]) => el('label', { class: 'tick' }, box, chore(id))),
+      el('div', { class: 'acts', style: 'margin-top:14px' },
+        el('button', { type: 'button', class: 'keep', onclick: () => {
+          if (!title.value.trim() || !body.value.trim()) return alert('A ticket needs a title and a description.')
+          const next = copy()
+          Object.assign(next.tickets[i], { title: title.value.trim(), body: body.value, why: why.value.trim() || undefined, screen: screen.checked || undefined,
+            blockedBy: after.filter(([, box]) => box.checked).map(([id]) => id), waitsFor: waits.filter(([, box]) => box.checked).map(([id]) => id) })
+          put(next)
+        } }, 'Save ticket'),
+        el('button', { type: 'button', onclick: () => { propEdit = ''; renderSeat(g) } }, 'Cancel')))
+  }
+
+  const card = (t, i) => {
+    if (live && propEdit === t.id) return editing(t, i)
+    const move = (by) => { const next = copy(); const [it] = next.tickets.splice(i, 1); next.tickets.splice(i + by, 0, it); put(next) }
+    return el('article', { class: 'ask prop' },
+      el('div', { class: 'n' }, 'Ticket ' + (i + 1) + ' of ' + p.tickets.length + ', in ' + t.repo),
+      el('h2', {}, t.title),
+      el('div', { class: 'tags' },
+        t.change ? el('span', { class: 'tag change' }, 'Changes #' + t.change.number + ', which exists') : el('span', { class: 'tag new' }, 'New ticket'),
+        el('span', { class: 'tag' }, t.screen ? 'Has a screen' : 'No screen'),
+        t.priority && el('span', { class: 'tag first' }, 'Priority'),
+        t.number && el('a', { class: 'tag', href: t.url, target: '_blank', rel: 'noopener' }, 'On GitHub as #' + t.number)),
+      el('dl', {},
+        t.change?.summary && [el('dt', {}, 'What changes'), el('dd', {}, t.change.summary)],
+        t.why && [el('dt', {}, 'Separate because'), el('dd', {}, t.why)],
+        t.blockedBy.length > 0 && [el('dt', {}, 'Built only after'), el('dd', {}, t.blockedBy.map(name).join('; '))],
+        t.waitsFor.flatMap((c) => [el('dt', {}, 'Waits for you'), el('dd', {}, chore(c))])),
+      el('details', {}, el('summary', {}, 'Read the whole ticket'), el('div', { class: 'md' }, markdown(t.body))),
+      live && !t.number && el('div', { class: 'acts' },
+        el('button', { type: 'button', onclick: () => { propEdit = t.id; renderSeat(g) } }, 'Edit'),
+        el('button', { type: 'button', disabled: i === 0 ? '' : undefined, onclick: () => move(-1) }, 'Move up'),
+        el('button', { type: 'button', disabled: i === p.tickets.length - 1 ? '' : undefined, onclick: () => move(1) }, 'Move down'),
+        i > 0 && p.tickets[i - 1].repo === t.repo && !p.tickets[i - 1].number && el('button', { type: 'button', title: 'Make this part of ticket ' + i, onclick: () => {
+          if (!confirm('Fold "' + t.title + '" into ticket ' + i + ', "' + p.tickets[i - 1].title + '"? They become one ticket and one pull request.')) return
+          const next = copy(); const into = next.tickets[i - 1]
+          into.body = into.body.trimEnd() + '\n\n## Also: ' + t.title + '\n\n' + t.body
+          into.blockedBy = [...new Set([...into.blockedBy, ...t.blockedBy])].filter((b) => b !== into.id && b !== t.id)
+          into.waitsFor = [...new Set([...into.waitsFor, ...t.waitsFor])]
+          if (t.screen) into.screen = true
+          put(without(next, t.id, into.id))
+        } }, 'Fold into the one above'),
+        p.tickets.length > 1 && el('button', { type: 'button', class: 'drop', onclick: () => { if (confirm('Drop "' + t.title + '"? It will not be built.')) put(without(copy(), t.id, '')) } }, 'Drop')))
+  }
+
+  const add = el('input', { type: 'text', placeholder: 'Something else only you can do', 'aria-label': 'Add something only you can do' })
+  const yours = (p.forYou.length > 0 || live) && el('article', { class: 'ask prop' },
+    el('h2', {}, 'For you'),
+    el('p', { class: 'why' }, 'What only you can do: a decision, a key, a deploy, a real device. These are not tickets. A ticket that waits for one is held back until you tick it off on the floor.'),
+    el('ul', { class: 'yours' }, p.forYou.map((c) => el('li', {}, el('span', {}, c.text),
+      live && el('button', { type: 'button', class: 'small', onclick: () => { const next = copy(); next.forYou = next.forYou.filter((x) => x.id !== c.id); for (const t of next.tickets) t.waitsFor = t.waitsFor.filter((w) => w !== c.id); put(next) } }, 'Not needed')))),
+    live && el('div', { class: 'add' }, add, el('button', { type: 'button', class: 'small', onclick: () => {
+      if (!add.value.trim()) return
+      const next = copy(); let n = next.forYou.length + 1
+      while (next.forYou.some((c) => c.id === 'C' + n)) n++
+      next.forYou.push({ id: 'C' + n, text: add.value.trim() }); put(next)
+    } }, 'Add')))
+
+  const spec = p.spec && el('article', { class: 'ask prop' },
+    el('div', { class: 'n' }, 'The spec, in ' + p.spec.repo), el('h2', {}, p.spec.title),
+    el('div', { class: 'tags' }, el('span', { class: 'tag' }, 'Not built as one piece: the team builds its tickets'), p.spec.number && el('a', { class: 'tag', href: p.spec.url, target: '_blank', rel: 'noopener' }, 'On GitHub as #' + p.spec.number)),
+    el('details', {}, el('summary', {}, 'Read the spec'), el('div', { class: 'md' }, markdown(p.spec.body))))
+
+  const n = p.tickets.length
+  const what = (n === 1 ? 'the ticket' : n + ' tickets') + (p.spec ? ' and the spec' : '')
+  const head = el('div', { class: 'prop-head' }, el('h2', {}, live ? 'Proposed: ' + what : 'Published: ' + what),
+    el('p', {}, live ? 'Nothing is on GitHub yet. Change the list until it is what you want built, then publish. Only you can.' : 'These are on GitHub and on the floor.'))
+  const out = [head, spec, ...p.tickets.map(card), yours]
+
+  if (g.published) {
+    const made = g.published.issues
+    if (g.published.error) out.push(el('div', { class: 'prop-stop', role: 'alert' }, 'Publishing stopped partway: ' + g.published.error + ' What was made is kept, so publishing again makes nothing twice.'))
+    out.push(el('div', { class: 'done-note' }, made.length ? 'On GitHub now:' : 'Nothing was made on GitHub.',
+      el('ul', {}, made.map((i) => el('li', {}, el('a', { href: i.url, target: '_blank', rel: 'noopener' }, i.repo + ' #' + i.number), ' ' + i.title + (i.changed ? ' (changed)' : ''))), g.published.notes.map((note) => el('li', {}, note))),
+      !g.published.error && el('div', { class: 'row' }, el('button', { type: 'button', class: 'btn main', onclick: () => { location.hash = '#floor'; openRunBox(g.repo) } }, 'Start a run'), el('a', { class: 'btn', href: '#floor' }, 'Back to the floor'))))
+  }
+  if (live && g.status !== 'working') {
+    const problems = g.problems ?? []
+    if (problems.length) out.push(el('div', { class: 'prop-stop', role: 'alert' }, 'This cannot be published yet:', el('ul', {}, problems.map((x) => el('li', {}, x)))))
+    const status = el('p', {}, propEdit ? 'Save or cancel the ticket you are editing first.' : 'Publishing creates these on GitHub, assigned to you and ready for the team.')
+    const publish = el('button', { type: 'button', class: 'btn main', disabled: problems.length || propEdit ? '' : undefined, onclick: async () => {
+      if (!confirm('Publish ' + what + ' to GitHub?')) return
+      publish.disabled = true
+      status.textContent = 'Publishing…'
+      const [ok, res] = await send('/api/grill/publish', { id: g.id })
+      if (!ok) { publish.disabled = false; return void (status.textContent = res.error) }
+      renderSeat(res)
+      refresh()
+    } }, g.published?.error ? 'Publish the rest' : 'Publish ' + what)
+    out.push(el('div', { class: 'send-bar' }, status,
+      n > 1 && el('button', { type: 'button', class: 'btn', onclick: () => say('Fewer tickets. Fold together everything that does not have a strong reason to be separate, and send the proposal again.') }, 'Ask for fewer tickets'),
+      publish))
+  }
+  return out.filter(Boolean)
+}
+
+// What the manager wants to do that waits for a yes: each ticket before and after, and the two answers.
+function askCards(g, reload) {
+  return (g.asks ?? []).filter((a) => a.state === 'open').map((a) => {
+    const answer = (yes) => async (e) => {
+      for (const b of e.target.closest('.row').querySelectorAll('button')) b.disabled = true
+      const [ok, out] = await send('/api/grill/ask', { id: g.id, ask: a.id, yes })
+      if (!ok) alert(out.error)
+      reload()
+    }
+    return el('div', { class: 'held' },
+      el('h3', {}, 'She asks to do this. Nothing has changed yet.'),
+      el('p', { class: 'held-why' }, a.says),
+      a.shows.map((s) => el('details', { class: 'held-one', open: a.shows.length < 3 ? '' : undefined },
+        el('summary', {}, s.title),
+        s.before !== undefined && el('div', { class: 'held-text' }, el('b', {}, 'Now'), el('div', { class: 'md' }, markdown(s.before || 'Nothing written.'))),
+        s.after !== undefined && el('div', { class: 'held-text after' }, el('b', {}, 'After'), el('div', { class: 'md' }, markdown(s.after || 'Nothing written.'))))),
+      el('div', { class: 'row' },
+        el('button', { type: 'button', class: 'btn main', disabled: g.status === 'working' ? '' : undefined, onclick: answer(true) }, 'Yes, do it'),
+        el('button', { type: 'button', class: 'btn', disabled: g.status === 'working' ? '' : undefined, onclick: answer(false) }, 'No')))
+  })
+}
+
+// ---- The manager's box, on every page ----
+const DOCK = 'm-manager'
+let dockOpen = false, dockShown = ''
+function dockPlace() {
+  const t = onTicket()
+  if (t) return { repo: decodeURIComponent(t[1]), number: Number(t[2]) }
+  return { page: PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'floor' }
+}
+async function loadDock(force) {
+  // Her own chat page already is this conversation.
+  const away = location.hash === '#grill/' + DOCK
+  $('dock').hidden = away
+  if (away || !dockOpen) { $('dockpanel').hidden = true; $('dockbtn').textContent = 'Ask ' + managerName; $('dockbtn').setAttribute('aria-expanded', 'false'); return }
+  let res = await fetch('/api/grill?id=' + DOCK).catch(() => null)
+  if (!res?.ok) { await send('/api/grill/open', { role: 'manager' }); res = await fetch('/api/grill?id=' + DOCK).catch(() => null) }
+  if (!res?.ok) return
+  const g = await res.json()
+  const mark = [g.status, g.turns.length, g.turns.at(-1)?.text.length, g.activity, (g.asks ?? []).map((a) => a.state).join(), JSON.stringify(dockPlace())].join('|')
+  if (!force && mark === dockShown) return
+  const typed = $('docksay')?.value ?? ''
+  const hadFocus = document.activeElement?.id === 'docksay'
+  dockShown = mark
+  const working = g.status === 'working'
+  const place = dockPlace()
+  const say = async () => {
+    const text = $('docksay').value.trim()
+    if (!text) return
+    $('docksay').value = ''
+    const [ok, out] = await send('/api/grill/reply', { id: DOCK, text, open: place })
+    if (!ok) { $('docksay').value = text; return alert(out.error) }
+    loadDock(true)
+  }
+  const box = el('textarea', { id: 'docksay', rows: '2', placeholder: place.number ? 'About ticket #' + place.number + ', or anything else' : 'Tell her what to do, or ask where something is' })
+  box.value = typed
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!working) say() } })
+  const turns = el('div', { class: 'dock-turns' },
+    !g.turns.length && el('p', { class: 'dock-hint' }, 'She sees what you have open, so "send this back to the tester" works from a ticket. She starts and stops work at once, and asks before she changes a ticket.'),
+    g.turns.slice(-12).map((t) => t.who === 'you' ? el('div', { class: 'turn you' }, t.text) : t.text && el('div', { class: 'turn team' }, el('div', { class: 'md' }, markdown(t.text)))),
+    working && el('p', { class: 'busy-line', role: 'status' }, (g.activity ?? 'Thinking') + '…'),
+    g.status === 'failed' && el('p', { class: 'stop-note', role: 'alert' }, g.error ?? 'The last turn failed.'),
+    askCards(g, () => loadDock(true)))
+  $('dockpanel').replaceChildren(
+    el('div', { class: 'dock-head' }, el('b', {}, 'Chat with ' + managerName), el('a', { href: '#grill/' + DOCK }, 'Open in full'),
+      working && el('button', { type: 'button', class: 'btn', onclick: async () => { await send('/api/grill/stop', { id: DOCK }); loadDock(true) } }, 'Stop')),
+    turns,
+    el('div', { class: 'dock-say' }, box, el('button', { type: 'button', class: 'btn main', disabled: working ? '' : undefined, onclick: say }, 'Send')))
+  $('dockpanel').hidden = false
+  $('dockbtn').textContent = 'Close'
+  $('dockbtn').setAttribute('aria-expanded', 'true')
+  turns.scrollTop = turns.scrollHeight
+  if (hadFocus || force) $('docksay').focus()
+}
+addEventListener('hashchange', () => loadDock())
+
 function renderSeat(g) {
   const about = g.about
   if (!onTicket()) { seatAbout = about ?? null; mateSide() }
@@ -1997,7 +2305,7 @@ function renderSeat(g) {
     el('span', { class: 'pill ' + (working ? 'running' : g.status === 'done' ? 'merged' : g.status === 'failed' ? 'bad' : 'review') }, working ? 'Working' : g.status === 'done' ? 'Finished' : g.status === 'failed' ? 'Stopped' : 'Your move'),
     working && el('button', { type: 'button', class: 'btn', onclick: async () => { await send('/api/grill/stop', { id: g.id }); loadSeat(true) } }, 'Stop'),
     el('button', { type: 'button', class: 'btn danger', onclick: async () => {
-      if (!confirm(about ? 'Clear this conversation? Anything it already changed stays.' : 'Take this session off the board? The conversation is deleted. Anything it already published on GitHub or the tracker stays.')) return
+      if (!confirm(about ? 'Clear this conversation? Anything it already changed stays.' : 'Take this session off the board? The conversation is deleted, and so is a proposal you have not published. Anything already on GitHub or the tracker stays.')) return
       await send('/api/grill/close', { id: g.id })
       if (onTicket()) { ticketFor = ''; return loadTicket() }
       location.hash = '#floor'; refresh()
@@ -2020,7 +2328,9 @@ function renderSeat(g) {
   const tail = []
   if (working) tail.push(el('p', { class: 'busy-line', role: 'status' }, (g.activity ?? 'Thinking') + '…'))
   if (g.status === 'failed') tail.push(el('p', { class: 'stop-note', role: 'alert' }, g.error ?? 'The last turn failed.'))
-  if (g.status === 'done') tail.push(el('div', { class: 'done-note' }, 'This session is finished. Any tickets it published are on the floor now, ready for a run.',
+  tail.push(...askCards(g, () => loadSeat(true)))
+  if (g.proposal) tail.push(...proposalPart(g, say))
+  else if (g.status === 'done') tail.push(el('div', { class: 'done-note' }, 'This session is finished. Any tickets it published are on the floor now, ready for a run.',
     el('div', { class: 'row' }, el('button', { type: 'button', class: 'btn main', onclick: () => { location.hash = '#floor'; openRunBox(g.repo) } }, 'Start a run'), el('a', { class: 'btn', href: '#floor' }, 'Back to the floor'))))
   if (questions?.length) {
     const [cards, read] = askForm(questions)
@@ -2038,7 +2348,7 @@ function renderSeat(g) {
   if (!working) {
     const box = el('textarea', { id: 'sayfree', placeholder: questions?.length ? 'Reply to all of it in one go' : 'Write your reply' })
     box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && box.value.trim()) { e.preventDefault(); say(box.value.trim()) } })
-    tail.push(el('div', { class: 'say' }, el('label', { for: 'sayfree' }, questions?.length ? 'Or answer in your own words instead' : g.status === 'done' ? 'Ask for a change' : about ? 'Your message' : 'Your reply'), box,
+    tail.push(el('div', { class: 'say' }, el('label', { for: 'sayfree' }, questions?.length ? 'Or answer in your own words instead' : g.proposal ? 'Or tell it what to change in the proposal' : g.status === 'done' ? 'Ask for a change' : about ? 'Your message' : 'Your reply'), box,
       el('div', { class: 'row' }, el('span', { class: 'key-hint' }, (navigator.platform.includes('Mac') ? '⌘' : 'Ctrl') + ' Enter sends'), el('button', { type: 'button', class: 'btn' + (questions?.length ? '' : ' main'), onclick: () => box.value.trim() && say(box.value.trim()) }, 'Send'))))
   }
   seatBox().replaceChildren(...[head, intro, ...turns, ...tail].filter(Boolean))
@@ -2053,7 +2363,7 @@ async function loadSeat(force) {
   if (!res?.ok) return void seatBox().replaceChildren(el('p', { class: 'lede', style: 'margin:0' }, 'This session is not on the board any more. ', el('a', { href: '#floor' }, 'Back to the floor')))
   const g = await res.json()
   // Redraw only when something changed, so a half-filled form is never wiped.
-  const mark = [g.id, g.status, g.turns.length, g.turns.at(-1)?.text.length, g.turns.at(-1)?.steps?.length, g.activity].join('|')
+  const mark = [g.id, g.status, g.turns.length, g.turns.at(-1)?.text.length, g.turns.at(-1)?.steps?.length, g.activity, (g.asks ?? []).map((a) => a.state).join()].join('|')
   if (force || mark !== seatShown) {
     // In a ticket's view the chat is the last part of a long page: do not pull the reader down to it.
     const atEnd = !onTicket() && innerHeight + scrollY >= document.body.scrollHeight - 160
@@ -2169,11 +2479,15 @@ async function look() {
 const pushed = new EventSource('/api/events')
 pushed.addEventListener('change', () => { look(); if (onTicket()) loadSteps() })
 // A chat that is open on this page has something new: a word, a step, or the end of a turn.
-pushed.addEventListener('chat', (e) => { if (JSON.parse(e.data).id === seatId()) loadSeat() })
+pushed.addEventListener('chat', (e) => { const id = JSON.parse(e.data).id; if (id === seatId()) loadSeat(); if (id === DOCK) loadDock() })
 $('fresh').addEventListener('click', async () => { $('fresh').disabled = true; $('fresh').textContent = 'Reading'; await refresh(true); $('fresh').disabled = false; $('fresh').textContent = 'Refresh' })
 // After a break (a closed lid, a board restart) the browser reconnects by itself and says the last number it saw.
 pushed.addEventListener('open', look)
 setInterval(look, 30000)
 </script>
+<div class="dock" id="dock">
+  <div class="dock-panel" id="dockpanel" hidden></div>
+  <button type="button" class="dock-btn" id="dockbtn" aria-expanded="false" aria-controls="dockpanel" onclick="dockOpen = !dockOpen; loadDock(true)">Ask the manager</button>
+</div>
 </body>
 </html>

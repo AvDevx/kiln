@@ -39,3 +39,51 @@ An agent that has taken no step for a short time. A warning, not a failure.
 An agent that has taken no step for long enough that it is treated as stopped until someone acts.
 
 _Avoid_: hung, frozen.
+
+## Proposal
+
+The spec and tickets a grilling session suggests for a feature, shown on the session's page. Nothing in it exists on GitHub. The person can change the list, and only their Publish turns it into issues.
+
+## Publish
+
+The person's act of putting a proposal on GitHub. No agent can do it, the manager included.
+
+## For you
+
+The list of things on a feature that only the person can do: a decision, a credential, a deploy, a real device. These are never tickets. A ticket that waits for one is held back until the person ticks it off.
+
+## Queue
+
+Runs that were asked for while another run was going in the same repo. They wait in the order they were asked for, and each starts on its own when the repo is free. Nothing asked for is refused.
+
+## Housekeeping
+
+Work the factory does on its own when it sees a change on GitHub: recording merged pull requests, and having the manager decide who does a ticket labelled for a person. It never delays a run that was asked for.
+
+## Kept workspace
+
+A ticket's working copy with its packages installed, left on disk from one run to the next so a second try, a send-back or a redrawn design does not install again. It is cleared when the ticket is merged or closed, or by the person from the Repos page.
+
+## Prepared
+
+A ready ticket whose workspace is installed and whose plan the manager has made, before anyone clicked. An agent starts on it within seconds.
+
+## Levels
+
+How far the manager may go with an action, kept by the board. Easily undone: she does it and tells the person. Changes GitHub or how the factory works: held for the person's yes. The person's own decision, such as a design: she only passes on their answer. Merging, deleting unmerged work, her own limits and credentials: never.
+
+## Held
+
+An action the manager asked for that waits for the person's yes. Nothing has changed until they answer.
+
+## Unasked
+
+Something the manager did without being told to. Each is in the log under her name with her reason, and listed on the floor.
+
+## Mode
+
+How much the manager does unasked. Only when asked: nothing. Watch: she makes her two repairs and tells the person when something needs them. Keep building: as Watch, and she starts the next ready ticket when nothing is running, up to a daily limit.
+
+## Repair
+
+One of the two things the manager may do unasked to a ticket in trouble: try it again when the failure was not the work, or restart an agent that is stuck. Each is made once; if it does not hold, the ticket is left with the person.

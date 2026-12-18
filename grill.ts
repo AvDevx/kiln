@@ -1,20 +1,23 @@
 // Grilling from the board: the same first session a feature gets in the
 // terminal, run as a background Claude process the board passes messages to.
 //
-// Each turn is one `claude -p` call, resumed from the last by its session id.
+// Each conversation has one session that stays open between messages (sessions.ts). After a quiet spell or a
+// restart of the board it is opened again and carried on from its session id.
 // The session cannot stop to ask for permission, so it is given a fixed list
 // of what it may do: read code, use gh for issues, use the tracker, and write
 // docs. It asks its questions in a block the page turns into a form.
 
-import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { flow, HANDBACK_LABEL, HERE, live, packDir, PRIORITY_LABEL, promptPath, READY_LABEL, repos, toolPrefix, tracker } from './config.ts'
 import { KILN_HOME } from './home.ts'
 import { startOf, type Start } from './start.ts'
+import { github as gh } from './github.ts'
+import { sessions, type OpenSession } from './sessions.ts'
+import { carryOut, managerGuide, managerTools, type Ask, type Board } from './controls.ts'
+import { problemsWith, PROPOSING, publish, readProposal, splitProposal, type Proposal, type Published } from './proposal.ts'
 import { LOCAL_BACKEND } from './manager.ts'
 import { liveLogin } from './live.ts'
-import { CONTROL_KEY } from './controlkey.ts'
 
 const DIR = join(KILN_HOME, 'state', 'grills')
 
@@ -61,6 +64,18 @@ export interface Grill {
   started: string
   updated: string
   turns: Turn[]
+  /** The tickets the session proposes, as the person has left them. Nothing of it is on GitHub until it is published. */
+  proposal?: Proposal
+  /** What stops the proposal from being published, in words for the person. */
+  problems?: string[]
+  /** What the last Publish put on GitHub, and what went wrong if it stopped partway. */
+  published?: Published
+  /** The session has not been told yet what was published. */
+  untold?: boolean
+  /** For the manager's chat: what she wants to do that waits for the person's yes, and what came of each. */
+  asks?: Ask[]
+  /** False while a turn the board started is going: nobody asked, so she only looks. */
+  asked?: boolean
 }
 
 /** How the session must talk, since a page is on the other end and not a terminal. */
@@ -81,9 +96,9 @@ The user's reply arrives as lines like "Q1: <the label they picked>", sometimes 
 
 You cannot be given permission during this conversation. If a tool call is refused, do not retry it: find another way, or tell the user plainly what you could not do.`
 
-const GRILL_END = `
+const GRILL_END = `${PROPOSING}
 
-When the tickets are published and you have handed over, end your last message with a line that says only KILN-DONE. Do not tell the user to exit or to type any command: the page takes it from there.`
+Do not tell the user to exit or to type any command: the page takes it from there.`
 
 const CHAT_END = `
 
@@ -93,38 +108,24 @@ You cannot run an app or open a browser here. When the user wants to see how a t
 
 Answer what was asked, shortly, in plain words. Lead with the answer. Look things up before you answer; do not guess at what the code or a pull request says.`
 
-const READ_ONLY = ['ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'sed -n', 'sort', 'uniq', 'cut', 'awk', 'jq', 'echo', 'pwd', 'date', 'git -C', 'git log', 'git show', 'git grep', 'git diff', 'git status', 'git branch', 'git ls-files', 'git ls-tree', 'git rev-parse', 'git blame', 'gh issue', 'gh api', 'gh label', 'gh pr list', 'gh pr view', 'gh pr diff', 'gh pr checks', 'gh repo view']
+const READS = ['ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'sed -n', 'sort', 'uniq', 'cut', 'awk', 'jq', 'echo', 'pwd', 'date', 'git -C', 'git log', 'git show', 'git grep', 'git diff', 'git status', 'git branch', 'git ls-files', 'git ls-tree', 'git rev-parse', 'git blame', 'gh issue view', 'gh issue list', 'gh label list', 'gh pr list', 'gh pr view', 'gh pr diff', 'gh pr checks', 'gh repo view']
 
 /** The command that controls the board. Only the manager's chat may run it. */
-const CONTROL = `${join(HERE, 'node_modules', '.bin', 'tsx')} ${join(HERE, 'control.ts')}`
 const isManager = (about?: About) => about?.kind === 'mate' && about.role === 'manager'
 
-function allowedTools(about?: About): string {
+/**
+ * What a session may run. A grilling only reads GitHub: its tickets reach GitHub through Publish. A chat about a
+ * ticket may also edit and comment on tickets after a yes, but not create one. The manager keeps the wider door.
+ */
+export function allowedTools(about?: About): string {
   const t = tracker()
-  return ['Read', 'Glob', 'Grep', 'Skill', 'Agent', 'Task', 'TodoWrite', 'Write', 'Edit', ...READ_ONLY.map((c) => `Bash(${c}:*)`), ...(isManager(about) ? [`Bash(${CONTROL}:*)`] : []), ...(t ? [toolPrefix(t.connector)] : [])].join(',')
+  // The manager changes GitHub only through the board's tools, which keep her to her levels.
+  const github = about?.kind === 'ticket' ? ['gh issue edit', 'gh issue comment'] : []
+  // She writes no files: her chat sits in Kiln's own folder, where the settings and her limits are kept.
+  return ['Read', 'Glob', 'Grep', 'Skill', 'Agent', 'Task', 'TodoWrite', ...(isManager(about) ? [] : ['Write', 'Edit']), ...[...READS, ...github].map((c) => `Bash(${c}:*)`), ...(t ? [toolPrefix(t.connector)] : [])].join(',')
 }
 
 /** Told to the manager on every turn of her chat, so a chat opened before these controls existed has them too. */
-function managerControls(): string {
-  const back = flow.slice(flow.findIndex((f) => f.kind === 'build'))
-  return `
-
-You run the board. Of the whole team, only you can move work on it, and you do it with one command, run exactly as written with nothing before it:
-
-\`${CONTROL} <action>\`
-
-- \`board\`: where every ticket stands, who has it, its pull request, and the runs going now. Run it before you move anything, and again to answer "where is X".
-- \`send <repo> <issue> <role> "<what to do>"\`: send a ticket that has an open pull request back to one team member, with the user's instruction in plain words. The roles: ${back.map((f) => `\`${f.role.toLowerCase()}\``).join(', ')}. Sent to the ${back[0]?.role.toLowerCase() ?? 'developer'}, the work is changed and then goes through every check again. Sent to a later role, that role and the ones after it check the work as it stands, and it only returns to the ${back[0]?.role.toLowerCase() ?? 'developer'} if they ask for changes. The pull request is updated.
-- \`build <repo> <issue>\`: start the team on a ticket that has no pull request yet. Add \`--restart\` when a stopped run left it half started.
-- \`run\`: run everything, every repo, until nothing is left. \`run <repo> <how many>\`: that many ready tickets in one repo.
-- \`stop <pid>\`: stop a run, by the pid that \`board\` shows.
-- \`screens <repo> <issue>\`: have the built ticket photographed for the user.
-- \`design <repo> <issue> approve\` or \`design <repo> <issue> changes "<what to change>"\`: pass on the user's answer on a design that waits for approval. Approving a design is the user's decision, never yours: use this only with their words.
-
-<repo> is the short name the board uses (${Object.keys(repos).join(', ') || 'none yet'}). You may also change a ticket's labels with gh: \`${READY_LABEL}\` puts it in the queue, \`${PRIORITY_LABEL}\` puts it first, \`${HANDBACK_LABEL}\` takes it out for a person.
-
-When the user tells you plainly to move a ticket ("send 12 back to the tester, the empty state is wrong"), that is the yes: do it, then say in one or two lines what you started. Ask first only when it is unclear which ticket or which role they mean, or when the move would stop work that is running. Only one run goes in a repo at a time: if the command says a run is already going, tell the user and ask whether to stop it or wait. You do not merge, close or delete anything, and you do not change code.`
-}
 
 /** What a chat's session is told before the user's first message, and where it runs. */
 function chatStart(about: About): Start {
@@ -144,13 +145,13 @@ What the board knows right now:
 How the team works, so you can explain it and act within it:
 - A ticket is built when it is open, carries the \`${READY_LABEL}\` label and is assigned to the user. Tickets labelled \`${PRIORITY_LABEL}\` go first. \`${HANDBACK_LABEL}\` means the team could not finish and a person must look.
 - A ticket waits on the tickets in its "Blocked by" lines until each has a pull request the team passed.
-- The team does not go back to a ticket that already has a pull request. A change after that is either the user's own edit to the pull request, or a new follow-up ticket, blocked by this one, that the team builds on top of it.
+- A change to a ticket whose pull request is still open goes back to that same ticket: its text is updated, the user presses "Send back to the team" on the ticket's page, and the team changes the work and updates the same pull request. A new ticket is right only once the pull request is merged, or for work that is truly separate.
 
 What you may do, each time only after the user says yes:
 - Edit this ticket's text, comment on it, or change its labels, so the team builds what the user now wants.
-- Write a follow-up ticket in the same style as this one, with the \`${READY_LABEL}\` label, assigned to the user, and a "Blocked by" line when it builds on this one.
+- Propose a follow-up ticket, only when the rule above allows a new one. You cannot create it yourself: end your message with a kiln-proposal block and the user publishes it from this page.
 ${t ? `- Update the ticket's ${t.name} card with the ${t.name} connector, if it has one and the user asks.\n` : ''}
-You do not change code and you do not merge or close anything. When the user wants something built, put it in a ticket and tell them to press "Build this now" on its card or "Start a run" on the board.`
+You do not change code and you do not merge or close anything. When the user wants something built, put it in a ticket and tell them to press "Build this now" on its card or "Start a run" on the board.${PROPOSING}`
     return { prompt, cwd: repo.path, dirs: [] }
   }
 
@@ -185,7 +186,16 @@ The log file names carry the ticket number and the stage (yours is \`${about.rol
 }
 
 const grills = new Map<string, Grill>()
-const running = new Map<string, ChildProcess>()
+/** What the manager's tools reach. The board hands it over when it starts; without it her chat can only talk. */
+let board: Board | undefined
+export function useBoard(b: Board): void {
+  board = b
+}
+
+/** The open session of each conversation, and the timer that closes one nobody has written to for a while. */
+const open = new Map<string, OpenSession>()
+const idle = new Map<string, ReturnType<typeof setTimeout>>()
+const IDLE_MS = 20 * 60_000
 
 const fileOf = (id: string) => join(DIR, `${id}.json`)
 let changed: (id: string) => void = () => {}
@@ -265,57 +275,64 @@ function turn(g: Grill, text: string, first: boolean): void {
   Object.assign(g, { status: 'working', activity: 'Starting', error: undefined })
   save(g)
 
-  // The prompt goes first, and --add-dir last: both it and --allowedTools take every word after them.
-  const args = ['-p', !first ? text : g.about ? `${start.prompt}\n\nThe user's first message:\n\n${text}` : start.prompt, '--allowedTools', allowedTools(g.about), '--permission-mode', 'acceptEdits', '--append-system-prompt', ASKING + (g.about ? CHAT_END : GRILL_END) + (isManager(g.about) ? managerControls() : ''), '--output-format', 'stream-json', '--verbose', ...(first || !g.session ? [] : ['--resume', g.session]), ...start.dirs.flatMap((d) => ['--add-dir', d])]
-  // The manager's chat alone is handed the key to the board's controls.
-  const child = spawn('claude', args, { cwd: start.cwd, stdio: ['ignore', 'pipe', 'pipe'], env: isManager(g.about) ? { ...process.env, KILN_CONTROL_KEY: CONTROL_KEY, KILN_BOARD_PORT: process.env.KILN_BOARD_PORT ?? '4180' } : process.env })
-  running.set(g.id, child)
-  let buffer = ''
-  let errors = ''
-  let failed: string | undefined
+  // One session stays open per conversation, so only its first message pays for a start. After a quiet spell, or a
+  // restart of the board, it is opened again and carries on from where the conversation was.
+  const manages = isManager(g.about) ? board : undefined
+  let session = open.get(g.id)
+  if (!session || session.closed) {
+    session = sessions.open({
+      cwd: start.cwd,
+      dirs: start.dirs,
+      allowedTools: allowedTools(g.about).split(','),
+      instructions: ASKING + (g.about ? CHAT_END : GRILL_END) + (manages ? managerGuide(manages) : ''),
+      // The manager's chat alone is given the board's tools. What needs a yes is kept with the chat for the person to answer.
+      ...(manages ? { tools: managerTools(manages, () => ({ asked: g.asked !== false, hold: (ask) => { (g.asks ??= []).push(ask); save(g) } })) } : {}),
+      ...(!first && g.session ? { resume: g.session } : {})
+    })
+    open.set(g.id, session)
+  }
+  clearTimeout(idle.get(g.id))
+  /** What it has finished writing this turn, and the words of the piece it is writing now. */
+  const written: string[] = []
+  let writing = ''
   let lastSave = 0
-  child.stdout.on('data', (chunk: Buffer) => {
-    buffer += String(chunk)
-    const lines = buffer.split('\n')
-    buffer = lines.pop() ?? ''
-    for (const line of lines) {
-      let e: { type?: string; subtype?: string; session_id?: string; is_error?: boolean; result?: string; parent_tool_use_id?: string | null; message?: { content?: { type: string; text?: string; name?: string; input?: Record<string, unknown> }[] } }
-      try {
-        e = JSON.parse(line)
-      } catch {
-        continue
-      }
-      if (e.type === 'system' && e.subtype === 'init' && e.session_id) g.session = e.session_id
-      // A helper's own messages are its business; only what the session itself says is shown.
-      if (e.type === 'assistant' && !e.parent_tool_use_id) {
-        for (const part of e.message?.content ?? []) {
-          if (part.type === 'text' && part.text?.trim()) {
-            reply.text += (reply.text ? '\n\n' : '') + part.text.trim()
-            g.activity = 'Writing'
-          } else if (part.type === 'tool_use' && part.name) {
-            g.activity = stepOf(part.name, part.input ?? {})
-            reply.steps!.push(g.activity)
-          }
-        }
-      }
-      if (e.type === 'result' && e.is_error) failed = e.result || 'The session ended with an error.'
-    }
+  const show = () => {
+    reply.text = [...written, writing.trim()].filter(Boolean).join('\n\n')
+    // Kept to disk now and then, and told to the page every time, so the words show as they come.
     if (Date.now() - lastSave > 1500) {
       lastSave = Date.now()
       save(g)
     } else changed(g.id)
-  })
-  child.stderr.on('data', (chunk: Buffer) => (errors = (errors + String(chunk)).slice(-2000)))
-  child.on('error', (error) => (failed = `Could not start claude: ${error.message}`))
-  child.on('close', (code) => {
-    running.delete(g.id)
+  }
+  const mine = session
+  void mine.send(!first ? text : g.about ? `${start.prompt}\n\nThe user's first message:\n\n${text}` : start.prompt, (e) => {
+    if (e.type === 'session') g.session = e.id
+    else if (e.type === 'words') {
+      writing += e.text
+      g.activity = 'Writing'
+    } else if (e.type === 'said') {
+      written.push(e.text)
+      writing = ''
+      g.activity = 'Writing'
+    } else {
+      g.activity = stepOf(e.name, e.input)
+      reply.steps!.push(g.activity)
+    }
+    show()
+  }).then(({ error }) => {
+    reply.text = [...written, writing.trim()].filter(Boolean).join('\n\n')
+    // A session nobody writes to for a while is closed; the next message opens it again.
+    idle.set(g.id, setTimeout(() => { if (open.get(g.id) === mine) { mine.close(); open.delete(g.id) } }, IDLE_MS).unref())
+    if (mine.closed && open.get(g.id) === mine) open.delete(g.id)
     const stopped = g.status !== 'working'
-    const done = /^\s*KILN-DONE\s*$/m.test(reply.text)
-    Object.assign(reply, splitQuestions(reply.text.replace(/^\s*KILN-DONE\s*$/m, '').trimEnd()))
+    // A proposal is taken out of the message and kept with the session, where the person can change it.
+    const said = splitProposal(reply.text.replace(/^\s*KILN-DONE\s*$/m, '').trimEnd())
+    if (said.proposal) propose(g, said.proposal)
+    Object.assign(reply, said.proposal ? { text: said.text } : splitQuestions(said.text))
     g.activity = undefined
     if (stopped) return save(g)
-    if (failed || (code !== 0 && !reply.text)) Object.assign(g, { status: 'failed', error: failed ?? (errors.trim().split('\n').at(-1) || `claude ended with code ${code}.`) })
-    else g.status = done && !g.about ? 'done' : 'waiting'
+    if (error && !reply.text) Object.assign(g, { status: 'failed', error })
+    else g.status = 'waiting'
     save(g)
   })
 }
@@ -344,13 +361,60 @@ export function openChat(about: About): Grill {
 }
 
 /** Send the user's answer and let the session carry on. */
-export function replyGrill(id: string, text: string): string | undefined {
+export function replyGrill(id: string, text: string, note = ''): string | undefined {
   const g = grills.get(id)
   if (!g) return 'No such session.'
   if (g.status === 'working') return 'It is still working on the last message.'
   if (!g.session && !g.about) return 'This session never started properly. Start the feature again.'
   g.turns.push({ who: 'you', at: new Date().toISOString(), text })
-  turn(g, text, !g.session)
+  // The session cannot see GitHub change under it, so it is told what Publish made before it hears anything else.
+  const told = g.untold && g.published ? `[From the board: the proposal was published. ${g.published.issues.map((i) => `"${i.title}" is ${repos[i.repo]?.github ?? i.repo}#${i.number}`).join('; ')}. A change to any of these is now proposed with "change".]\n\n` : ''
+  g.untold = false
+  turn(g, told + note + text, !g.session)
+  return undefined
+}
+
+/** Keep a proposal with its session, with what stops it from being published. */
+function propose(g: Grill, proposal: Proposal): void {
+  // A feature kept in one repo need not name it on every ticket.
+  for (const item of [...proposal.tickets, ...(proposal.spec ? [proposal.spec] : [])]) if (!item.repo && g.repo) item.repo = g.repo
+  Object.assign(g, { proposal, problems: problemsWith(proposal, Object.keys(repos)), published: undefined })
+}
+
+/** Take the list as the person changed it on the page. */
+export function editProposal(id: string, raw: unknown): string | undefined {
+  const g = grills.get(id)
+  if (!g) return 'No such session.'
+  if (g.status === 'working') return 'It is still working. Wait for it to finish, or stop it.'
+  const proposal = readProposal(raw)
+  if (!proposal) return 'A proposal needs at least one ticket. To drop it all, close the session.'
+  // What is already on GitHub keeps its number, whatever the page sent.
+  for (const t of proposal.tickets) {
+    const was = g.proposal?.tickets.find((x) => x.id === t.id)
+    Object.assign(t, { number: was?.number, url: was?.url })
+  }
+  if (proposal.spec) Object.assign(proposal.spec, { number: g.proposal?.spec?.number, url: g.proposal?.spec?.url })
+  const published = g.published
+  propose(g, proposal)
+  g.published = published
+  save(g)
+  return undefined
+}
+
+/** Put the session's proposal on GitHub. Only the person's Publish on the board comes here. */
+export function publishProposal(id: string): string | undefined {
+  const g = grills.get(id)
+  if (!g) return 'No such session.'
+  if (!g.proposal) return 'There is no proposal to publish yet.'
+  if (g.status === 'working') return 'It is still working. Wait for it to finish, or stop it.'
+  const problems = problemsWith(g.proposal, Object.keys(repos))
+  if (problems.length) return problems.join(' ')
+  const me = gh.loginOrUndefined()
+  if (!me) return 'GitHub could not be reached, so nothing was published. Try again.'
+  g.published = publish(g.proposal, { repos, readyLabel: READY_LABEL, priorityLabel: PRIORITY_LABEL, me, feature: g.card, key: g.id })
+  g.untold = true
+  if (!g.published.error && !g.about) g.status = 'done'
+  save(g)
   return undefined
 }
 
@@ -360,7 +424,8 @@ export function stopGrill(id: string): string | undefined {
   if (!g) return 'No such session.'
   if (g.status !== 'working') return undefined
   Object.assign(g, { status: 'waiting', activity: undefined })
-  running.get(id)?.kill('SIGTERM')
+  // The turn is cut short and the session stays open for the next message.
+  void open.get(id)?.interrupt()
   save(g)
   return undefined
 }
@@ -368,8 +433,32 @@ export function stopGrill(id: string): string | undefined {
 /** Take a session off the board. Anything it published on GitHub or the tracker stays. */
 export function closeGrill(id: string): string | undefined {
   if (!grills.has(id)) return 'No such session.'
-  running.get(id)?.kill('SIGTERM')
+  open.get(id)?.close()
+  open.delete(id)
   grills.delete(id)
   rmSync(fileOf(id), { force: true })
+  return undefined
+}
+
+/** The person's answer to something the manager asked to do. On yes it is done, and either way she is told. */
+export async function answerAsk(id: string, askId: string, yes: boolean): Promise<string | undefined> {
+  const g = grills.get(id)
+  const ask = g?.asks?.find((a) => a.id === askId)
+  if (!g || !ask) return 'No such request.'
+  if (ask.state !== 'open') return 'That was already answered.'
+  if (g.status === 'working') return 'She is still writing. Answer when she has finished.'
+  if (!yes) ask.state = 'no'
+  else if (!board) return 'The board is not ready.'
+  else {
+    // Marked before it runs, so a second click cannot do it twice.
+    ask.state = 'yes'
+    save(g)
+    await carryOut(board, ask)
+  }
+  save(g)
+  const broke = (ask.state as Ask['state']) === 'failed'
+  const told = yes ? `Yes: ${ask.says}` : `No, do not: ${ask.says}`
+  g.turns.push({ who: 'you', at: new Date().toISOString(), text: told })
+  turn(g, yes ? `The user said yes on the page to: ${ask.says}\n\nThe board has carried it out. Its answer: ${ask.result}\n\nTell the user in a line or two what was done${broke ? ', and plainly what went wrong' : ''}.` : `The user said no on the page to: ${ask.says}\n\nNothing was changed. Acknowledge in one line and ask what they want instead, if anything.`, false)
   return undefined
 }

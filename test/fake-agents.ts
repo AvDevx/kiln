@@ -39,9 +39,10 @@ export interface AgentLog {
   /** How many questions the manager was asked. */
   asked: number
   /** Every sandbox that was started. */
-  sandboxes: { branch: string; baseBranch?: string }[]
+  /** `installed`: the repo's packages were installed for it. `reused`: it took over a working copy kept from before. */
+  sandboxes: { branch: string; baseBranch?: string; installed: boolean; reused: boolean }[]
   /** Every agent session that was run, in order. */
-  runs: { name: string; stage: string; branch: string }[]
+  runs: { name: string; stage: string; branch: string; resumed?: string }[]
 }
 
 const tag = (name: string, value: string | undefined) => (value === undefined ? [] : [`<${name}>\n${value}\n</${name}>`])
@@ -61,7 +62,7 @@ export function fakeAgents(scriptFile: string, logFile: string): Agents {
       return script.manager ?? '{"check": false, "why": "The scripted manager put the whole team on it."}'
     },
 
-    async createSandbox(options) {
+    async createSandbox(options, keep = false) {
       const cwd = options.cwd ?? process.cwd()
       const { branch } = options
       const git = (args: string[], at = cwd) => execFileSync('git', args, { cwd: at, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -73,8 +74,10 @@ export function fakeAgents(scriptFile: string, logFile: string): Agents {
       } catch {
         exists = false
       }
-      git(exists ? ['worktree', 'add', '--quiet', worktreePath, branch] : ['worktree', 'add', '--quiet', '-b', branch, worktreePath, options.baseBranch ?? 'HEAD'])
-      log.sandboxes.push({ branch, baseBranch: options.baseBranch })
+      // As Sandcastle does: a working copy left on disk for the branch is used as it was left.
+      const reused = existsSync(worktreePath)
+      if (!reused) git(exists ? ['worktree', 'add', '--quiet', worktreePath, branch] : ['worktree', 'add', '--quiet', '-b', branch, worktreePath, options.baseBranch ?? 'HEAD'])
+      log.sandboxes.push({ branch, baseBranch: options.baseBranch, installed: Boolean(options.hooks?.sandbox?.onSandboxReady?.length), reused })
       save()
 
       return {
@@ -83,7 +86,7 @@ export function fakeAgents(scriptFile: string, logFile: string): Agents {
           const name = run.name ?? ''
           // The runner names a session after its stage: "review-12-r2".
           const stage = name.split('-')[0]!
-          log.runs.push({ name, stage, branch })
+          log.runs.push({ name, stage, branch, ...(run.resumeSession ? { resumed: run.resumeSession } : {}) })
           save()
           const steps = [script.stages[stage] ?? []].flat()
           const turn = times.get(stage) ?? 0
@@ -105,11 +108,11 @@ export function fakeAgents(scriptFile: string, logFile: string): Agents {
             commits.push({ sha: git(['rev-parse', 'HEAD'], worktreePath) })
           }
           const stdout = [...tag('note', step.note), ...tag('summary', step.summary), ...tag('verdict', step.verdict), ...tag('findings', step.findings), ...tag('blocked', step.blocked)].join('\n')
-          return { stdout, commits }
+          return { stdout, commits, sessionId: `session-of-${name}` }
         },
         async close() {
-          // The working copy goes; the branch and its commits stay.
-          git(['worktree', 'remove', '--force', worktreePath])
+          // The working copy goes, unless it is kept; the branch and its commits stay.
+          if (!keep) git(['worktree', 'remove', '--force', worktreePath])
         }
       }
     }

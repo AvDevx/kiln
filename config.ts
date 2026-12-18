@@ -84,7 +84,8 @@ export interface FactoryConfig {
   labels: { ready: string; handBack: string; priority?: string }
   /** A work tracker to keep in step with each feature. Optional. A machine can set its own in kiln.local.json. */
   tracker?: Tracker
-  team: { developers: number; sendBacks: number; ticketsPerRun: number }
+  /** `freshAfterSteps`: a role sent work back carries on in its session unless that session took more steps than this (150 if left out). */
+  team: { developers: number; sendBacks: number; ticketsPerRun: number; freshAfterSteps?: number }
   /** After how many minutes without a step an agent is shown as quiet (5 if left out) and as stuck (15), and for how many days after a merge a ticket's steps are kept (30). */
   watch?: { quietMinutes?: number; stuckMinutes?: number; keepStepsDays?: number }
   /** First names for the team, by 'manager' or flow stage id; one per seat. Shown on the board only. */

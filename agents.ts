@@ -10,7 +10,7 @@
 
 import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { createSandbox, type CreateSandboxOptions, type SandboxRunOptions } from '@ai-hero/sandcastle'
+import { createSandbox, createWorktree, type CreateSandboxOptions, type SandboxRunOptions } from '@ai-hero/sandcastle'
 
 /** What one agent session left behind. */
 export interface AgentRun {
@@ -20,6 +20,8 @@ export interface AgentRun {
   commits: { sha: string }[]
   /** The session's log on this machine, when one was kept. */
   logFilePath?: string
+  /** Claude's id for the session, to carry on from it later. */
+  sessionId?: string
 }
 
 /** A working copy of a repo on a branch of its own, where agents run one after another. */
@@ -35,8 +37,12 @@ export interface AgentSandbox {
 export interface Agents {
   /** One short question to Claude, with no tools. Undefined when Claude cannot be reached or says no. */
   ask(prompt: string): Promise<string | undefined>
-  /** Start a sandbox on a branch, creating the branch and its working copy. Rejects. */
-  createSandbox(options: CreateSandboxOptions): Promise<AgentSandbox>
+  /**
+   * Start a sandbox on a branch, creating the branch and its working copy. Rejects.
+   * With `keep`, closing the sandbox leaves the working copy on disk, and a later sandbox on the same branch uses it
+   * as it was left, packages and all.
+   */
+  createSandbox(options: CreateSandboxOptions, keep?: boolean): Promise<AgentSandbox>
 }
 
 // ---------------------------------------------------------------------------
@@ -62,7 +68,20 @@ const real: Agents = {
       })
     })
   },
-  createSandbox: (options) => createSandbox(options)
+  async createSandbox(options, keep = false) {
+    // A working copy made on its own outlives the sandbox that used it. Tried on a real repo: it is reused as left.
+    const sandbox = keep
+      ? await (await createWorktree({ branchStrategy: { type: 'branch', branch: options.branch, ...(options.baseBranch ? { baseBranch: options.baseBranch } : {}) }, ...(options.cwd ? { cwd: options.cwd } : {}), ...(options.copyToWorktree ? { copyToWorktree: options.copyToWorktree } : {}), ...(options.timeouts ? { timeouts: options.timeouts } : {}) })).createSandbox({ sandbox: options.sandbox, ...(options.hooks ? { hooks: options.hooks } : {}), ...(options.timeouts ? { timeouts: options.timeouts } : {}) })
+      : await createSandbox(options)
+    return {
+      worktreePath: sandbox.worktreePath,
+      async run(run) {
+        const result = await sandbox.run(run)
+        return { stdout: result.stdout, commits: result.commits, logFilePath: result.logFilePath, sessionId: result.iterations.at(-1)?.sessionId }
+      },
+      close: () => sandbox.close()
+    }
+  }
 }
 
 /** The agents in use. Read it where it is called, never keep a copy: it can be swapped. */
