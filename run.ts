@@ -22,6 +22,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { areaOf, changedFrom, criteriaOf, criteriaTable, lookFirst, mergeResults, missingFrom, numbered, outsideArea, resultsFrom, type CheckRun, type Criterion, type Proof } from './proof.ts'
 import { dailyStop, pausedUntil, planLimit, ticketStop } from './cost.ts'
 import { plainStep, plainStepsIn } from './steps.ts'
+import { namedBase } from './base.ts'
 import { DESIGN_MAX, designHold, featureDesignFor, takeVersion, versionsIn } from './studio.ts'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -230,7 +231,7 @@ async function prepareAhead(repoKey: string, repo: RepoConfig, me: string): Prom
       // Only a ticket nobody has started: a branch that is there already belongs to a run.
       if (tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path) !== undefined) continue
       console.log(`  preparing #${issue.number} ${issue.title}: the workspace`)
-      const sandbox = await openSandbox(repo, branch, setup, on?.stackOn ? `origin/${on.stackOn.branch}` : `origin/${repo.baseBranch}`, true)
+      const sandbox = await openSandbox(repo, branch, setup, on?.stackOn ? `origin/${on.stackOn.branch}` : `origin/${baseOf(repo, issue.body)}`, true)
       await sandbox.close()
       rest(repo, branch, true)
     }
@@ -436,7 +437,22 @@ async function assignWork(repoKey: string, repo: RepoConfig, me: string, dryRun:
   }
 }
 
+/** Base branches named by tickets that have been fetched in this run. */
+const fetchedBases = new Set<string>()
+
+/** The branch a ticket is built on and its pull request goes to: the one the ticket names, else the repo's base branch. */
+function baseOf(repo: RepoConfig, body: string): string {
+  const named = namedBase(body)
+  if (!named || named === repo.baseBranch) return repo.baseBranch
+  const key = `${repo.path} ${named}`
+  if (!fetchedBases.has(key) && tryRun('git', ['fetch', '--quiet', 'origin', named], repo.path) !== undefined) fetchedBases.add(key)
+  return named
+}
+
 function skipReason(repo: RepoConfig, me: string, issue: ApiIssue, body: string, retry: boolean): string | undefined {
+  // A ticket can name the branch it is built on. A branch that is not on GitHub cannot be built on.
+  const named = namedBase(body)
+  if (named && named !== repo.baseBranch && tryRun('git', ['ls-remote', '--exit-code', '--heads', 'origin', named], repo.path) === undefined) return `it names the base branch ${named}, which is not on GitHub`
   // The factory only builds tickets assigned to the person running it.
   const assignees = (issue.assignees ?? []).map((a) => a.login)
   if (!assignees.includes(me)) return assignees.length ? `assigned to ${assignees.join(', ')}, not to you` : `not assigned to you (${me})`
@@ -509,7 +525,7 @@ function track(card: string | undefined, goal: TrackerGoal, facts: string[]): vo
 const MERGE_NEWS_DAYS = 14
 
 function syncMerged(repoKey: string, repo: RepoConfig, dryRun: boolean): void {
-  const prs: MergedPr[] = gh.mergedPullRequests(repo.github, repo.baseBranch)
+  const prs: MergedPr[] = gh.mergedPullRequests(repo.github)
   const recorded = new Set(readEvents().filter((e) => e.repo === repoKey && e.kind === 'merged').map((e) => e.issue))
   const closedCards = new Map<string, string[]>()
   const closedNow = new Set<number>()
@@ -520,6 +536,10 @@ function syncMerged(repoKey: string, repo: RepoConfig, dryRun: boolean): void {
     const number = Number(match[1])
     const issue = gh.issueOrNull(repo.github, number)
     if (!issue) continue
+    // Merged means merged into the branch the ticket was built on: the repo's base branch, or the one the ticket names.
+    // A pull request stacked on another ticket's branch is not there yet.
+    const into = namedBase(issue.body ?? '') ?? repo.baseBranch
+    if (pr.baseRefName !== into) continue
     if (issue.state !== 'open') {
       // GitHub closes a ticket itself when the base branch is the repository's default one. Nothing is left
       // to close, but the tracker has not heard of the merge: tell it, once.
@@ -527,15 +547,15 @@ function syncMerged(repoKey: string, repo: RepoConfig, dryRun: boolean): void {
       console.log(`  ${dryRun ? 'would note' : 'noting'} #${number} ${issue.title} (merged in ${pr.url}, already closed)`)
       if (dryRun) continue
       record({ repo: repoKey, kind: 'merged', issue: number, detail: pr.url })
-      note(cardOf(issue.body), `Ticket #${number} "${issue.title}" was merged into ${repo.baseBranch}: ${pr.url}`)
+      note(cardOf(issue.body), `Ticket #${number} "${issue.title}" was merged into ${into}: ${pr.url}`)
       continue
     }
     console.log(`  ${dryRun ? 'would close' : 'closing'} #${number} ${issue.title} (merged in ${pr.url})`)
     if (dryRun) continue
-    gh.closeIssue(repo.github, number, `Merged into \`${repo.baseBranch}\` in ${pr.url}. Closed by the Kiln runner.`)
+    gh.closeIssue(repo.github, number, `Merged into \`${into}\` in ${pr.url}. Closed by the Kiln runner.`)
     record({ repo: repoKey, kind: 'merged', issue: number, detail: pr.url })
     closedNow.add(number)
-    note(cardOf(issue.body), `Ticket #${number} "${issue.title}" was merged into ${repo.baseBranch}: ${pr.url}`)
+    note(cardOf(issue.body), `Ticket #${number} "${issue.title}" was merged into ${into}: ${pr.url}`)
   }
 
   // Listed directly, not searched: GitHub's search lags behind a close by
@@ -824,7 +844,7 @@ interface Again {
 async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agentEnv: Record<string, string>, worker: number, again?: Again): Promise<string> {
   const branch = branchFor(issue.number)
   const on = ahead.get(issue.number)
-  const baseRef = on?.stackOn ? `origin/${on.stackOn.branch}` : `origin/${repo.baseBranch}`
+  const baseRef = on?.stackOn ? `origin/${on.stackOn.branch}` : `origin/${baseOf(repo, issue.body)}`
   const logBase = join(repo.path, '.sandcastle', 'logs', branch.replaceAll('/', '-'))
   const say = (message: string) => console.log(`  [#${issue.number}] ${message}`)
   const { parentSpec, comments } = ticketContext(repo, issue)
@@ -934,7 +954,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
         return work()
       }
       // A backend repo's own service runs this ticket's work once there are commits to run.
-      const ownWork = Boolean(repo.service) && !repo.browser && Number(tryRun('git', ['rev-list', '--count', `origin/${repo.baseBranch}..${branch}`], repo.path) ?? 0) > 0
+      const ownWork = Boolean(repo.service) && !repo.browser && Number(tryRun('git', ['rev-list', '--count', `origin/${baseOf(repo, issue.body)}..${branch}`], repo.path) ?? 0) > 0
       const lent = await slow(repoKey, 'backend', 'Waiting for a turn on the local backend.', issue.number, () => borrow([
         ...(on?.relies ?? []).map((r) => ({ key: r.key, repo: repos[r.key]!, issue: r.issue, branch: r.branch })),
         ...(ownWork ? [{ key: repoKey, repo, issue: issue.number, branch, local: true }] : [])
@@ -1196,7 +1216,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   }
 
   // The proof: the checks as the runner runs them now, a result for each criterion, and what changed.
-  const base = on?.stackOn ? `origin/${on.stackOn.branch}` : `origin/${repo.baseBranch}`
+  const base = on?.stackOn ? `origin/${on.stackOn.branch}` : `origin/${baseOf(repo, issue.body)}`
   const checks = repo.checks.length ? await slow(repoKey, 'checks', 'The runner is running the checks itself, after the last commit.', issue.number, () => runChecks(repo, branch, base)) : undefined
   const changed = changedFrom(tryRun('git', ['diff', '--numstat', `${base}...${branch}`], repo.path) ?? '')
   const evidence = { criteria: mergeResults(criteria, [...marked.values()].map((m) => m.results)), ...(checks ? { checks } : {}), changed, ...(outsideArea(changed.map((c) => c.file), areaOf(issue.body ?? '')) ? { outside: outsideArea(changed.map((c) => c.file), areaOf(issue.body ?? ''))! } : {}), ...(riskiest ? { riskiest } : {}) }
@@ -1241,7 +1261,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     ...flow.slice(0, BUILD_AT).filter(used).flatMap(section),
     `Closes #${issue.number}`,
     '',
-    ...(on?.stackOn ? [`**Stacked on ${on.stackOn.pr}.** This pull request is based on that one's branch, so it shows only its own changes. Merge that one first; GitHub then points this one at \`${repo.baseBranch}\`.`, ''] : []),
+    ...(on?.stackOn ? [`**Stacked on ${on.stackOn.pr}.** This pull request is based on that one's branch, so it shows only its own changes. Merge that one first; GitHub then points this one at \`${baseOf(repo, issue.body)}\`.`, ''] : []),
     ...(on?.notes.filter((n) => n.startsWith('This ticket relies on')).map((n) => `**Relies on unmerged work in another repo.** ${n.split('. Build against')[0]}. Built against the agreed contract.`) ?? []),
     ...(on?.notes.some((n) => n.startsWith('This ticket relies on')) ? [''] : []),
     ...(liveLine ? [`**Live backend.** ${liveLine}`, ''] : []),
@@ -1266,7 +1286,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     return `${again.pr.url} (second try: passed)`
   }
   // Draft pull requests are not available on every GitHub plan.
-  const url = gh.createPullRequest(repo.github, { base: on?.stackOn?.branch ?? repo.baseBranch, head: branch, title: issue.title, bodyFile, draft: Boolean(unresolved) })
+  const url = gh.createPullRequest(repo.github, { base: on?.stackOn?.branch ?? baseOf(repo, issue.body), head: branch, title: issue.title, bodyFile, draft: Boolean(unresolved) })
   record({ repo: repoKey, kind: 'pr', issue: issue.number, role: 'Manager', detail: url })
   if (unresolved) {
     gh.swapLabel(repo.github, issue.number, READY_LABEL, HANDBACK_LABEL)

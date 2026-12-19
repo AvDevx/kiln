@@ -35,6 +35,8 @@ export interface MergedPr {
   number: number
   url: string
   headRefName: string
+  /** The branch it was merged into. */
+  baseRefName: string
   mergedAt: string
 }
 
@@ -122,8 +124,8 @@ export interface GitHub {
   openPullRequests(repo: string, branch: string): { url: string; isDraft: boolean }[]
   /** The open pull requests from this branch with their text, comments and reviews. Throws. */
   discussedPullRequests(repo: string, branch: string): DiscussedPr[]
-  /** The last hundred pull requests merged into this branch. Throws. */
-  mergedPullRequests(repo: string, base: string): MergedPr[]
+  /** The last two hundred merged pull requests, each with the branch it went into. Throws. */
+  mergedPullRequests(repo: string): MergedPr[]
 
   /** Take one label off an issue and put another on. Throws. */
   swapLabel(repo: string, number: number, remove: string, add: string): void
@@ -271,7 +273,7 @@ const ghCli: GitHub = {
   },
   openPullRequests: (repo, branch) => JSON.parse(tryRun(['pr', 'list', '--repo', repo, '--head', branch, '--state', 'open', '--json', 'url,isDraft']) ?? '[]') as { url: string; isDraft: boolean }[],
   discussedPullRequests: (repo, branch) => JSON.parse(sh(['pr', 'list', '--repo', repo, '--head', branch, '--state', 'open', '--json', 'number,url,body,comments,reviews'])) as DiscussedPr[],
-  mergedPullRequests: (repo, base) => JSON.parse(sh(['pr', 'list', '--repo', repo, '--state', 'merged', '--base', base, '--limit', '100', '--json', 'number,url,headRefName,mergedAt'])) as MergedPr[],
+  mergedPullRequests: (repo) => JSON.parse(sh(['pr', 'list', '--repo', repo, '--state', 'merged', '--limit', '200', '--json', 'number,url,headRefName,baseRefName,mergedAt'])) as MergedPr[],
 
   swapLabel(repo, number, remove, add) {
     sh(['issue', 'edit', String(number), '--repo', repo, '--remove-label', remove, '--add-label', add])

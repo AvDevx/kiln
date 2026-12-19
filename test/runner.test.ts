@@ -4,6 +4,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
 import { afterEach, expect, test } from 'bun:test'
 import { BASE, CONFIG, everyonePasses, makeFactory, readyTicket, REPO_KEY, type Factory } from './harness/factory.ts'
 
@@ -31,6 +32,33 @@ test('a ready ticket that every agent passes gets a pull request', () => {
   expect(events.at(-1)).toMatchObject({ kind: 'pr', detail: pulls[0]!.url })
   expect(factory.pushedBranches()).toContain('agent/issue-1')
   expect(issues[0]!.labels).toContain(READY)
+})
+
+test('a ticket that names a base branch is built on it, and its pull request goes to it', () => {
+  factory = makeFactory({ issues: [readyTicket(1, { body: 'Tidy the line.\n\nBase branch: feat/edit-qty\n\n## Acceptance criteria\n\n- [ ] The line is tidy' })], stages: everyonePasses() })
+  // The feature branch is on GitHub, one commit ahead of the repo's base branch.
+  const git = (...a: string[]) => execFileSync('git', a, { cwd: factory.repoPath, stdio: 'pipe' })
+  git('checkout', '--quiet', '-b', 'feat/edit-qty')
+  writeFileSync(join(factory.repoPath, 'feature.txt'), 'only on the feature branch\n')
+  git('add', '-A')
+  git('commit', '--quiet', '-m', 'feature work')
+  git('push', '--quiet', 'origin', 'feat/edit-qty')
+  git('checkout', '--quiet', BASE)
+
+  const run = factory.run()
+
+  expect(run.code).toBe(0)
+  expect(factory.agents().sandboxes[0]).toMatchObject({ branch: 'agent/issue-1', baseBranch: 'origin/feat/edit-qty' })
+  expect(factory.repo().pulls[0]).toMatchObject({ head: 'agent/issue-1', base: 'feat/edit-qty' })
+})
+
+test('a ticket that names a base branch GitHub does not have is left alone, and says why', () => {
+  factory = makeFactory({ issues: [readyTicket(1, { body: 'Base branch: feat/gone' })], stages: everyonePasses() })
+
+  const run = factory.run()
+
+  expect(run.output).toContain('it names the base branch feat/gone, which is not on GitHub')
+  expect(factory.repo().pulls).toHaveLength(0)
 })
 
 test('a reviewer who keeps asking for changes ends in a draft pull request, handed back', () => {

@@ -38,6 +38,8 @@ On top of what those files say:
 
 The tickets will be built by an agent that cannot ask questions. Each one must stand on its own: name the files or area, state acceptance criteria that can be checked, and say what is out of scope.
 
+A ticket is built on the repository's base branch and its pull request goes there. When the work belongs on another branch, such as a feature branch still in review, put a line of its own in the ticket: `Base branch: <name>`. The team then starts from that branch and opens the pull request against it.
+
 ## Stage 4: After the user publishes
 
 You are told when the board has published, with the issue numbers.

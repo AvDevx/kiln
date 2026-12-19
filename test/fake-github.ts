@@ -111,7 +111,7 @@ export function fakeGitHub(file: string): GitHub {
     hasPullRequest: (repo, branch, wanted) => pullsFrom(repo, branch, wanted).length > 0,
     openPullRequests: (repo, branch) => pullsFrom(repo, branch, 'open').map((p) => ({ url: p.url, isDraft: p.draft })),
     discussedPullRequests: missing('discussedPullRequests'),
-    mergedPullRequests: (repo, base) => (repoOf(repo)?.pulls ?? []).filter((p) => p.state === 'merged' && p.base === base).map((p) => ({ number: p.number, url: p.url, headRefName: p.head, mergedAt: p.mergedAt ?? new Date().toISOString() })),
+    mergedPullRequests: (repo) => (repoOf(repo)?.pulls ?? []).filter((p) => p.state === 'merged').map((p) => ({ number: p.number, url: p.url, headRefName: p.head, baseRefName: p.base, mergedAt: p.mergedAt ?? new Date().toISOString() })),
 
     createIssue(repo, issue) {
       fresh()
