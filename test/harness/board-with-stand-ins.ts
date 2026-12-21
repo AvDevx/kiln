@@ -23,7 +23,7 @@ useSessions({
     let closed = false
     let n = 0
     return {
-      async send(text, hear) {
+      async send(text, hear, images) {
         hear({ type: 'session', id: options.resume ?? 'practice-session' })
         // The manager's stand-in uses her real tools, so the levels can be watched: "fold 15 into 14" asks, "send this back" acts.
         const use = async (name: string, args: object) => JSON.parse((await options.tools!.find((t) => t.name === name)!.run(args)).content[0]!.text)
@@ -79,7 +79,7 @@ useSessions({
           hear({ type: 'said', text: short })
           return {}
         }
-        const reply = `This is the practice board, so a script answers, not Claude. That was message ${++n} of this open session, and you wrote ${text.split(/\s+/).length} words. The answer arrives a word at a time, as a real one does.`
+        const reply = `This is the practice board, so a script answers, not Claude. That was message ${++n} of this open session, and you wrote ${text.split(/\s+/).length} words${images?.length ? ` and sent ${images.length} picture${images.length === 1 ? '' : 's'}` : ''}. The answer arrives a word at a time, as a real one does.`
         for (const word of reply.split(/(?<= )/)) {
           await new Promise((r) => setTimeout(r, 70))
           hear({ type: 'words', text: word })

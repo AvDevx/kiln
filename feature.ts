@@ -17,7 +17,7 @@ import { createInterface } from 'node:readline/promises'
 import { allRepos, config, HERE, repoOrFail, repos } from './config.ts'
 import { github as gh } from './github.ts'
 import { KILN_HOME } from './home.ts'
-import { problemsWith, PROPOSING, publish, readProposal } from './proposal.ts'
+import { problemsWith, PROPOSING, publish, readProposal, settleRepos } from './proposal.ts'
 import { startOf } from './start.ts'
 import { record } from './state.ts'
 
@@ -76,6 +76,7 @@ try {
 }
 if (!proposal) fail('\nThe session left no proposal. Nothing was published.')
 for (const item of [...proposal.tickets, ...(proposal.spec ? [proposal.spec] : [])]) if (!item.repo && repoKey) item.repo = repoKey
+settleRepos(proposal, repos)
 console.log('\nKiln: the session proposes:\n')
 if (proposal.spec) console.log(`  spec      ${proposal.spec.repo}: ${proposal.spec.title}`)
 for (const t of proposal.tickets) {

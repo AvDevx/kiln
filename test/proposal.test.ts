@@ -11,7 +11,7 @@ const dir = mkdtempSync(join(tmpdir(), 'kiln-proposal-'))
 process.env.KILN_HOME = dir
 const { useGitHub } = await import('../github.ts')
 const { fakeGitHub } = await import('./fake-github.ts')
-const { choreBlocking, chores, problemsWith, publish, setChore, splitProposal } = await import('../proposal.ts')
+const { choreBlocking, chores, problemsWith, publish, setChore, settleRepos, splitProposal } = await import('../proposal.ts')
 type Proposal = import('../proposal.ts').Proposal
 
 const file = join(dir, 'github.json')
@@ -116,4 +116,32 @@ test('a proposal that could not work is refused in words, before anything is pub
   expect(problemsWith({ tickets: [ticket('T1', { waitsFor: ['C9'] })], forYou: [] }, ['app'])[0]).toContain('For you')
   expect(problemsWith({ tickets: [ticket('T1', { body: '' })], forYou: [] }, ['app'])[0]).toContain('no description')
   expect(problemsWith({ tickets: [ticket('T1'), ticket('T2', { blockedBy: ['T1'] })], forYou: [] }, ['app'])).toEqual([])
+})
+
+test('a repo named as GitHub or its folder names it is read as the board\'s own name for it', () => {
+  const repos = {
+    'wms-app': { github: 'acme/wms_app', path: '/code/fe/wms_app' },
+    zenith: { github: 'acme/wms_app_zenith', path: '/code/fe/wms_app_zenith' },
+    docking: { github: 'acme/cross-dock', path: '/code/be/cross_docking' }
+  }
+  const named = (repo: string) => {
+    const p: Proposal = { spec: { repo, title: 'Spec', body: 'All of it.' }, tickets: [ticket('T1', { repo })], forYou: [] }
+    settleRepos(p, repos)
+    expect(p.spec!.repo).toBe(p.tickets[0]!.repo)
+    return p.tickets[0]!.repo
+  }
+  expect(named('wms-app')).toBe('wms-app')
+  expect(named('wms_app')).toBe('wms-app')
+  expect(named('acme/wms_app')).toBe('wms-app')
+  expect(named('WMS_App')).toBe('wms-app')
+  expect(named('wms_app_zenith')).toBe('zenith')
+  expect(named('cross_docking')).toBe('docking')
+  expect(named('cross-dock')).toBe('docking')
+  // A name no repo answers to is left as written, so the person is told about it.
+  expect(named('nowhere')).toBe('nowhere')
+  // A name two repos answer to is not guessed.
+  const twins = { one: { github: 'acme/shop', path: '/a/one' }, two: { github: 'other/shop', path: '/a/two' } }
+  const p: Proposal = { tickets: [ticket('T1', { repo: 'shop' })], forYou: [] }
+  settleRepos(p, twins)
+  expect(p.tickets[0]!.repo).toBe('shop')
 })

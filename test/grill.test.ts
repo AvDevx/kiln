@@ -1,7 +1,7 @@
 // What a session on the board may run: a grilling can read GitHub and nothing more.
 
 import { afterAll, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -249,4 +249,95 @@ test('a feature with no screen gets no designer; skipping a design lets its tick
   expect(designHold('app', 41)).toBeUndefined()
   closeGrill(`f-${g.id}`)
   closeGrill(g.id)
+})
+
+test('a feature gets a short name from its session, and the name the person gives it is kept over any other', async () => {
+  const { nameOf, renameGrill, startGrill } = await import('../grill.ts')
+  const { featureReview } = await import('../studio.ts')
+  const { repos } = await import('../config.ts')
+  ;(repos as Record<string, unknown>).app = { path: process.env.KILN_HOME, github: 'acme/app', baseBranch: 'main' }
+  const idea = 'when a shopper has a code we should take money off the basket and it must work for percent codes and for fixed amounts and also expire'
+  const proposal = { tickets: [{ id: 'T1', repo: 'app', title: 'Code box in the basket', body: 'A box and a button.', screen: true }] }
+  const fake = fakeSessions((text, n) => (text.includes('You are the UI designer') ? 'Drawn.' : n === 1 ? 'KILN-NAME: "Discount codes at checkout."\n\nHere is what I found.' : 'KILN-NAME: Something else\n\nTickets.\n\n```kiln-proposal\n' + JSON.stringify(proposal) + '\n```'), true)
+  useSessions(fake)
+
+  // Before the session has said anything, the name is the start of what the person typed, cut at a word.
+  expect(nameOf({ card: idea })).toBe('when a shopper has a code we should take money off the…')
+  expect(nameOf({ card: 'AT-12' })).toBe('AT-12')
+  const g = startGrill(idea, 'app')
+  await settle()
+  // The name shows as soon as it is written, and its line is never part of the message.
+  expect(nameOf(g)).toBe('Discount codes at checkout')
+  expect(g.turns.at(-1)!.text).toBe('Here is what I found.')
+  fake.opened[0]!.finish()
+  await settle()
+  expect(g.turns.at(-1)!.text).toBe('Here is what I found.')
+  // What the person typed is kept as it was: the session is carried on from it.
+  expect(g.card).toBe(idea)
+
+  expect(renameGrill(g.id, '  Promo   codes ')).toBeUndefined()
+  expect(nameOf(g)).toBe('Promo codes')
+  replyGrill(g.id, 'Go on.')
+  await settle()
+  fake.opened[0]!.finish()
+  await settle()
+  await settle()
+  expect(nameOf(g)).toBe('Promo codes')
+  // The design that was started for it carries the name the person gave.
+  expect(featureReview(g.id)!.title).toBe('Promo codes')
+  expect(renameGrill(g.id, 'Money off with a code')).toBeUndefined()
+  expect(featureReview(g.id)!.title).toBe('Money off with a code')
+  expect(getGrill(`f-${g.id}`)!.card).toBe('Design for Money off with a code')
+
+  expect(renameGrill(g.id, '   ')).toBe('Give it a name.')
+  expect(renameGrill('nobody', 'A name')).toBe('No such session.')
+  expect(renameGrill(openChat(MANAGER).id, 'A name')).toBe('Only a feature can be renamed.')
+  for (const s of fake.opened) s.finish()
+  closeGrill(`f-${g.id}`)
+  closeGrill(g.id)
+})
+
+test('a session that gave no name takes the title of what it proposes', async () => {
+  const { nameOf, startGrill } = await import('../grill.ts')
+  const proposal = { spec: { repo: 'app', title: 'Gift wrapping', body: 'Wrap it.' }, tickets: [{ id: 'T1', repo: 'app', title: 'A wrap option', body: 'A tick box.' }, { id: 'T2', repo: 'app', title: 'Charge for wrap', body: 'Sums.' }] }
+  useSessions(fakeSessions(() => 'Tickets.\n\n```kiln-proposal\n' + JSON.stringify(proposal) + '\n```'))
+  const g = startGrill('let people pay a little more to have the parcel wrapped, with a note inside it', 'app')
+  await settle()
+  await settle()
+  expect(nameOf(g)).toBe('Gift wrapping')
+  closeGrill(g.id)
+})
+
+test('a message can carry pictures: the session gets them, the conversation keeps them, and closing it removes them', async () => {
+  const { grillImage } = await import('../grill.ts')
+  const fake = fakeSessions(() => 'I see it.')
+  useSessions(fake)
+  const png = { type: 'image/png', data: Buffer.from('not really a png').toString('base64') }
+  const chat = openChat({ kind: 'mate', role: 'review', title: 'Reviewer' })
+
+  // What cannot be sent is refused in plain words, and nothing reaches the session.
+  expect(replyGrill(chat.id, 'look', '', [{ type: 'image/svg+xml', data: png.data }])).toMatch(/PNG, JPEG, GIF and WebP/)
+  expect(replyGrill(chat.id, 'look', '', Array(6).fill(png))).toMatch(/5 pictures at most/)
+  expect(replyGrill(chat.id, 'look', '', [{ type: 'image/png', data: 'A'.repeat(7_000_000) }])).toMatch(/5 MB at most/)
+  expect(fake.opened).toHaveLength(0)
+
+  // Pictures alone are a message.
+  expect(replyGrill(chat.id, '', '', [png])).toBeUndefined()
+  await settle()
+  expect(fake.opened[0]!.seen[0]).toEqual([png])
+  const kept = getGrill(chat.id)!.turns[0]!.images!
+  expect(kept).toHaveLength(1)
+  const file = grillImage(chat.id, kept[0]!)!
+  expect(file.type).toBe('image/png')
+  expect(readFileSync(file.file).toString()).toBe('not really a png')
+  // A name that climbs out of the folder finds nothing.
+  expect(grillImage(chat.id, '../' + kept[0]!)).toBeUndefined()
+
+  // A message without pictures sends none.
+  expect(replyGrill(chat.id, 'thanks')).toBeUndefined()
+  await settle()
+  expect(fake.opened[0]!.seen[1]).toEqual([])
+
+  closeGrill(chat.id)
+  expect(existsSync(file.file)).toBe(false)
 })

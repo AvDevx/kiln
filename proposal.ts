@@ -2,7 +2,7 @@
 // place where they become GitHub issues. A session can only propose. Publishing happens here, on the person's word.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { github as gh } from './github.ts'
 import { KILN_HOME } from './home.ts'
 
@@ -100,6 +100,24 @@ function inOrder(tickets: ProposedTicket[]): ProposedTicket[] | undefined {
     out.push(...left.splice(i, 1))
   }
   return out
+}
+
+/**
+ * Give every ticket the board's own name for its repo. A session works inside the checkout, so it may name the repo as
+ * GitHub or the folder does ("wms_app") where the board says "wms-app". A name that no repo answers to, or that two
+ * do, is left as written, so the person is told about it.
+ */
+export function settleRepos(p: Proposal, repos: Record<string, { github?: string; path?: string }>): void {
+  const same = (v: string) => v.trim().toLowerCase().replace(/[_\s]+/g, '-')
+  for (const item of [...p.tickets, ...(p.spec ? [p.spec] : [])]) {
+    if (!item.repo || item.repo in repos) continue
+    const want = same(item.repo)
+    const keys = Object.entries(repos).flatMap(([key, r]) => {
+      const names = [key, r.github ?? '', (r.github ?? '').split('/').pop() ?? '', r.path ? basename(r.path) : '']
+      return names.some((n) => n && same(n) === want) ? [key] : []
+    })
+    if (keys.length === 1) item.repo = keys[0]!
+  }
 }
 
 /** What stops this proposal from being published, in words for the person. Empty when nothing does. */

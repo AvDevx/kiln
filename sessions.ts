@@ -40,6 +40,12 @@ export interface SessionOptions {
   resume?: string
 }
 
+/** A picture sent with a message: what kind it is, and its bytes in base64. */
+export interface SentImage {
+  type: string
+  data: string
+}
+
 /** What a turn says as it goes. */
 export type Heard =
   | { type: 'session'; id: string }
@@ -53,7 +59,7 @@ export type Heard =
 
 export interface OpenSession {
   /** Send one message and hear the answer as it comes. Resolves when the turn has ended, with what went wrong if anything did. */
-  send(text: string, hear: (e: Heard) => void): Promise<{ error?: string }>
+  send(text: string, hear: (e: Heard) => void, images?: SentImage[]): Promise<{ error?: string }>
   /** Cut the turn in progress short. The session stays open. */
   interrupt(): Promise<void>
   /** End the session. It can be carried on later from its id. */
@@ -69,7 +75,7 @@ export interface Sessions {
 const real: Sessions = {
   open(options) {
     /** Messages waiting to be handed to Claude, and the one waiting for the next. */
-    const outbox: string[] = []
+    const outbox: { text: string; images?: SentImage[] }[] = []
     let wake: (() => void) | undefined
     let closed = false
     let turn: { hear: (e: Heard) => void; end: (r: { error?: string }) => void } | undefined
@@ -78,12 +84,16 @@ const real: Sessions = {
 
     async function* messages(): AsyncGenerator<SDKUserMessage> {
       while (!closed) {
-        const text = outbox.shift()
-        if (text === undefined) {
+        const next = outbox.shift()
+        if (next === undefined) {
           await new Promise<void>((r) => (wake = r))
           continue
         }
-        yield { type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: '' } as SDKUserMessage
+        // Pictures go first, as Claude reads them best, and the words after. A message of pictures alone has no words.
+        const content = next.images?.length
+          ? [...next.images.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.type, data: i.data } })), ...(next.text.trim() ? [{ type: 'text', text: next.text }] : [])]
+          : next.text
+        yield { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: '' } as SDKUserMessage
       }
     }
     const end = (r: { error?: string }) => {
@@ -137,7 +147,7 @@ const real: Sessions = {
     })()
 
     return {
-      send(text, hear) {
+      send(text, hear, images) {
         if (closed) return Promise.resolve({ error: 'The session has ended.' })
         // One turn at a time: a message sent while a stopped turn is still winding down waits for it to end.
         const next = busy.then(
@@ -145,7 +155,7 @@ const real: Sessions = {
             new Promise<{ error?: string }>((resolve) => {
               if (closed) return resolve({ error: 'The session has ended.' })
               turn = { hear, end: resolve }
-              outbox.push(text)
+              outbox.push({ text, ...(images?.length ? { images } : {}) })
               wake?.()
             })
         )

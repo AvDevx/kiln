@@ -23,7 +23,8 @@ import { docsWaiting, inspectFolder, jobFor, openDocsPr, setUp } from './onboard
 import { dailyStop, figures, pausedUntil, ticketFigures } from './cost.ts'
 import { designHold, featureDesigns, featureDir, featureReview, linkedTickets } from './studio.ts'
 import { github as gh, type GqlIssue, type GqlPr } from './github.ts'
-import { answerAsk, answerFeatureDesign, onFeatureVersion, onUsed, onStudioVersion, useBoard, closeGrill, editProposal, getGrill, listGrills, loadGrills, onGrillChange, openChat, publishProposal, replyGrill, startGrill, stopGrill } from './grill.ts'
+import type { SentImage } from './sessions.ts'
+import { answerAsk, answerFeatureDesign, onFeatureVersion, onUsed, onStudioVersion, useBoard, closeGrill, editProposal, getGrill, grillImage, imageProblem, IMAGE_BYTES_MOST, IMAGES_MOST, listGrills, loadGrills, nameOf, onGrillChange, openChat, publishProposal, renameGrill, replyGrill, startGrill, stopGrill } from './grill.ts'
 import { choreBlocking, chores, setChore } from './proposal.ts'
 import { canStart, dequeue, enqueue, queued, toFront, type Queued } from './queue.ts'
 import type { Board } from './controls.ts'
@@ -869,11 +870,11 @@ function fromThisPage(req: IncomingMessage): boolean {
   return fromBoardPage(req.headers, PORT)
 }
 
-async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readBody(req: IncomingMessage, most = 400_000): Promise<Record<string, unknown>> {
   let text = ''
   for await (const chunk of req) {
     text += String(chunk)
-    if (text.length > 400_000) throw new Error('Too large.')
+    if (text.length > most) throw new Error('Too large.')
   }
   return JSON.parse(text || '{}') as Record<string, unknown>
 }
@@ -1188,7 +1189,7 @@ async function snapshot(): Promise<string> {
     if (g.status === 'done' || g.about) continue
     const asks = g.turns.at(-1)?.questions?.length ?? 0
     const note = g.status === 'working' ? `Working: ${g.activity ?? 'thinking'}` : g.status === 'failed' ? `Stopped: ${g.error ?? 'the last turn failed'}` : asks ? `Your move: ${asks} question${asks === 1 ? '' : 's'} to answer` : g.proposal && !g.published ? `Your move: tickets to look over and publish (${g.proposal.tickets.length})` : 'Your move'
-    features.push({ id: `grill:${g.id}`, grill: g.id, repo: g.repo ?? 'several repos', title: g.card, card: /^[A-Z][A-Z0-9]*-\d+$/.test(g.card) ? g.card : undefined, station: 'grilling', note, tickets: [], updated: g.updated })
+    features.push({ id: `grill:${g.id}`, grill: g.id, repo: g.repo ?? 'several repos', title: nameOf(g), card: /^[A-Z][A-Z0-9]*-\d+$/.test(g.card) ? g.card : undefined, station: 'grilling', note, tickets: [], updated: g.updated })
   }
   // Each feature's one design, on the grilling that asked for it and then on the tickets it published.
   for (const d of featureDesigns()) {
@@ -1465,7 +1466,7 @@ const managerBoard: Board = {
     }
   },
   log: ({ repo, issue, last }) => readEvents().filter((e) => !LIVE_ONLY.has(e.kind) && (!repo || e.repo === repo) && (issue === undefined || e.issue === issue)).slice(-last).map(({ ts, kind, by, repo: r, issue: i, role, detail, error, what, did }) => ({ ts, kind, by, repo: r, issue: i, role, detail, error, what, did })),
-  chats: () => listGrills().map((g) => ({ id: g.id, about: g.about ? (g.about.kind === 'ticket' ? `ticket #${g.about.number}` : g.about.kind === 'design' ? `the design studio for #${g.about.number}` : g.about.kind === 'feature' ? `the design studio for "${g.about.title}"` : `chat with the ${g.about.title}`) : `grilling: ${g.card}`, repo: g.repo, status: g.status, waitingQuestions: g.status === 'waiting' ? (g.turns.at(-1)?.questions ?? []).map((q) => q.title) : [], ticketsToPublish: g.proposal && !g.published ? g.proposal.tickets.length : 0 })),
+  chats: () => listGrills().map((g) => ({ id: g.id, about: g.about ? (g.about.kind === 'ticket' ? `ticket #${g.about.number}` : g.about.kind === 'design' ? `the design studio for #${g.about.number}` : g.about.kind === 'feature' ? `the design studio for "${g.about.title}"` : `chat with the ${g.about.title}`) : `grilling: ${nameOf(g)}`, repo: g.repo, status: g.status, waitingQuestions: g.status === 'waiting' ? (g.turns.at(-1)?.questions ?? []).map((q) => q.title) : [], ticketsToPublish: g.proposal && !g.published ? g.proposal.tickets.length : 0 })),
   roles: () => flow.map((f) => f.role.toLowerCase()),
   repos: () => Object.keys(repos),
   startRun: async (body) => startRun({ ...body, by: `${named('manager', 0) ?? 'the manager'}, from the chat` }),
@@ -1832,11 +1833,18 @@ createServer(async (req, res) => {
     } else if (url.pathname === '/api/grill' && req.method === 'GET') {
       const g = own(req) ? getGrill(url.searchParams.get('id') ?? '') : undefined
       res.writeHead(g ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-      res.end(JSON.stringify(g ?? { error: 'No such session.' }))
+      // `title` is what the page calls it: a feature's short name, or the heading of a chat.
+      res.end(JSON.stringify(g ? { ...g, title: g.about ? g.card : nameOf(g) } : { error: 'No such session.' }))
+    } else if (url.pathname === '/api/grill/image' && req.method === 'GET') {
+      // A picture the person sent with a message, shown again in the conversation.
+      const hit = own(req) ? grillImage(url.searchParams.get('id') ?? '', url.searchParams.get('name') ?? '') : undefined
+      if (!hit) res.writeHead(404, { 'content-type': 'text/plain' }).end('No such picture.')
+      else res.writeHead(200, { 'content-type': hit.type, 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' }).end(readFileSync(hit.file))
     } else if (url.pathname.startsWith('/api/grill/') && req.method === 'POST') {
       // These start a Claude session that can publish issues, so only the board's own page may ask.
       if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
-      const body = await readBody(req)
+      // A reply can carry pictures, which are far larger than words.
+      const body = await readBody(req, url.pathname.endsWith('/reply') ? Math.ceil((IMAGES_MOST * IMAGE_BYTES_MOST * 4) / 3) + 400_000 : undefined)
       const id = String(body.id ?? '')
       const text = String(body.text ?? '').trim()
       // A session can carry an error of its own, so a refusal is kept apart from what is sent back.
@@ -1877,6 +1885,10 @@ createServer(async (req, res) => {
             out = openChat({ kind: 'ticket', repo, number: t.number, title: t.title, stage, pr: t.pr?.url, logs: t.logs?.map((l) => l.path) })
           }
         }
+      } else if (url.pathname.endsWith('/name')) {
+        // The person's own name for a feature. What they first typed is kept beside it.
+        refusal = renameGrill(id, String(body.name ?? ''))
+        if (!refusal) out = getGrill(id)!
       } else if (url.pathname.endsWith('/proposal')) {
         // The list as the person changed it on the page. Still nothing on GitHub.
         refusal = editProposal(id, body.proposal)
@@ -1888,14 +1900,15 @@ createServer(async (req, res) => {
         if (!refusal && g) {
           out = g
           const made = g.published?.issues ?? []
-          record({ repo: g.repo ?? '*', kind: 'action', by: 'person', detail: `published ${made.length} issue${made.length === 1 ? '' : 's'} for "${g.card.slice(0, 80)}"${g.published?.error ? ', and it stopped partway' : ''}` })
+          record({ repo: g.repo ?? '*', kind: 'action', by: 'person', detail: `published ${made.length} issue${made.length === 1 ? '' : 's'} for "${nameOf(g)}"${g.published?.error ? ', and it stopped partway' : ''}` })
         }
       } else if (url.pathname.endsWith('/reply')) {
         // Written from the manager's box on another page: she is told what the person has open, so "send this back" means that ticket.
         const at = body.open as { repo?: unknown; number?: unknown; page?: unknown } | undefined
         const key = String(at?.repo ?? '')
         const seen = repos[key] && Number.isInteger(Number(at?.number)) ? `ticket #${Number(at?.number)} in the repo "${key}"` : PAGES.includes(String(at?.page)) ? `the ${String(at?.page)} page` : ''
-        refusal = text ? replyGrill(id, text.slice(0, 20_000), seen ? `[From the board: the user wrote this with ${seen} open. "This" and "it" mean that, unless they say otherwise.]\n\n` : '') : 'Write an answer first.'
+        const images = body.images ?? []
+        refusal = imageProblem(images) ?? (text || (images as SentImage[]).length ? replyGrill(id, text.slice(0, 20_000), seen ? `[From the board: the user wrote this with ${seen} open. "This" and "it" mean that, unless they say otherwise.]\n\n` : '', images as SentImage[]) : 'Write an answer first.')
         if (!refusal) out = getGrill(id)!
       } else if (url.pathname.endsWith('/ask')) {
         // The person's yes or no to something the manager asked to do. Only a press on this page reaches here.

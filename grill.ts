@@ -13,10 +13,10 @@ import { flow, HANDBACK_LABEL, HERE, live, packDir, PRIORITY_LABEL, promptPath, 
 import { KILN_HOME } from './home.ts'
 import { startOf, type Start } from './start.ts'
 import { github as gh } from './github.ts'
-import { sessions, type OpenSession } from './sessions.ts'
+import { sessions, type OpenSession, type SentImage } from './sessions.ts'
 import { designDir, featureBrief, featureDir, featureReview, linkTickets, saveFeatureReview, studioBrief, takeVersion, versionsIn } from './studio.ts'
 import { carryOut, managerGuide, managerTools, type Ask, type Board } from './controls.ts'
-import { problemsWith, PROPOSING, publish, readProposal, splitProposal, type Proposal, type Published } from './proposal.ts'
+import { problemsWith, PROPOSING, publish, readProposal, settleRepos, splitProposal, type Proposal, type Published } from './proposal.ts'
 import { LOCAL_BACKEND } from './manager.ts'
 import { liveLogin } from './live.ts'
 
@@ -38,6 +38,8 @@ export interface Turn {
   who: 'you' | 'team'
   at: string
   text: string
+  /** The pictures the person sent with it, by the names they are kept under. */
+  images?: string[]
   questions?: Question[]
   /** What it did along the way, newest last: "Read app/orders.go". */
   steps?: string[]
@@ -56,6 +58,10 @@ export interface Grill {
   id: string
   /** The feature as the user typed it, or the heading of a chat. */
   card: string
+  /** A feature's short name: the session's own, or the person's. Without one, the start of `card` stands in. */
+  name?: string
+  /** The person gave the name, so nothing else changes it. */
+  named?: boolean
   repo?: string
   /** Set for a chat about a ticket or with a team member. Without it, this is the grilling of a new feature. */
   about?: About
@@ -104,6 +110,8 @@ The user's reply arrives as lines like "Q1: <the label they picked>", sometimes 
 You cannot be given permission during this conversation. If a tool call is refused, do not retry it: find another way, or tell the user plainly what you could not do.`
 
 const GRILL_END = `${PROPOSING}
+
+Begin your first message with a line of its own, \`KILN-NAME: <name>\`: the feature in three to seven plain words, as a person would look for it on a board ("Gift wrapping at checkout"). No quotes, no full stop, no ticket number. The page takes the line out and shows the name above the conversation, where the user can change it. Write it once, in your first message only.
 
 Do not tell the user to exit or to type any command: the page takes it from there.`
 
@@ -249,6 +257,44 @@ const idle = new Map<string, ReturnType<typeof setTimeout>>()
 const IDLE_MS = 20 * 60_000
 
 const fileOf = (id: string) => join(DIR, `${id}.json`)
+
+/** The pictures a person sends with a message are kept beside the conversations, a folder for each. */
+const IMAGES_DIR = join(KILN_HOME, 'state', 'grill-images')
+const IMAGE_KINDS: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }
+export const IMAGES_MOST = 5
+export const IMAGE_BYTES_MOST = 5_000_000
+const safeId = (id: string) => /^[\w-]+$/.test(id)
+
+/** What is wrong with the pictures sent with a message, in words for the person. Nothing when they are fine. */
+export function imageProblem(images: unknown): string | undefined {
+  if (!Array.isArray(images)) return 'The pictures did not arrive as a list.'
+  if (images.length > IMAGES_MOST) return `A message takes ${IMAGES_MOST} pictures at most.`
+  for (const i of images as Partial<SentImage>[]) {
+    if (typeof i?.type !== 'string' || !IMAGE_KINDS[i.type]) return 'Only PNG, JPEG, GIF and WebP pictures can be sent.'
+    if (typeof i.data !== 'string' || !i.data || !/^[A-Za-z0-9+/]+={0,2}$/.test(i.data)) return 'A picture did not arrive whole. Add it again.'
+    if (i.data.length * 0.75 > IMAGE_BYTES_MOST) return `A picture can be ${IMAGE_BYTES_MOST / 1_000_000} MB at most.`
+  }
+  return undefined
+}
+
+/** A picture kept with a conversation: where it is and what kind, for the page to show it. */
+export function grillImage(id: string, name: string): { file: string; type: string } | undefined {
+  const m = /^[\w-]+\.(png|jpg|gif|webp)$/.exec(name)
+  if (!m || !safeId(id)) return undefined
+  const file = join(IMAGES_DIR, id, name)
+  const type = Object.keys(IMAGE_KINDS).find((k) => IMAGE_KINDS[k] === m[1])!
+  return existsSync(file) ? { file, type } : undefined
+}
+
+function keepImages(id: string, images: SentImage[]): string[] {
+  const dir = join(IMAGES_DIR, id)
+  mkdirSync(dir, { recursive: true })
+  return images.map((i, n) => {
+    const name = `${Date.now().toString(36)}-${n}-${Math.random().toString(36).slice(2, 6)}.${IMAGE_KINDS[i.type]}`
+    writeFileSync(join(dir, name), Buffer.from(i.data, 'base64'))
+    return name
+  })
+}
 let changed: (id: string) => void = () => {}
 /** Be told each time a session has something new to show: a word written, a step taken, a turn ended. */
 export function onGrillChange(tell: (id: string) => void): void {
@@ -261,6 +307,58 @@ function save(g: Grill): void {
   writeFileSync(fileOf(g.id), JSON.stringify(g, null, 1))
 }
 
+const NAME_MOST = 80
+const tidyName = (v: string) => v.replace(/\s+/g, ' ').trim().replace(/^["'`*]+|["'`*.]+$/g, '').trim().slice(0, NAME_MOST)
+
+/** The name a session gave its feature, and the message without that line. A line still being written is held back too. */
+export function takeName(text: string): { text: string; name?: string } {
+  let name: string | undefined
+  const kept = text.split('\n').filter((line) => {
+    const m = /^\s*KILN-NAME:(.*)$/.exec(line)
+    if (m) name ??= tidyName(m[1]!) || undefined
+    return !m
+  })
+  // The start of the line, before its colon has arrived.
+  const last = kept.at(-1)?.trim() ?? ''
+  if (last.length > 4 && 'KILN-NAME:'.startsWith(last)) kept.pop()
+  return { text: kept.join('\n').trim(), ...(name ? { name } : {}) }
+}
+
+/** What a feature is called on the board: its name, or the start of what the person typed. */
+export function nameOf(g: Pick<Grill, 'card' | 'name'>): string {
+  if (g.name) return g.name
+  const line = g.card.replace(/\s+/g, ' ').trim()
+  if (line.length <= 60) return line
+  const cut = line.slice(0, 60)
+  return `${cut.slice(0, cut.lastIndexOf(' ') > 30 ? cut.lastIndexOf(' ') : 60)}…`
+}
+
+/** Give a feature the name the person typed. The design drawn for it is called the same. */
+export function renameGrill(id: string, raw: string): string | undefined {
+  const g = grills.get(id)
+  if (!g) return 'No such session.'
+  if (g.about) return 'Only a feature can be renamed.'
+  const name = tidyName(raw)
+  if (!name) return 'Give it a name.'
+  Object.assign(g, { name, named: true })
+  save(g)
+  retitleDesign(g)
+  return undefined
+}
+
+/** A feature's design and the chat about it are called what the feature is called now. */
+function retitleDesign(g: Grill): void {
+  const title = nameOf(g)
+  const review = featureReview(g.id)
+  if (review && review.title !== title) saveFeatureReview(g.id, { ...review, title })
+  const chat = grills.get(`f-${g.id}`)
+  if (chat?.about?.kind === 'feature' && chat.about.title !== title) {
+    chat.about = { ...chat.about, title }
+    chat.card = `Design for ${title}`
+    save(chat)
+  }
+}
+
 /** Read what an earlier board left. A turn it was in the middle of is gone with it. */
 export function loadGrills(): void {
   if (!existsSync(DIR)) return
@@ -269,11 +367,19 @@ export function loadGrills(): void {
     try {
       const g = JSON.parse(readFileSync(join(DIR, name), 'utf8')) as Grill
       if (g.status === 'working') Object.assign(g, { status: 'failed', activity: undefined, error: 'The board was restarted in the middle of this turn. Send your last answer again, or say "carry on".' })
+      // A proposal kept from before is checked against the repos the board has now.
+      if (g.proposal && !g.published) {
+        settleRepos(g.proposal, repos)
+        g.problems = problemsWith(g.proposal, Object.keys(repos))
+      }
+      if (!g.about && !g.name && g.proposal) g.name = proposedName(g.proposal)
       grills.set(g.id, g)
     } catch {
       // A file that does not parse is left alone and not listed.
     }
   }
+  // A design drawn before its feature had a name is called by the name now.
+  for (const g of [...grills.values()]) if (!g.about && g.name) retitleDesign(g)
 }
 
 export const listGrills = () => [...grills.values()].sort((a, b) => b.updated.localeCompare(a.updated))
@@ -313,7 +419,7 @@ function stepOf(name: string, input: Record<string, unknown>): string {
   return name
 }
 
-function turn(g: Grill, text: string, first: boolean): void {
+function turn(g: Grill, text: string, first: boolean, images: SentImage[] = []): void {
   let start: Start
   try {
     start = g.about ? chatStart(g.about) : startOf(g.card, g.repo)
@@ -349,8 +455,18 @@ function turn(g: Grill, text: string, first: boolean): void {
   const written: string[] = []
   let writing = ''
   let lastSave = 0
+  /** What it has written so far. A feature's session names it in a line that is taken out of the message. */
+  const read = () => {
+    const all = [...written, writing.trim()].filter(Boolean).join('\n\n')
+    if (g.about) return void (reply.text = all)
+    const said = takeName(all)
+    reply.text = said.text
+    if (said.name && !g.named && !named) g.name = said.name
+  }
+  // A session names its feature once. A name it writes again later does not undo the first.
+  const named = !!g.name
   const show = () => {
-    reply.text = [...written, writing.trim()].filter(Boolean).join('\n\n')
+    read()
     // Kept to disk now and then, and told to the page every time, so the words show as they come.
     if (Date.now() - lastSave > 1500) {
       lastSave = Date.now()
@@ -373,8 +489,8 @@ function turn(g: Grill, text: string, first: boolean): void {
       reply.steps!.push(g.activity)
     }
     show()
-  }).then(({ error }) => {
-    reply.text = [...written, writing.trim()].filter(Boolean).join('\n\n')
+  }, images).then(({ error }) => {
+    read()
     // A session nobody writes to for a while is closed; the next message opens it again.
     idle.set(g.id, setTimeout(() => { if (open.get(g.id) === mine) { mine.close(); open.delete(g.id) } }, IDLE_MS).unref())
     if (mine.closed && open.get(g.id) === mine) open.delete(g.id)
@@ -434,16 +550,18 @@ export function openChat(about: About): Grill {
 }
 
 /** Send the user's answer and let the session carry on. */
-export function replyGrill(id: string, text: string, note = ''): string | undefined {
+export function replyGrill(id: string, text: string, note = '', images: SentImage[] = []): string | undefined {
   const g = grills.get(id)
   if (!g) return 'No such session.'
   if (g.status === 'working') return 'It is still working on the last message.'
   if (!g.session && !g.about) return 'This session never started properly. Start the feature again.'
-  g.turns.push({ who: 'you', at: new Date().toISOString(), text })
+  const wrong = imageProblem(images)
+  if (wrong) return wrong
+  g.turns.push({ who: 'you', at: new Date().toISOString(), text, ...(images.length ? { images: keepImages(g.id, images) } : {}) })
   // The session cannot see GitHub change under it, so it is told what Publish made before it hears anything else.
   const told = g.untold && g.published ? `[From the board: the proposal was published. ${g.published.issues.map((i) => `"${i.title}" is ${repos[i.repo]?.github ?? i.repo}#${i.number}`).join('; ')}. A change to any of these is now proposed with "change".]\n\n` : ''
   g.untold = false
-  turn(g, told + note + text, !g.session)
+  turn(g, told + note + text, !g.session, images)
   return undefined
 }
 
@@ -451,8 +569,13 @@ export function replyGrill(id: string, text: string, note = ''): string | undefi
 function propose(g: Grill, proposal: Proposal): void {
   // A feature kept in one repo need not name it on every ticket.
   for (const item of [...proposal.tickets, ...(proposal.spec ? [proposal.spec] : [])]) if (!item.repo && g.repo) item.repo = g.repo
+  settleRepos(proposal, repos)
   Object.assign(g, { proposal, problems: problemsWith(proposal, Object.keys(repos)), published: undefined })
+  if (!g.about && !g.name) g.name = proposedName(proposal)
 }
+
+/** A name for a feature whose session gave none: its spec's title, or its only ticket's. */
+const proposedName = (p: Proposal): string | undefined => tidyName(p.spec?.title ?? (p.tickets.length === 1 ? p.tickets[0]!.title : '')) || undefined
 
 /** Take the list as the person changed it on the page. */
 export function editProposal(id: string, raw: unknown): string | undefined {
@@ -484,7 +607,7 @@ export function publishProposal(id: string): string | undefined {
   if (problems.length) return problems.join(' ')
   const me = gh.loginOrUndefined()
   if (!me) return 'GitHub could not be reached, so nothing was published. Try again.'
-  g.published = publish(g.proposal, { repos, readyLabel: READY_LABEL, priorityLabel: PRIORITY_LABEL, me, feature: g.card, key: g.id })
+  g.published = publish(g.proposal, { repos, readyLabel: READY_LABEL, priorityLabel: PRIORITY_LABEL, me, feature: nameOf(g), key: g.id })
   g.untold = true
   // Which of the published tickets wait for the feature's design.
   if (!g.about) linkTickets(g.id, g.proposal.tickets.flatMap((t) => (t.number ? [{ repo: t.repo, number: t.number, screen: t.screen === true }] : [])))
@@ -512,6 +635,7 @@ export function closeGrill(id: string): string | undefined {
   open.delete(id)
   grills.delete(id)
   rmSync(fileOf(id), { force: true })
+  if (safeId(id)) rmSync(join(IMAGES_DIR, id), { recursive: true, force: true })
   return undefined
 }
 
@@ -541,8 +665,8 @@ export async function answerAsk(id: string, askId: string, yes: boolean): Promis
 /** Put the designer on a feature: its chat is opened and given the feature to draw. */
 function startDesign(g: Grill): void {
   const now = new Date().toISOString()
-  saveFeatureReview(g.id, { state: 'drawing', at: now, title: g.card, notes: featureReview(g.id)?.notes ?? [] })
-  const chat = openChat({ kind: 'feature', grill: g.id, title: g.card })
+  saveFeatureReview(g.id, { state: 'drawing', at: now, title: nameOf(g), notes: featureReview(g.id)?.notes ?? [] })
+  const chat = openChat({ kind: 'feature', grill: g.id, title: nameOf(g) })
   if (chat.status === 'working') return
   const ask = featureReview(g.id)!.notes.length ? 'Draw the design again from the feature as it now stands.' : 'Draw the first design for this feature.'
   chat.turns.push({ who: 'you', at: now, text: ask })
@@ -566,7 +690,7 @@ export function answerFeatureDesign(id: string, action: 'ask' | 'skip' | 'approv
   if (action === 'skip') {
     if (review?.state === 'approved') return 'This design is already approved.'
     stopGrill(`f-${id.replace(/[^A-Za-z0-9_-]/g, '_')}`)
-    saveFeatureReview(id, { state: 'skipped', at: now, title: review?.title ?? g?.card ?? '', notes: review?.notes ?? [] })
+    saveFeatureReview(id, { state: 'skipped', at: now, title: review?.title ?? (g ? nameOf(g) : ''), notes: review?.notes ?? [] })
     return undefined
   }
   if (!review || review.state !== 'waiting') return 'There is no design waiting for your answer.'

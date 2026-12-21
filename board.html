@@ -610,11 +610,21 @@
   .dock-say textarea { flex: 1; resize: none; padding: 8px 10px; border: 1px solid var(--steel); border-radius: 6px; background: #0e151c; color: inherit; font: inherit; }
   .dock-say textarea:focus-visible { outline: 2px solid var(--paint); outline-offset: 1px; }
   .turn { margin: 0 0 18px; }
+  /* Pictures: the ones waiting to be sent under a message box, and the ones sent, in the conversation. */
+  .pics { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .pics:empty { display: none; } .say .pics { margin-top: 8px; } .dock-pics { padding: 0 14px; } .dock-pics .pics { padding-top: 10px; }
+  .wait-pic { position: relative; display: block; } .wait-pic img { display: block; width: 64px; height: 64px; object-fit: cover; border-radius: 6px; border: 1px solid var(--steel); background: #0a1016; }
+  .wait-pic button { position: absolute; top: -7px; right: -7px; width: 22px; height: 22px; padding: 0; border: 1px solid var(--steel); border-radius: 50%; background: #0a1016; color: #e3ecf4; font: 700 14px/1 var(--body); cursor: pointer; }
+  .wait-pic button:hover { background: var(--halt); color: #fff; } .wait-pic button:focus-visible, .add-pic:focus-visible { outline: 2px solid var(--paint); outline-offset: 2px; }
+  .pics-note { flex-basis: 100%; margin: 0; color: #ffcbc5; font-size: 13px; }
+  .sent-pics { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .sent-pics:first-child { margin-top: 0; }
+  .sent-pics img { display: block; max-width: 160px; max-height: 120px; border-radius: 6px; border: 1px solid #0006; background: #0a1016; }
+  textarea.over { outline: 2px dashed var(--paint); outline-offset: 2px; }
   .turn.you { margin-left: 15%; background: var(--steel); border-radius: 10px 10px 2px 10px; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .turn.you::before { content: "You"; display: block; font: 700 13px/1 var(--sign); color: #c9d6e2; margin-bottom: 5px; }
   .turn.team .md { padding: 0; max-height: none; font-size: 14.5px; line-height: 1.6; }
   .turn.team .md p { max-width: 72ch; }
   .did { margin: 0 0 10px; font-size: 12.5px; color: #8fa3b5; }
+  .did.asked { margin: -8px 0 18px; font-size: 13px; } .did.asked p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #c5d2de; }
   .did summary { cursor: pointer; } .did ol { margin: 6px 0 0; padding-left: 20px; }
   .busy-line { display: flex; align-items: center; gap: 10px; color: var(--paint); font-size: 14px; margin: 4px 0 18px; }
   .busy-line::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--paint); animation: beat 1s ease-in-out infinite; }
@@ -2173,6 +2183,50 @@ const send = async (path, body) => {
   const out = await res.json().catch(() => ({ error: 'The board gave an answer that could not be read.' }))
   return [res.ok, out]
 }
+// ---- Pictures sent with a message ----
+const PIC_KINDS = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'], PICS_MOST = 5, PIC_BYTES_MOST = 5_000_000
+/** The pictures waiting to be sent, by conversation. Kept here so a redraw of the conversation does not lose them. */
+const picked = new Map()
+const pickedFor = (id) => picked.get(id) ?? []
+/** What goes to the board with a message: each picture's kind and its bytes. */
+const picturesToSend = (id) => pickedFor(id).map((p) => ({ type: p.type, data: p.data }))
+/** Let a message box take pictures: pasted, dropped on it, or picked with the button. Gives the button and the row of pictures waiting. */
+function pictureControls(id, box) {
+  const strip = el('div', { class: 'pics' })
+  let trouble = ''
+  const draw = () => strip.replaceChildren(
+    ...pickedFor(id).map((p, n) => el('span', { class: 'wait-pic' }, el('img', { src: p.url, alt: p.name }),
+      el('button', { type: 'button', title: 'Remove this picture', 'aria-label': 'Remove ' + p.name, onclick: () => { picked.set(id, pickedFor(id).filter((_, i) => i !== n)); trouble = ''; draw() } }, '×'))),
+    ...(trouble ? [el('p', { class: 'pics-note', role: 'alert' }, trouble)] : []))
+  const add = async (files) => {
+    trouble = ''
+    for (const file of files) {
+      if (!PIC_KINDS.includes(file.type)) trouble = 'Only PNG, JPEG, GIF and WebP pictures can be sent.'
+      else if (file.size > PIC_BYTES_MOST) trouble = '"' + file.name + '" is too large. A picture can be 5 MB at most.'
+      else if (pickedFor(id).length >= PICS_MOST) trouble = 'A message takes ' + PICS_MOST + ' pictures at most.'
+      else {
+        const url = await new Promise((done) => { const r = new FileReader(); r.onload = () => done(String(r.result)); r.onerror = () => done(''); r.readAsDataURL(file) })
+        if (!url) trouble = '"' + file.name + '" could not be read.'
+        else if (pickedFor(id).length < PICS_MOST) picked.set(id, [...pickedFor(id), { type: file.type, name: file.name || 'picture', url, data: url.slice(url.indexOf(',') + 1) }])
+      }
+    }
+    draw()
+  }
+  const input = el('input', { type: 'file', accept: PIC_KINDS.join(','), multiple: '', hidden: '' })
+  input.addEventListener('change', () => { add([...input.files]); input.value = '' })
+  box.addEventListener('paste', (e) => { const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/')); if (files.length) { e.preventDefault(); add(files) } })
+  box.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types ?? [])].includes('Files')) { e.preventDefault(); box.classList.add('over') } })
+  box.addEventListener('dragleave', () => box.classList.remove('over'))
+  box.addEventListener('drop', (e) => { box.classList.remove('over'); const files = [...(e.dataTransfer?.files ?? [])]; if (files.length) { e.preventDefault(); add(files) } })
+  draw()
+  return [el('button', { type: 'button', class: 'btn add-pic', title: 'Add pictures to this message. You can also paste them or drop them on the box.', onclick: () => input.click() }, 'Add image', input), strip]
+}
+/** The pictures a message was sent with, in the conversation. Each opens full size. */
+const sentPictures = (id, t) => t.images?.length > 0 && el('div', { class: 'sent-pics' }, t.images.map((name, n) => {
+  const src = '/api/grill/image?id=' + encodeURIComponent(id) + '&name=' + encodeURIComponent(name)
+  return el('a', { href: src, target: '_blank', rel: 'noopener', title: 'Open full size' }, el('img', { src, alt: 'Picture ' + (n + 1) + ' sent with this message', loading: 'lazy' }))
+}))
+
 for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => b.closest('dialog').close())
 const repoChoices = (first) => [el('option', { value: '' }, first), ...(lastState?.repos ?? []).map((k) => el('option', { value: k }, k))]
 
@@ -2459,7 +2513,7 @@ function proposalPart(g, say) {
   if (live && g.status !== 'working') {
     const problems = g.problems ?? []
     if (problems.length) out.push(el('div', { class: 'prop-stop', role: 'alert' }, 'This cannot be published yet:', el('ul', {}, problems.map((x) => el('li', {}, x)))))
-    out.push(el('div', { 'data-design-strip': g.id, 'data-title': g.card }))
+    out.push(el('div', { 'data-design-strip': g.id, 'data-title': g.title ?? g.card }))
     queueMicrotask(drawStrips)
     const status = el('p', {}, propEdit ? 'Save or cancel the ticket you are editing first.' : 'Publishing creates these on GitHub, assigned to you and ready for the team.')
     const publish = el('button', { type: 'button', class: 'btn main', disabled: problems.length || propEdit ? '' : undefined, onclick: async () => {
@@ -2526,18 +2580,21 @@ async function loadDock(force) {
   const place = dockPlace()
   const say = async () => {
     const text = $('docksay').value.trim()
-    if (!text) return
+    const images = picturesToSend(DOCK)
+    if (!text && !images.length) return
     $('docksay').value = ''
-    const [ok, out] = await send('/api/grill/reply', { id: DOCK, text, open: place })
+    const [ok, out] = await send('/api/grill/reply', { id: DOCK, text, images, open: place })
     if (!ok) { $('docksay').value = text; return alert(out.error) }
+    picked.delete(DOCK)
     loadDock(true)
   }
   const box = el('textarea', { id: 'docksay', rows: '2', placeholder: place.number ? 'About ticket #' + place.number + ', or anything else' : 'Tell her what to do, or ask where something is' })
   box.value = typed
   box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!working) say() } })
+  const [addPic, pics] = pictureControls(DOCK, box)
   const turns = el('div', { class: 'dock-turns' },
     !g.turns.length && el('p', { class: 'dock-hint' }, 'She sees what you have open, so "send this back to the tester" works from a ticket. She starts and stops work at once, and asks before she changes a ticket.'),
-    g.turns.slice(-12).map((t) => t.who === 'you' ? el('div', { class: 'turn you' }, t.text) : t.text && el('div', { class: 'turn team' }, el('div', { class: 'md' }, markdown(t.text)))),
+    g.turns.slice(-12).map((t) => t.who === 'you' ? el('div', { class: 'turn you' }, t.text, sentPictures(DOCK, t)) : t.text && el('div', { class: 'turn team' }, el('div', { class: 'md' }, markdown(t.text)))),
     working && el('p', { class: 'busy-line', role: 'status' }, (g.activity ?? 'Thinking') + '…'),
     g.status === 'failed' && el('p', { class: 'stop-note', role: 'alert' }, g.error ?? 'The last turn failed.'),
     askCards(g, () => loadDock(true)))
@@ -2545,7 +2602,8 @@ async function loadDock(force) {
     el('div', { class: 'dock-head' }, el('b', {}, 'Chat with ' + managerName), el('a', { href: '#grill/' + DOCK }, 'Open in full'),
       working && el('button', { type: 'button', class: 'btn', onclick: async () => { await send('/api/grill/stop', { id: DOCK }); loadDock(true) } }, 'Stop')),
     turns,
-    el('div', { class: 'dock-say' }, box, el('button', { type: 'button', class: 'btn main', disabled: working ? '' : undefined, onclick: say }, 'Send')))
+    el('div', { class: 'dock-pics' }, pics),
+    el('div', { class: 'dock-say' }, box, addPic, el('button', { type: 'button', class: 'btn main', disabled: working ? '' : undefined, onclick: say }, 'Send')))
   $('dockpanel').hidden = false
   $('dockbtn').textContent = 'Close'
   $('dockbtn').setAttribute('aria-expanded', 'true')
@@ -2562,7 +2620,14 @@ function renderSeat(g) {
   const questions = !working && last?.who === 'team' ? last.questions : undefined
   const head = el('div', { class: 'seat-head' },
     el('a', { class: 'back', href: about?.kind === 'design' ? '#ticket/' + encodeURIComponent(about.repo) + '/' + about.number : about?.kind === 'feature' ? '#grill/' + about.grill : about?.kind === 'mate' ? '#team' : '#floor' }, about?.kind === 'design' ? 'Back to the ticket' : about?.kind === 'feature' ? 'Back to the tickets' : about?.kind === 'mate' ? 'Back to the team' : 'Back to the floor'),
-    el('h1', {}, about?.kind === 'design' || about?.kind === 'feature' ? 'With the designer' : about?.kind === 'mate' ? 'Chat with ' + g.card : g.card),
+    el('h1', {}, about?.kind === 'design' || about?.kind === 'feature' ? 'With the designer' : about?.kind === 'mate' ? 'Chat with ' + g.card : g.title ?? g.card),
+    !about && el('button', { type: 'button', class: 'btn', title: 'Give this feature a name of your own', onclick: async () => {
+      const name = prompt('A short name for this feature:', g.title ?? '')
+      if (name === null || name.trim() === (g.title ?? '')) return
+      const [ok, out] = await send('/api/grill/name', { id: g.id, name })
+      if (!ok) return alert(out.error)
+      loadSeat(true); refresh()
+    } }, 'Rename'),
     el('span', { class: 'pill ' + (working ? 'running' : g.status === 'done' ? 'merged' : g.status === 'failed' ? 'bad' : 'review') }, working ? 'Working' : g.status === 'done' ? 'Finished' : g.status === 'failed' ? 'Stopped' : 'Your move'),
     working && el('button', { type: 'button', class: 'btn', onclick: async () => { await send('/api/grill/stop', { id: g.id }); loadSeat(true) } }, 'Stop'),
     el('button', { type: 'button', class: 'btn danger', onclick: async () => {
@@ -2577,16 +2642,22 @@ function renderSeat(g) {
     : about.kind === 'ticket'
     ? 'Ask anything about this ticket: what the team did and why, what the pull request changes, why it is waiting. You can also have the ticket changed, or a follow-up written. It reads the ticket, the pull request and the logs before it answers.'
     : 'Ask ' + (about.name ?? 'the ' + about.title.toLowerCase()) + ' how they work, why they built or judged something the way they did, or what they think of an idea. Tell them to work differently from now on and they will change their own instructions, after asking you.')
+  // What the person first typed is kept under the short name.
+  const asked = !about && g.title && g.title !== g.card && el('details', { class: 'did asked' }, el('summary', {}, 'What you asked for'), el('p', {}, g.card))
   const turns = g.turns.map((t, n) => {
-    if (t.who === 'you') return el('div', { class: 'turn you' }, t.text)
+    if (t.who === 'you') return el('div', { class: 'turn you' }, t.text, sentPictures(g.id, t))
     const live = working && n === g.turns.length - 1
     return el('div', { class: 'turn team' },
       t.steps?.length > 0 && el('details', { class: 'did' }, el('summary', {}, (live ? 'Has done ' : 'Did ') + t.steps.length + ' thing' + (t.steps.length === 1 ? '' : 's') + ' to get here'), el('ol', {}, t.steps.map((st) => el('li', {}, st)))),
       t.text && el('div', { class: 'md' }, markdown(t.text)))
   })
-  const say = async (text) => {
-    const [ok, out] = await send('/api/grill/reply', { id: g.id, text })
+  // Pictures go with what is typed in the message box, not with a press on an answer.
+  const say = async (text, withPictures) => {
+    const images = withPictures ? picturesToSend(g.id) : []
+    if (!text && !images.length) return
+    const [ok, out] = await send('/api/grill/reply', { id: g.id, text, images })
     if (!ok) return alert(out.error)
+    if (withPictures) picked.delete(g.id)
     loadSeat(true)
   }
   const tail = []
@@ -2611,11 +2682,12 @@ function renderSeat(g) {
   }
   if (!working) {
     const box = el('textarea', { id: 'sayfree', placeholder: questions?.length ? 'Reply to all of it in one go' : 'Write your reply' })
-    box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && box.value.trim()) { e.preventDefault(); say(box.value.trim()) } })
-    tail.push(el('div', { class: 'say' }, el('label', { for: 'sayfree' }, questions?.length ? 'Or answer in your own words instead' : g.proposal ? 'Or tell it what to change in the proposal' : g.status === 'done' ? 'Ask for a change' : about ? 'Your message' : 'Your reply'), box,
-      el('div', { class: 'row' }, el('span', { class: 'key-hint' }, (navigator.platform.includes('Mac') ? '⌘' : 'Ctrl') + ' Enter sends'), el('button', { type: 'button', class: 'btn' + (questions?.length ? '' : ' main'), onclick: () => box.value.trim() && say(box.value.trim()) }, 'Send'))))
+    box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); say(box.value.trim(), true) } })
+    const [addPic, pics] = pictureControls(g.id, box)
+    tail.push(el('div', { class: 'say' }, el('label', { for: 'sayfree' }, questions?.length ? 'Or answer in your own words instead' : g.proposal ? 'Or tell it what to change in the proposal' : g.status === 'done' ? 'Ask for a change' : about ? 'Your message' : 'Your reply'), box, pics,
+      el('div', { class: 'row' }, el('span', { class: 'key-hint' }, (navigator.platform.includes('Mac') ? '⌘' : 'Ctrl') + ' Enter sends'), addPic, el('button', { type: 'button', class: 'btn' + (questions?.length ? '' : ' main'), onclick: () => say(box.value.trim(), true) }, 'Send'))))
   }
-  seatBox().replaceChildren(...[head, intro, ...turns, ...tail].filter(Boolean))
+  seatBox().replaceChildren(...[head, asked, intro, ...turns, ...tail].filter(Boolean))
   if (onTicket()) { const col = seatBox().closest('.desk-chat'); col.scrollTop = col.scrollHeight }
   if (onDesign()) { const col = seatBox().closest('.studio-chat'); col.scrollTop = col.scrollHeight; if (!working) loadStudio() }
 }
@@ -2628,7 +2700,7 @@ async function loadSeat(force) {
   if (!res?.ok) return void seatBox().replaceChildren(el('p', { class: 'lede', style: 'margin:0' }, 'This session is not on the board any more. ', el('a', { href: '#floor' }, 'Back to the floor')))
   const g = await res.json()
   // Redraw only when something changed, so a half-filled form is never wiped.
-  const mark = [g.id, g.status, g.turns.length, g.turns.at(-1)?.text.length, g.turns.at(-1)?.steps?.length, g.activity, (g.asks ?? []).map((a) => a.state).join()].join('|')
+  const mark = [g.id, g.title, g.status, g.turns.length, g.turns.at(-1)?.text.length, g.turns.at(-1)?.steps?.length, g.activity, (g.asks ?? []).map((a) => a.state).join()].join('|')
   if (force || mark !== seatShown) {
     // In a ticket's view the chat is the last part of a long page: do not pull the reader down to it.
     const atEnd = !onTicket() && innerHeight + scrollY >= document.body.scrollHeight - 160
