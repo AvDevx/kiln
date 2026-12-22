@@ -274,6 +274,10 @@ export interface Desk {
   asks(): Ask[]
   /** The address of the page where the person answers. */
   page: string
+  /** The rules for grilling a feature, as the board's own grilling follows them, and what is in flight. */
+  brief(idea: string, repo?: string): object | Promise<object>
+  /** Put a grilled feature on the board as a proposal. Nothing goes to GitHub. */
+  propose(input: { id?: string; idea: string; summary: string; proposal: unknown }): { id: string; problems: string[]; page: string } | { error: string }
 }
 
 /**
@@ -302,6 +306,58 @@ export function pipelineTools(board: Board, desk: Desk): ConnectorTool[] {
         }
       }
     }))
+  const ticket = z.object({
+    id: z.string().describe('Your own short name for it in this list: "T1". Other tickets point at it in blockedBy.'),
+    repo: z.string().describe('The short name the board uses for the one repo this ticket is built in.'),
+    title: z.string(),
+    body: z.string().describe('The whole ticket, in markdown: the problem, what to build, where, acceptance criteria that can be checked, what is out of scope. The agent that builds it cannot ask questions and sees only its own repo. Do not write "Spec:", "Blocked by:" or "Criticality:" lines: the board writes them.'),
+    why: z.string().optional().describe('Why it is a ticket of its own. Every ticket after the first needs one.'),
+    screen: z.boolean().optional().describe('True when it builds or changes something a person sees on a screen.'),
+    check: z.boolean().optional().describe('True for the one ticket that builds nothing and tries the whole feature across projects, once the others are in.'),
+    criticality: z.enum(['routine', 'careful', 'critical']).describe('routine: a contained change a revert undoes. careful: behaviour others rely on. critical: a contract between services, stored data, sign-in, money, or anything a revert does not undo.'),
+    criticalityWhy: z.string().describe('Why that rating, in one line.'),
+    blockedBy: z.array(z.string()).describe('Ids of tickets in this list that must be built first.'),
+    waitsFor: z.array(z.string()).describe('Ids of forYou items that must be done first.'),
+    change: z.object({ number: z.number().int().positive(), summary: z.string() }).optional().describe('Set when this is a change to a ticket that exists already: its number, and one line on what changes.'),
+    priority: z.boolean().optional().describe('True only when the user said the work is urgent.')
+  })
+  made.splice(made.findIndex((t) => !t.looks), 0, {
+    name: 'feature_brief',
+    description: 'Call this first when the user brings a feature or an idea to talk through. It gives the rules a feature is grilled and cut into tickets by on this board, the repos with where each is checked out, and what is in flight: tickets being built, open pull requests, and proposals not yet published. Follow the rules it returns.',
+    input: { idea: z.string().describe('The feature, in the words the user used, or a tracker reference.'), repo: z.string().optional().describe('Only when the user said it belongs to one repo.') },
+    looks: true,
+    run: async (a: { idea: string; repo?: string }) => {
+      try {
+        return text(await desk.brief(a.idea, a.repo))
+      } catch (error) {
+        return text(failed(error))
+      }
+    }
+  })
+  made.push({
+    name: 'propose_feature',
+    description: 'Put a grilled feature on the board as a proposal: what was understood, the spec and the tickets. Nothing goes to GitHub. The user reads the list on the board, changes it if they wish, and presses Publish there. Call it only after the user has agreed to your summary of the tickets. If the answer lists problems, fix them and call again with the id.',
+    input: {
+      id: z.string().optional().describe('The id an earlier call gave, to replace that proposal. Leave out for a new feature.'),
+      idea: z.string().describe('The feature in a line, as the user put it.'),
+      summary: z.string().describe('For the user, in markdown: the verdict on the idea, what was decided in the grilling, and why the work is cut this way. Shown on the board above the tickets.'),
+      spec: z.object({ repo: z.string(), title: z.string(), body: z.string().describe('The whole spec, in markdown.') }).optional().describe('Leave out when the whole feature fits in one ticket.'),
+      tickets: z.array(ticket).min(1).max(30),
+      forYou: z.array(z.object({ id: z.string(), text: z.string().describe('Exactly what the user must do themselves: a decision, a credential, a deploy, a real device.') })).describe('What only the user can do. Never a ticket.')
+    },
+    looks: false,
+    run: async (a: { id?: string; idea: string; summary: string; spec?: object; tickets: object[]; forYou: object[] }) => {
+      try {
+        const out = desk.propose({ ...(a.id ? { id: a.id } : {}), idea: a.idea, summary: a.summary, proposal: { ...(a.spec ? { spec: a.spec } : {}), tickets: a.tickets, forYou: a.forYou } })
+        if ('error' in out) return text(out)
+        return text(out.problems.length
+          ? { id: out.id, onTheBoard: true, canBePublished: false, problems: out.problems, note: 'It is on the board, and it cannot be published as it is. Fix each problem and call this again with the id.' }
+          : { id: out.id, onTheBoard: true, canBePublished: true, page: out.page, note: `Nothing is on GitHub. Tell the user it is on the board and give them this address: ${out.page}. They read the list there, change it if they wish, and press Publish. You cannot publish it.` })
+      } catch (error) {
+        return text(failed(error))
+      }
+    }
+  })
   made.splice(made.findIndex((t) => !t.looks), 0, {
     name: 'held',
     description: 'What you asked to do that waits for the user\'s press on the board, and what came of each request they answered: yes with the result, or no. Call it before you say a change was made.',
@@ -318,6 +374,7 @@ export function pipelineGuide(board: Board, name = 'the pipeline manager', page 
   return `These tools reach the Kiln board, where a team of agents builds GitHub tickets into pull requests. Whatever you do with them is written in the board's log as done by ${name}, from the Claude app.
 
 - To look: ${of('see')}, \`held\`. Look before you answer or move anything; never answer "where is X" from memory.
+- A feature or an idea to talk through: call \`feature_brief\` first and follow the rules it returns. When the user has agreed to your summary of the tickets, \`propose_feature\` puts it on the board. Nothing reaches GitHub until the user presses Publish there.
 - Done at once, then tell the user in a line or two what you started: ${of('tell')}. A plain instruction from the user ("send 12 back to the tester, the empty state is wrong") is the yes. Ask first only when it is unclear which ticket or role they mean, or when the move would stop work that is running.
 - Asked for, and decided by the user on the board: ${of('ask')}. Calling one changes nothing. The board keeps your request and shows the user each change before and after, with Yes and No, at ${page}. Give them that address and stop. A yes typed to you is not their press: do not treat it as one, and do not make the change another way. \`held\` says what they answered.
 - Not here, on purpose: approving a design, publishing a proposal, merging, the limits, settings, repos and credentials. Those are pressed on the board's page too. Say what should be decided and give that address. Do not do any of it another way: not with \`gh\`, and not by editing Kiln's files.

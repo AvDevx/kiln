@@ -72,6 +72,16 @@ export async function planTicket(title: string, body: string, parentSpec: string
   return parsePlan(await agents.ask(prompt), optional)
 }
 
+/**
+ * A ticket rated critical is never planned lightly: every optional stage marked for critical work is used, whatever
+ * the judgement above said. A rule, not a judgement, so a ticket cannot talk its way past it.
+ */
+export function heedCritical(plan: TicketPlan, critical: boolean, optional: (Optional & { critical?: boolean })[]): TicketPlan {
+  const forced = critical ? optional.filter((o) => o.critical && plan.use[o.id] === false) : []
+  if (!forced.length) return plan
+  return { ...plan, use: { ...plan.use, ...Object.fromEntries(forced.map((o) => [o.id, true])) }, why: `${plan.why} The ticket is rated critical, so the ${forced.map((o) => o.role.toLowerCase()).join(' and the ')} ${forced.length > 1 ? 'were' : 'was'} added.` }
+}
+
 export interface Assignment {
   /** true: a team member does it. false: it really is the person's. */
   team: boolean

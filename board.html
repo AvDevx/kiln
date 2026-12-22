@@ -2468,6 +2468,8 @@ function proposalPart(g, say) {
     const body = el('textarea', { id: 'pt-body' }); body.value = t.body
     const why = el('input', { type: 'text', id: 'pt-why', value: t.why ?? '' })
     const screen = el('input', { type: 'checkbox', checked: t.screen ? '' : undefined })
+    const stake = el('select', { id: 'pt-stake', style: 'display:block;margin:0 0 6px;padding:6px 8px;border-radius:6px;font:inherit' }, ['', 'routine', 'careful', 'critical'].map((v) => el('option', { value: v, selected: (t.criticality ?? '') === v ? '' : undefined }, v ? v[0].toUpperCase() + v.slice(1) : 'Not rated')))
+    const stakeWhy = el('input', { type: 'text', id: 'pt-stakewhy', value: t.criticalityWhy ?? '', placeholder: 'Why, in a line' })
     const after = p.tickets.filter((o) => o.id !== t.id).map((o) => [o.id, el('input', { type: 'checkbox', checked: t.blockedBy.includes(o.id) ? '' : undefined })])
     const waits = p.forYou.map((c) => [c.id, el('input', { type: 'checkbox', checked: t.waitsFor.includes(c.id) ? '' : undefined })])
     return el('article', { class: 'ask prop' },
@@ -2475,6 +2477,7 @@ function proposalPart(g, say) {
       el('label', { for: 'pt-title' }, 'Title'), title,
       el('label', { for: 'pt-body' }, 'What the agent is told to build. It cannot ask questions, so this must stand on its own.'), body,
       i > 0 && el('label', { for: 'pt-why' }, 'Why it is a ticket of its own'), i > 0 && why,
+      el('label', { for: 'pt-stake' }, 'How much is at stake if it is built wrong. On a critical ticket the architect and the tester always work.'), stake, stakeWhy,
       el('label', {}, 'Screen'), el('label', { class: 'tick' }, screen, 'It builds or changes a screen, so its design waits for your approval'),
       after.length > 0 && el('label', {}, 'Built only after'), after.map(([id, box]) => el('label', { class: 'tick' }, box, name(id))),
       waits.length > 0 && el('label', {}, 'Waits for you to do'), waits.map(([id, box]) => el('label', { class: 'tick' }, box, chore(id))),
@@ -2482,7 +2485,7 @@ function proposalPart(g, say) {
         el('button', { type: 'button', class: 'keep', onclick: () => {
           if (!title.value.trim() || !body.value.trim()) return alert('A ticket needs a title and a description.')
           const next = copy()
-          Object.assign(next.tickets[i], { title: title.value.trim(), body: body.value, why: why.value.trim() || undefined, screen: screen.checked || undefined,
+          Object.assign(next.tickets[i], { title: title.value.trim(), body: body.value, why: why.value.trim() || undefined, screen: screen.checked || undefined, criticality: stake.value || undefined, criticalityWhy: stakeWhy.value.trim() || undefined,
             blockedBy: after.filter(([, box]) => box.checked).map(([id]) => id), waitsFor: waits.filter(([, box]) => box.checked).map(([id]) => id) })
           put(next)
         } }, 'Save ticket'),
@@ -2498,11 +2501,14 @@ function proposalPart(g, say) {
       el('div', { class: 'tags' },
         t.change ? el('span', { class: 'tag change' }, 'Changes #' + t.change.number + ', which exists') : el('span', { class: 'tag new' }, 'New ticket'),
         el('span', { class: 'tag' }, t.screen ? 'Has a screen' : 'No screen'),
+        t.check && el('span', { class: 'tag' }, 'Checks the whole feature'),
+        t.criticality && el('span', { class: 'tag' + (t.criticality === 'critical' ? ' first' : ''), title: t.criticalityWhy ?? '' }, t.criticality[0].toUpperCase() + t.criticality.slice(1)),
         t.priority && el('span', { class: 'tag first' }, 'Priority'),
         t.number && el('a', { class: 'tag', href: t.url, target: '_blank', rel: 'noopener' }, 'On GitHub as #' + t.number)),
       el('dl', {},
         t.change?.summary && [el('dt', {}, 'What changes'), el('dd', {}, t.change.summary)],
         t.why && [el('dt', {}, 'Separate because'), el('dd', {}, t.why)],
+        t.criticality && [el('dt', {}, 'How much is at stake'), el('dd', {}, t.criticality[0].toUpperCase() + t.criticality.slice(1) + (t.criticalityWhy ? ': ' + t.criticalityWhy : '') + (t.criticality === 'critical' ? ' The architect and the tester always work on it.' : ''))],
         t.blockedBy.length > 0 && [el('dt', {}, 'Built only after'), el('dd', {}, t.blockedBy.map(name).join('; '))],
         t.waitsFor.flatMap((c) => [el('dt', {}, 'Waits for you'), el('dd', {}, chore(c))])),
       el('details', {}, el('summary', {}, 'Read the whole ticket'), el('div', { class: 'md' }, markdown(t.body))),
@@ -2569,7 +2575,7 @@ function proposalPart(g, say) {
       refresh()
     } }, g.published?.error ? 'Publish the rest' : 'Publish ' + what)
     out.push(el('div', { class: 'send-bar' }, status,
-      n > 1 && el('button', { type: 'button', class: 'btn', onclick: () => say('Fewer tickets. Fold together everything that does not have a strong reason to be separate, and send the proposal again.') }, 'Ask for fewer tickets'),
+      n > 1 && g.from !== 'app' && el('button', { type: 'button', class: 'btn', onclick: () => say('Fewer tickets. Fold together everything that does not have a strong reason to be separate, and send the proposal again.') }, 'Ask for fewer tickets'),
       publish))
   }
   return out.filter(Boolean)
@@ -2723,7 +2729,8 @@ function renderSeat(g) {
     status.textContent = 'The recommended answers are picked for you. Change any you disagree with.'
     tail.push(...cards, el('div', { class: 'send-bar' }, status, button))
   }
-  if (!working) {
+  if (g.from === 'app') tail.push(el('p', { class: 'lede', style: 'margin:16px 0 0' }, 'This feature was talked through in the Claude app, so there is nobody here to write to. Change the list above yourself, or ask for changes there (type /ava) and it is sent again.'))
+  else if (!working) {
     const box = el('textarea', { id: 'sayfree', placeholder: questions?.length ? 'Reply to all of it in one go' : 'Write your reply' })
     box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); say(box.value.trim(), true) } })
     const [addPic, pics] = pictureControls(g.id, box)

@@ -11,7 +11,7 @@ const dir = mkdtempSync(join(tmpdir(), 'kiln-proposal-'))
 process.env.KILN_HOME = dir
 const { useGitHub } = await import('../github.ts')
 const { fakeGitHub } = await import('./fake-github.ts')
-const { choreBlocking, chores, problemsWith, publish, setChore, settleRepos, splitProposal } = await import('../proposal.ts')
+const { choreBlocking, chores, criticalityOf, problemsFromApp, problemsWith, publish, readProposal, setChore, settleRepos, splitProposal } = await import('../proposal.ts')
 type Proposal = import('../proposal.ts').Proposal
 
 const file = join(dir, 'github.json')
@@ -144,4 +144,44 @@ test('a repo named as GitHub or its folder names it is read as the board\'s own 
   const p: Proposal = { tickets: [ticket('T1', { repo: 'shop' })], forYou: [] }
   settleRepos(p, twins)
   expect(p.tickets[0]!.repo).toBe('shop')
+})
+
+// ---------------------------------------------------------------------------
+// Criticality, and the check at the end of a feature across projects
+// ---------------------------------------------------------------------------
+
+test('a ticket\'s criticality is written on it when published, and read back from its text', () => {
+  const p: Proposal = { tickets: [ticket('T1', { criticality: 'critical', criticalityWhy: 'It changes the\n orders table.' }), ticket('T2')], forYou: [] }
+  publish(p, TO)
+  const [one, two] = github().repos['acme/app']!.issues
+  expect(one!.body).toContain('Criticality: critical. It changes the orders table.')
+  expect(criticalityOf(one!.body)).toBe('critical')
+  expect(two!.body).not.toContain('Criticality')
+  expect(criticalityOf(two!.body)).toBeUndefined()
+  // Prose that only mentions the word is not a rating.
+  expect(criticalityOf('This is critical to the launch.')).toBeUndefined()
+})
+
+test('a proposal keeps a rating only when it is one of the three', () => {
+  const p = readProposal({ tickets: [{ id: 'T1', repo: 'app', title: 'A', body: 'b', criticality: 'careful', criticalityWhy: 'Others call it.', check: true }, { id: 'T2', repo: 'app', title: 'B', body: 'b', criticality: 'severe' }] })!
+  expect(p.tickets[0]).toMatchObject({ criticality: 'careful', criticalityWhy: 'Others call it.', check: true })
+  expect(p.tickets[1]!.criticality).toBeUndefined()
+})
+
+test('a feature sent from the Claude app needs a rating with a reason on every ticket', () => {
+  const rated = { criticality: 'routine' as const, criticalityWhy: 'Wording only.' }
+  expect(problemsFromApp({ tickets: [ticket('T1', rated)], forYou: [] })).toEqual([])
+  expect(problemsFromApp({ tickets: [ticket('T1')], forYou: [] })[0]).toContain('has no criticality')
+  expect(problemsFromApp({ tickets: [ticket('T1', { criticality: 'critical' })], forYou: [] })[0]).toContain('with no reason')
+})
+
+test('a feature across projects needs exactly one check ticket, blocked by all the others', () => {
+  const rated = { criticality: 'careful' as const, criticalityWhy: 'A contract both sides use.' }
+  const api = ticket('T1', { repo: 'api', ...rated })
+  const app = ticket('T2', { repo: 'app', blockedBy: ['T1'], ...rated })
+  expect(problemsFromApp({ tickets: [api, app], forYou: [] })[0]).toContain('needs exactly one check ticket')
+  expect(problemsFromApp({ tickets: [api, app, ticket('T3', { check: true, blockedBy: ['T2'], ...rated })], forYou: [] })[0]).toContain('must be blocked by every other ticket')
+  expect(problemsFromApp({ tickets: [api, app, ticket('T3', { check: true, blockedBy: ['T1', 'T2'], ...rated })], forYou: [] })).toEqual([])
+  // Two tickets in one project need none.
+  expect(problemsFromApp({ tickets: [ticket('T1', rated), ticket('T2', rated)], forYou: [] })).toEqual([])
 })

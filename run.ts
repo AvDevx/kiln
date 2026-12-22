@@ -30,14 +30,14 @@ import { claudeCode } from '@ai-hero/sandcastle'
 import { seatbelt } from '@ai-hero/sandcastle/sandboxes/seatbelt'
 import { allRepos, repos, trackerOn, config, MANAGER_TITLE, flow, flowProblems, HANDBACK_LABEL, HERE, MODEL, pack, packDir, promptPath, READY_LABEL, PRIORITY_LABEL, repoOrFail, type RepoConfig, type Stage } from './config.ts'
 import { KILN_HOME } from './home.ts'
-import { assignTicket, Desk, planTicket, type TicketPlan } from './manager.ts'
+import { assignTicket, Desk, heedCritical, planTicket, type TicketPlan } from './manager.ts'
 import { createHash } from 'node:crypto'
 import { agents, onAsked } from './agents.ts'
 import { cardOf, updateTracker, type TrackerGoal } from './tracker.ts'
 import { beginRun, designReview, readEvents, readSteps, record, recordStep, saidEnough, saveDesignReview, saySoFar, type FactoryEvent } from './state.ts'
 import { borrow, ensureUp, gatewayUp, holdAddress, liveFor, liveLogin, liveNote, restoreAll } from './live.ts'
 import { github as gh, type ApiIssue, type MergedPr } from './github.ts'
-import { choreBlocking } from './proposal.ts'
+import { choreBlocking, criticalityOf } from './proposal.ts'
 
 const AGENT_KEYS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']
 
@@ -892,7 +892,9 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   const early = plannedAhead(repoKey, issue)
   if (early) say('using the plan the manager made ahead')
   askingAs = 'manager'
-  const plan = early ?? (await slow(repoKey, 'planning', 'The manager is deciding who works on this ticket.', issue.number, () => askForPlan(repoKey, repo, issue, parentSpec)))
+  const judged = early ?? (await slow(repoKey, 'planning', 'The manager is deciding who works on this ticket.', issue.number, () => askForPlan(repoKey, repo, issue, parentSpec)))
+  // A ticket rated critical keeps the roles marked for critical work, whatever was judged.
+  const plan = heedCritical(judged, criticalityOf(issue.body ?? '') === 'critical', optional)
   if (plan.unreached) record({ repo: repoKey, kind: 'fallback', issue: issue.number, by: 'runner', detail: 'The manager could not be reached to plan this ticket.', did: 'The whole team was put on the ticket.', act: false })
   // Once a design is drawn the designer stays on the ticket, whatever the manager would plan today.
   // So does a stage the ticket was sent back to by name.

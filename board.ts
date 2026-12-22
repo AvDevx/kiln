@@ -22,8 +22,9 @@ import { dailyStop, figures, pausedUntil, ticketFigures } from './cost.ts'
 import { designHold, featureDesigns, featureDir, featureReview, linkedTickets } from './studio.ts'
 import { github as gh, type GqlIssue, type GqlPr } from './github.ts'
 import type { SentImage } from './sessions.ts'
-import { answerAsk, answerFeatureDesign, onFeatureVersion, onUsed, onStudioVersion, useBoard, closeGrill, editProposal, getGrill, grillImage, imageProblem, IMAGE_BYTES_MOST, IMAGES_MOST, listGrills, loadGrills, nameOf, onGrillChange, openChat, publishProposal, renameGrill, replyGrill, startGrill, stopGrill } from './grill.ts'
-import { choreBlocking, chores, setChore } from './proposal.ts'
+import { answerAsk, answerFeatureDesign, onFeatureVersion, onUsed, onStudioVersion, useBoard, closeGrill, editProposal, getGrill, grillImage, imageProblem, IMAGE_BYTES_MOST, IMAGES_MOST, listGrills, loadGrills, nameOf, onGrillChange, openChat, proposeFromApp, publishProposal, renameGrill, replyGrill, startGrill, stopGrill } from './grill.ts'
+import { choreBlocking, chores, FROM_THE_APP, setChore } from './proposal.ts'
+import { startOf } from './start.ts'
 import { canStart, dequeue, enqueue, queued, toFront, type Queued } from './queue.ts'
 import { ensureKey, fromConnector, runTool } from './connector.ts'
 import { pipelineTools, type Board, type Desk } from './controls.ts'
@@ -1537,7 +1538,26 @@ const pipelineBoard: Board = {
 }
 const CONNECTOR_KEY = ensureKey(KILN_HOME)
 /** Where her requests wait for the person: kept in a file, shown on the floor, answered only by a press there. */
-const desk: Desk = { hold, asks: heldAll, page: `http://localhost:${PORT}/#floor` }
+const desk: Desk = {
+  hold,
+  asks: heldAll,
+  page: `http://localhost:${PORT}/#floor`,
+  // The same rules the board's own grilling is started with, so a feature is cut the same way wherever it is talked through.
+  async brief(idea, repo) {
+    return {
+      rules: startOf(idea, repo).prompt + FROM_THE_APP,
+      inFlight: await managerBoard.overview(),
+      notYetPublished: listGrills().filter((g) => !g.about && g.proposal && !(g.published && !g.published.error)).map((g) => ({ id: g.id, feature: nameOf(g), from: g.from === 'app' ? 'the Claude app' : 'the board', tickets: g.proposal!.tickets.map((t) => ({ repo: t.repo, title: t.title, ...(t.change ? { changes: t.change.number } : {}) })) }))
+    }
+  },
+  propose(input) {
+    const out = proposeFromApp(input, pipelineName())
+    if ('error' in out) return out
+    record({ repo: '*', kind: 'action', by: 'pipeline', detail: `put a feature on the board to publish: ${input.idea.slice(0, 80)}` })
+    forget()
+    return { ...out, page: `http://localhost:${PORT}/#grill/${out.id}` }
+  }
+}
 /** When the connector last called, for her card. Not kept across a restart. */
 let lastConnectorCall = 0
 // A version made in the studio is written into the designer's note, so the developer and the tester read what

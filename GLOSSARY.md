@@ -48,6 +48,14 @@ The spec and tickets a grilling session suggests for a feature, shown on the ses
 
 The person's act of putting a proposal on GitHub. No agent can do it, the manager included.
 
+## Criticality
+
+How much is at stake if a ticket is built wrong: routine (a contained change a revert undoes), careful (behaviour others rely on) or critical (a contract between services, stored data, sign-in, money, or anything a revert does not undo). Written on the ticket as a "Criticality:" line. A critical ticket always gets the stages marked `critical` in the config, whatever the manager would plan. Not the same as priority, which is only about order.
+
+## Check ticket
+
+The last ticket of a feature that spans projects. It builds nothing: once every other ticket is in, the roles that try the app run the whole flow across the projects.
+
 ## For you
 
 The list of things on a feature that only the person can do: a decision, a credential, a deploy, a real device. These are never tickets. A ticket that waits for one is held back until the person ticks it off.

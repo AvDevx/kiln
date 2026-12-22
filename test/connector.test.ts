@@ -34,8 +34,9 @@ function fakeBoard() {
     did: (detail) => void calls.push(`did ${detail}`)
   }
   const held: Ask[] = []
-  const desk: Desk = { hold: (a) => void held.push(a), asks: () => held, page: 'http://localhost:4180/#floor' }
-  return { board, calls, held, desk }
+  const sent: { id?: string; idea: string; summary: string; proposal: unknown }[] = []
+  const desk: Desk = { hold: (a) => void held.push(a), asks: () => held, page: 'http://localhost:4180/#floor', brief: (idea) => ({ rules: `Grill: ${idea}` }), propose: (input) => (sent.push(input), input.idea === 'bad' ? { id: 'g1', problems: ['"A" has no description.'], page: 'http://localhost:4180/#grill/g1' } : { id: 'g1', problems: [], page: 'http://localhost:4180/#grill/g1' }) }
+  return { board, calls, held, desk, sent }
 }
 
 const KEY = 'k'.repeat(64)
@@ -77,9 +78,9 @@ test('anything a browser page sends is refused, even with the right key', () => 
 test('she is given what she can look at, what is easily undone and what she may ask for, and no way to approve a design', () => {
   const f = fakeBoard()
   const names = pipelineTools(f.board, f.desk).map((t) => t.name)
-  expect(names).toEqual(['board', 'ticket', 'log', 'chats', 'instructions', 'held', 'send_back', 'build', 'try_again', 'run', 'stop', 'screenshots', 'queue_take_out', 'queue_first', 'start_grilling', 'change_tickets', 'change_instructions'])
+  expect(names).toEqual(['board', 'ticket', 'log', 'chats', 'instructions', 'feature_brief', 'held', 'send_back', 'build', 'try_again', 'run', 'stop', 'screenshots', 'queue_take_out', 'queue_first', 'start_grilling', 'change_tickets', 'change_instructions', 'propose_feature'])
   expect(names).not.toContain('design_answer')
-  expect(pipelineTools(f.board, f.desk).filter((t) => t.looks).map((t) => t.name)).toEqual(['board', 'ticket', 'log', 'chats', 'instructions', 'held'])
+  expect(pipelineTools(f.board, f.desk).filter((t) => t.looks).map((t) => t.name)).toEqual(['board', 'ticket', 'log', 'chats', 'instructions', 'feature_brief', 'held'])
 })
 
 test('what she asks for is only kept: nothing changes, and she is sent to the page', async () => {
@@ -197,4 +198,23 @@ test('a note wants no answer, and an unknown request is refused', async () => {
   expect(await answer({ jsonrpc: '2.0', id: 3, method: 'ping' }, speaks)).toEqual({ jsonrpc: '2.0', id: 3, result: {} })
   expect(((await answer({ jsonrpc: '2.0', id: 4, method: 'resources/list' }, speaks)) as any).error.code).toBe(-32601)
   expect(((await answer('nonsense', speaks)) as any)).toBeUndefined()
+})
+
+test('a feature talked through with her goes to the board as a proposal, and she is told she cannot publish it', async () => {
+  const { board, desk, sent, calls } = fakeBoard()
+  const tools = pipelineTools(board, desk)
+  expect(JSON.parse((await runTool(tools, 'feature_brief', { idea: 'Gift notes' })).content[0]!.text)).toEqual({ rules: 'Grill: Gift notes' })
+  const ticket = { id: 'T1', repo: 'app', title: 'A', body: 'Build A.', criticality: 'routine', criticalityWhy: 'Wording.', blockedBy: [], waitsFor: [] }
+  const out = JSON.parse((await runTool(tools, 'propose_feature', { idea: 'Gift notes', summary: 'Agreed.', tickets: [ticket], forYou: [] })).content[0]!.text)
+  expect(out).toMatchObject({ id: 'g1', canBePublished: true, page: 'http://localhost:4180/#grill/g1' })
+  expect(out.note).toContain('You cannot publish it')
+  expect(sent[0]).toEqual({ idea: 'Gift notes', summary: 'Agreed.', proposal: { tickets: [ticket], forYou: [] } })
+  // Sending is not a change to GitHub: nothing on the board's side was called.
+  expect(calls).toEqual([])
+  const bad = JSON.parse((await runTool(tools, 'propose_feature', { id: 'g1', idea: 'bad', summary: 'x', tickets: [ticket], forYou: [] })).content[0]!.text)
+  expect(bad).toMatchObject({ canBePublished: false, problems: ['"A" has no description.'] })
+  expect(bad.page).toBeUndefined()
+  // A ticket with no rating never reaches the board.
+  expect((await runTool(tools, 'propose_feature', { idea: 'x', summary: 'x', tickets: [{ ...ticket, criticality: undefined }], forYou: [] })).isError).toBe(true)
+  expect(sent.length).toBe(2)
 })

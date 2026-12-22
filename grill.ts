@@ -16,7 +16,7 @@ import { github as gh } from './github.ts'
 import { sessions, type OpenSession, type SentImage } from './sessions.ts'
 import { designDir, featureBrief, featureDir, featureReview, linkTickets, saveFeatureReview, studioBrief, takeVersion, versionsIn } from './studio.ts'
 import { carryOut, managerGuide, managerTools, type Ask, type Board } from './controls.ts'
-import { problemsWith, PROPOSING, publish, readProposal, settleRepos, splitProposal, type Proposal, type Published } from './proposal.ts'
+import { problemsWith, PROPOSING, publish, readProposal, settleRepos, splitProposal, type Proposal, type Published, problemsFromApp } from './proposal.ts'
 import { LOCAL_BACKEND } from './manager.ts'
 import { liveLogin } from './live.ts'
 
@@ -89,6 +89,8 @@ export interface Grill {
   asks?: Ask[]
   /** False while a turn the board started is going: nobody asked, so she only looks. */
   asked?: boolean
+  /** 'app': grilled with the pipeline manager in the Claude app. There is no session here to write to: only the proposal, to change and publish. */
+  from?: 'app'
 }
 
 /** How the session must talk, since a page is on the other end and not a terminal. */
@@ -552,6 +554,7 @@ export function replyGrill(id: string, text: string, note = '', images: SentImag
   const g = grills.get(id)
   if (!g) return 'No such session.'
   if (g.status === 'working') return 'It is still working on the last message.'
+  if (g.from === 'app') return 'This feature was talked through in the Claude app, so there is nobody here to answer. Ask for changes there, or change the list below yourself.'
   if (!g.session && !g.about) return 'This session never started properly. Start the feature again.'
   const wrong = imageProblem(images)
   if (wrong) return wrong
@@ -563,17 +566,52 @@ export function replyGrill(id: string, text: string, note = '', images: SentImag
   return undefined
 }
 
+/** What stops a proposal from being published. One sent from the Claude app is asked for more: see problemsFromApp. */
+const stops = (g: Grill, p: Proposal): string[] => [...problemsWith(p, Object.keys(repos)), ...(g.from === 'app' ? problemsFromApp(p) : [])]
+
 /** Keep a proposal with its session, with what stops it from being published. */
 function propose(g: Grill, proposal: Proposal): void {
   // A feature kept in one repo need not name it on every ticket.
   for (const item of [...proposal.tickets, ...(proposal.spec ? [proposal.spec] : [])]) if (!item.repo && g.repo) item.repo = g.repo
   settleRepos(proposal, repos)
-  Object.assign(g, { proposal, problems: problemsWith(proposal, Object.keys(repos)), published: undefined })
+  Object.assign(g, { proposal, problems: stops(g, proposal), published: undefined })
   if (!g.about && !g.name) g.name = proposedName(proposal)
 }
 
 /** A name for a feature whose session gave none: its spec's title, or its only ticket's. */
 const proposedName = (p: Proposal): string | undefined => tidyName(p.spec?.title ?? (p.tickets.length === 1 ? p.tickets[0]!.title : '')) || undefined
+
+/**
+ * Put a feature that was grilled in the Claude app on the board: a record like a grilling's, with what was
+ * understood and the proposal, and no session behind it. Sent again with its id, it replaces the proposal, until
+ * the person has published. Nothing goes to GitHub: that is still only the person's Publish.
+ */
+export function proposeFromApp(input: { id?: string; idea: string; summary: string; proposal: unknown }, by: string): { id: string; problems: string[] } | { error: string } {
+  const proposal = readProposal(input.proposal)
+  if (!proposal) return { error: 'A proposal needs at least one ticket with a title.' }
+  const now = new Date().toISOString()
+  let g = input.id ? grills.get(input.id) : undefined
+  if (input.id && !g) return { error: `There is no feature with the id "${input.id}" on the board. Leave the id out to add a new one.` }
+  if (g && g.from !== 'app') return { error: 'That feature was grilled on the board, not sent from here, so it cannot be replaced from here.' }
+  if (g?.published && !g.published.error) return { error: 'That proposal is already published. Propose a change to its tickets with change_tickets, or a new feature without an id.' }
+  if (!g) {
+    g = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, card: input.idea.trim().slice(0, 400), status: 'waiting', started: now, updated: now, turns: [], from: 'app' }
+    grills.set(g.id, g)
+  }
+  // What is already on GitHub from a publish that stopped partway keeps its number.
+  for (const t of proposal.tickets) {
+    const was = g.proposal?.tickets.find((x) => x.id === t.id)
+    if (was?.number) Object.assign(t, { number: was.number, url: was.url })
+  }
+  if (proposal.spec && g.proposal?.spec?.number) Object.assign(proposal.spec, { number: g.proposal.spec.number, url: g.proposal.spec.url })
+  const published = g.published
+  propose(g, proposal)
+  g.published = published
+  // Only the latest account of it is kept: an earlier one describes a list that is gone.
+  g.turns = [{ who: 'team', at: now, text: `**${by[0]!.toUpperCase()}${by.slice(1)}, from the Claude app:**\n\n${input.summary.trim()}` }]
+  save(g)
+  return { id: g.id, problems: g.problems ?? [] }
+}
 
 /** Take the list as the person changed it on the page. */
 export function editProposal(id: string, raw: unknown): string | undefined {
@@ -601,7 +639,7 @@ export function publishProposal(id: string): string | undefined {
   if (!g) return 'No such session.'
   if (!g.proposal) return 'There is no proposal to publish yet.'
   if (g.status === 'working') return 'It is still working. Wait for it to finish, or stop it.'
-  const problems = problemsWith(g.proposal, Object.keys(repos))
+  const problems = stops(g, g.proposal)
   if (problems.length) return problems.join(' ')
   const me = gh.loginOrUndefined()
   if (!me) return 'GitHub could not be reached, so nothing was published. Try again.'

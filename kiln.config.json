@@ -54,6 +54,7 @@
       "optional": true,
       "useWhen": "the ticket touches several files or features, adds a new concept or data shape, or leaves real choices about how to build it",
       "skipWhen": "it is a contained change where the ticket already says what to change and where",
+      "critical": true,
       "prSections": {
         "note": "Architecture note"
       }
@@ -112,6 +113,7 @@
       "optional": true,
       "useWhen": "the ticket changes behaviour a user or another part of the system depends on: logic, state, data, a flow",
       "skipWhen": "there is no behaviour to verify, such as wording, a constant, a comment or documentation",
+      "critical": true,
       "prSections": {
         "findings": "Evidence"
       }

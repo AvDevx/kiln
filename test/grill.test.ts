@@ -10,7 +10,8 @@ process.env.KILN_HOME = dir
 const { CONFIG } = await import('./harness/factory.ts')
 writeFileSync(join(dir, 'kiln.config.json'), JSON.stringify(CONFIG))
 writeFileSync(join(dir, 'kiln.local.json'), JSON.stringify({ tracker: null, repos: {} }))
-const { allowedTools, closeGrill, getGrill, openChat, replyGrill, stopGrill } = await import('../grill.ts')
+const { allowedTools, closeGrill, getGrill, openChat, proposeFromApp, publishProposal, replyGrill, stopGrill } = await import('../grill.ts')
+const { heedCritical } = await import('../manager.ts')
 const { useSessions } = await import('../sessions.ts')
 const { fakeSessions } = await import('./fake-sessions.ts')
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -340,4 +341,48 @@ test('a message can carry pictures: the session gets them, the conversation keep
 
   closeGrill(chat.id)
   expect(existsSync(file.file)).toBe(false)
+})
+
+// ---------------------------------------------------------------------------
+// A feature grilled in the Claude app
+// ---------------------------------------------------------------------------
+
+const sent = (more: object = {}) => ({ tickets: [{ id: 'T1', repo: 'app', title: 'Reorder a past basket', body: 'Build it.', blockedBy: [], waitsFor: [], criticality: 'careful', criticalityWhy: 'It writes orders.', ...more }], forYou: [] })
+
+test('a feature sent from the Claude app is a record on the board with its proposal, and nothing is published', () => {
+  const out = proposeFromApp({ idea: 'Reorder a past basket', summary: 'Already half built in the app.', proposal: sent({ repo: 'nowhere' }) }, 'Ava') as { id: string; problems: string[] }
+  const g = getGrill(out.id)!
+  expect(g).toMatchObject({ from: 'app', status: 'waiting', card: 'Reorder a past basket' })
+  expect(g.proposal!.tickets[0]).toMatchObject({ title: 'Reorder a past basket', criticality: 'careful' })
+  expect(g.turns.at(-1)!.text).toContain('**Ava, from the Claude app:**')
+  expect(g.published).toBeUndefined()
+  // The board has no repo by that name, so it says the proposal cannot be published, and Publish holds to it.
+  expect(out.problems.join(' ')).toContain('names a repo the board does not have')
+  expect(publishProposal(out.id)).toContain('names a repo the board does not have')
+  // Nobody is behind it to answer a message.
+  expect(replyGrill(out.id, 'fewer tickets')).toContain('Claude app')
+  closeGrill(out.id)
+})
+
+test('sent again with its id it replaces the proposal; a missing rating is a problem; another session cannot be replaced', () => {
+  const first = proposeFromApp({ idea: 'Gift notes', summary: 'One.', proposal: sent() }, 'Ava') as { id: string; problems: string[] }
+  const again = proposeFromApp({ id: first.id, idea: 'Gift notes', summary: 'Two.', proposal: sent({ title: 'Gift notes at checkout', criticality: undefined }) }, 'Ava') as { id: string; problems: string[] }
+  expect(again.id).toBe(first.id)
+  expect(getGrill(first.id)!.proposal!.tickets[0]!.title).toBe('Gift notes at checkout')
+  expect(again.problems.join(' ')).toContain('has no criticality')
+  expect(getGrill(first.id)!.turns.map((t) => t.text)).toEqual(['**Ava, from the Claude app:**\n\nTwo.'])
+  expect(proposeFromApp({ id: 'nope', idea: 'x', summary: 'x', proposal: sent() }, 'Ava')).toMatchObject({ error: expect.stringContaining('no feature with the id') })
+  const chat = openChat({ kind: 'mate', role: 'tester', title: 'Tester' })
+  expect(proposeFromApp({ id: chat.id, idea: 'x', summary: 'x', proposal: sent() }, 'Ava')).toMatchObject({ error: expect.stringContaining('cannot be replaced') })
+  expect(proposeFromApp({ idea: 'x', summary: 'x', proposal: { tickets: [] } }, 'Ava')).toMatchObject({ error: expect.stringContaining('at least one ticket') })
+  closeGrill(first.id); closeGrill(chat.id)
+})
+
+test('a critical ticket keeps the roles marked for critical work, whatever was planned', () => {
+  const optional = [{ id: 'design', role: 'Architect', critical: true }, { id: 'ui', role: 'UI designer' }, { id: 'test', role: 'Tester', critical: true }]
+  const plan = { use: { design: false, ui: false, test: true }, why: 'A small change.' }
+  expect(heedCritical(plan, false, optional)).toBe(plan)
+  const kept = heedCritical(plan, true, optional)
+  expect(kept.use).toEqual({ design: true, ui: false, test: true })
+  expect(kept.why).toBe('A small change. The ticket is rated critical, so the architect was added.')
 })

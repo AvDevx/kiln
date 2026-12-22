@@ -24,6 +24,11 @@ export interface ProposedTicket {
   /** It is a change to a ticket that exists already, not a new one. `summary` says what changes. */
   change?: { number: number; summary: string }
   priority?: boolean
+  /** How much is at stake if it is built wrong, and why in a line. Written on the ticket; critical is read by the runner. */
+  criticality?: Criticality
+  criticalityWhy?: string
+  /** It builds nothing: it tries the whole feature once the other tickets are in. */
+  check?: boolean
   /** Set once it is on GitHub, so publishing again after a failure does not create it twice. */
   number?: number
   url?: string
@@ -40,6 +45,18 @@ export interface Proposal {
   spec?: { repo: string; title: string; body: string; number?: number; url?: string }
   tickets: ProposedTicket[]
   forYou: Chore[]
+}
+
+/** routine: wording, a contained change. careful: behaviour others rely on. critical: a contract between services, data, sign-in or money, or something a revert does not undo. */
+export type Criticality = 'routine' | 'careful' | 'critical'
+export const CRITICALITIES: Criticality[] = ['routine', 'careful', 'critical']
+
+/** The line the board writes on a ticket and the runner reads back. */
+export const criticalityLine = (level: Criticality, why?: string) => `Criticality: ${level}${why ? `. ${why.replace(/\s+/g, ' ').trim()}` : ''}`
+/** What a ticket's text says of its criticality, if it says anything. */
+export function criticalityOf(body: string): Criticality | undefined {
+  const said = /^Criticality:\s*(routine|careful|critical)\b/im.exec(body)?.[1]?.toLowerCase()
+  return said as Criticality | undefined
 }
 
 const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
@@ -64,6 +81,9 @@ export function readProposal(raw: unknown): Proposal | undefined {
       waitsFor: list(x.waitsFor),
       ...(change && Number.isInteger(change.number) ? { change: { number: change.number as number, summary: text(change.summary) } } : {}),
       ...(x.priority === true ? { priority: true } : {}),
+      ...(CRITICALITIES.includes(x.criticality as Criticality) ? { criticality: x.criticality as Criticality } : {}),
+      ...(text(x.criticalityWhy) ? { criticalityWhy: text(x.criticalityWhy).slice(0, 300) } : {}),
+      ...(x.check === true ? { check: true } : {}),
       ...(Number.isInteger(x.number) ? { number: x.number as number, url: text(x.url) } : {})
     }]
   })
@@ -134,6 +154,25 @@ export function problemsWith(p: Proposal, repoKeys: string[]): string[] {
     for (const c of t.waitsFor) if (!chores.has(c)) out.push(`"${t.title}" waits for "${c}", which is not in the For you list.`)
   }
   if (!out.length && !inOrder(p.tickets)) out.push('Some tickets block each other in a circle, so none of them could ever start.')
+  return out
+}
+
+/**
+ * What more is asked of a proposal the pipeline manager sends from the Claude app. She has grilled the feature with
+ * everything in view, so every ticket says how much is at stake, and a feature across projects is tried as a whole.
+ */
+export function problemsFromApp(p: Proposal): string[] {
+  const out: string[] = []
+  for (const t of p.tickets) {
+    if (!t.criticality) out.push(`"${t.title}" has no criticality. Say routine, careful or critical, and why in a line.`)
+    else if (!t.criticalityWhy) out.push(`"${t.title}" is rated ${t.criticality} with no reason. Say why in a line.`)
+  }
+  const building = p.tickets.filter((t) => !t.check)
+  const checks = p.tickets.filter((t) => t.check)
+  if (new Set(building.map((t) => t.repo)).size > 1) {
+    if (checks.length !== 1) out.push(`This feature has tickets in ${new Set(building.map((t) => t.repo)).size} projects, so it needs exactly one check ticket ("check": true) that tries the whole flow across them. It has ${checks.length}.`)
+    else if (building.some((t) => !checks[0]!.blockedBy.includes(t.id))) out.push(`The check ticket "${checks[0]!.title}" must be blocked by every other ticket, so it runs once they are all in.`)
+  }
   return out
 }
 
@@ -233,7 +272,8 @@ export function publish(p: Proposal, to: Publishing): Published {
       const lines = [
         ...(p.spec ? [`Spec: ${name(p.spec.repo)}#${p.spec.number}`] : []),
         ...(blockers.length ? [`Blocked by: ${blockers.map((b) => (name(b.repo) === here ? `#${b.number}` : `${name(b.repo)}#${b.number}`)).join(', ')}`] : []),
-        ...waits.map((w) => `Waits for you: ${w}`)
+        ...waits.map((w) => `Waits for you: ${w}`),
+        ...(t.criticality ? [criticalityLine(t.criticality, t.criticalityWhy)] : [])
       ]
       if (t.number === undefined) {
         if (t.change) {
@@ -283,3 +323,38 @@ To propose, end your message with exactly one fenced block tagged kiln-proposal 
 Above the block, say in a few lines what you propose and why it is cut this way. Do not repeat the tickets in prose: the page shows them.
 
 If the user asks for changes ("fewer tickets", "fold 3 into 2"), send the whole proposal again, changed. Once the board has published, you are told the numbers; a later change to a published ticket is proposed with "change".`
+
+/**
+ * Added to the grilling rules when the pipeline manager grills a feature in the Claude app. The rules above it were
+ * written for a session on the board's page; where the two differ, this wins.
+ */
+export const FROM_THE_APP = `
+
+## From the Claude app
+
+You are the pipeline manager and the user is in this conversation with you. The rules above were written for a session on the board's page. Follow them, with these changes; where they differ, these win.
+
+**Asking.** Ask in the conversation, in rounds of at most four questions, each with your recommended answer. Do not write kiln-questions or kiln-proposal blocks: nothing here reads them.
+
+**Verdict first.** Stage 2 above becomes a verdict on the idea, before any design question. Report, with the files and issues that convinced you:
+- what of this already exists, built or half built;
+- each repository that must change and what changes there, and each you looked at and ruled out;
+- what collides with it: open issues and open pull requests in each repository involved, the tickets and proposals the board has in flight (given with these rules, and \`board\` has them live), and cards in the tracker if one is connected;
+- what the team cannot build.
+Then ask the user to confirm or correct it. Do not grill until they do. If the idea is already built, or blocked, say so plainly: that is a good outcome.
+
+**Fresh code.** A checkout can be stale or on someone's branch. Before you rely on a repository, run \`git -C <its path> fetch origin\`, and read files as they are on the base branch: \`git -C <path> show origin/<base>:<file>\`, \`git -C <path> grep <pattern> origin/<base>\`. Where work in flight matters, read its branch the same way (\`origin/agent/issue-<number>\`). Fetching touches no working file. Change nothing in any of these repositories: no edit, no commit, no \`gh\` call that writes. A glossary term or a decision that the rules above would have you write into a repository goes into the spec instead.
+
+**Criticality.** Rate every ticket and say why in one line:
+- routine: wording, a constant, a contained change that a revert undoes;
+- careful: behaviour that a user or another part of the system relies on;
+- critical: a contract between services, stored data or its shape, sign-in or permissions, money, or anything a revert does not undo.
+A critical ticket always gets the architect and the tester, whatever the manager would plan. Rate honestly: most tickets are routine or careful.
+
+**The whole feature, tried once.** When the tickets that build are in more than one repository, end the list with exactly one check ticket ("check": true): in the home repository, blocked by every other ticket, rated by what a failure there would mean. Its body lists what to try across the projects, step by step, against the agreed contract, and what each step must show. This is the one exception to the rule against a ticket only to check: by the time it runs, the work it checks is all in.
+
+**Say it before you send it.** Before anything goes to the board, tell the user: how many tickets, across how many projects, and for each one its project, what it covers, why it is needed, and its criticality. Wait for their go.
+
+**Sending.** Send the spec and tickets with \`propose_feature\`. It puts the proposal on the board and changes nothing on GitHub. If it answers with problems, fix them and send again with the id it gave. Then give the user the address it returned: they read the list there, change it if they wish, and press Publish. You cannot publish, and you must not create issues another way.
+
+**After they publish.** Nothing tells you. \`chats\` shows the feature with no tickets left to publish, and \`board\` shows the tickets. Stage 5 above then applies; a later change to a published ticket goes through \`change_tickets\`.`

@@ -35,6 +35,8 @@ export interface Stage {
   optional?: boolean
   useWhen?: string
   skipWhen?: string
+  /** An optional stage that is always used on a ticket rated critical, whatever the manager would plan. */
+  critical?: boolean
   /** Which output tags become which pull request sections. */
   prSections?: Record<string, string>
 }
