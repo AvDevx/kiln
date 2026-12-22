@@ -22,7 +22,7 @@ import { dailyStop, figures, pausedUntil, ticketFigures } from './cost.ts'
 import { designHold, featureDesigns, featureDir, featureReview, linkedTickets, versionsIn, DESIGN_FROM_THE_APP } from './studio.ts'
 import { github as gh, type GqlIssue, type GqlPr } from './github.ts'
 import type { SentImage } from './sessions.ts'
-import { answerAsk, answerFeatureDesign, onFeatureVersion, onUsed, onStudioVersion, useBoard, closeGrill, editProposal, getGrill, grillImage, imageProblem, IMAGE_BYTES_MOST, IMAGES_MOST, listGrills, loadGrills, nameOf, onGrillChange, onDesignCall, designFromApp, openChat, proposeFromApp, publishProposal, renameGrill, replyGrill, startGrill, stopGrill } from './grill.ts'
+import { answerFeatureDesign, onFeatureVersion, onUsed, onStudioVersion, closeGrill, editProposal, getGrill, grillImage, imageProblem, IMAGE_BYTES_MOST, IMAGES_MOST, listGrills, loadGrills, nameOf, onGrillChange, onDesignCall, designFromApp, openChat, proposeFromApp, publishProposal, renameGrill, replyGrill, startGrill, stopGrill } from './grill.ts'
 import { choreBlocking, chores, FROM_THE_APP, setChore } from './proposal.ts'
 import { startOf } from './start.ts'
 import { canStart, dequeue, enqueue, queued, toFront, type Queued } from './queue.ts'
@@ -38,7 +38,6 @@ const run = promisify(execFile)
 
 // How long a finished feature stays on the board.
 const KEEP_DONE_DAYS = 7
-const PAGES = ['floor', 'team', 'insights', 'runs', 'repos', 'settings']
 
 /** 'grilling', 'tickets', one id per stage of the configured flow, 'your-review' or 'merged'. */
 export type Station = string
@@ -1448,8 +1447,8 @@ function drainQueue(): void {
 }
 
 /** Stop a run this board started. The runner puts borrowed services back and leaves branches as they are. */
-/** Your answer on a design, from the page or through the manager: saved, then the team is started on the ticket. */
-function answerDesign(key: string, number: number, action: unknown, said: string, who: 'person' | 'manager' = 'person'): { code: number; body: object } {
+/** Your answer on a design, from the page: saved, then the team is started on the ticket. */
+function answerDesign(key: string, number: number, action: unknown, said: string): { code: number; body: object } {
   const text = said.trim().slice(0, 6000)
   const review = repos[key] && Number.isInteger(number) ? designReview(key, number) : undefined
   if (!review) return { code: 404, body: { error: 'This ticket has no design waiting.' } }
@@ -1457,19 +1456,18 @@ function answerDesign(key: string, number: number, action: unknown, said: string
   if (action !== 'approve' && action !== 'changes') return { code: 400, body: { error: 'Say whether you approve it or want changes.' } }
   if (action === 'changes' && !text) return { code: 400, body: { error: 'Say what to change.' } }
   saveDesignReview(key, number, { ...review, state: action === 'approve' ? 'approved' : 'changes', at: new Date().toISOString(), ...(text ? { changes: text } : { changes: undefined }) })
-  record({ repo: key, kind: 'action', by: who, issue: number, detail: action === 'approve' ? `approved the design of #${number}` : `asked for changes to the design of #${number}` })
+  record({ repo: key, kind: 'action', by: 'person', issue: number, detail: action === 'approve' ? `approved the design of #${number}` : `asked for changes to the design of #${number}` })
   forget()
   // The answer is saved either way. If another run is going in this repo, the next run picks the ticket up.
   const run = startRun({ repo: key, issue: number, retry: true })
   return { code: 200, body: { saved: true, ...('error' in run ? { later: run.error } : 'queued' in run ? { later: `A run is going (${run.behind}), so this ticket is in the queue behind it.` } : { started: true }) } }
 }
 
-// The manager controls the board from her chat with the tools in controls.ts. Only her chat is given them.
-
 /** A flow stage by the name its role goes by, or by its id. */
 const stageOf = (role: string) => flow.find((f) => f.role.toLowerCase() === role.trim().toLowerCase() || f.id === role.trim().toLowerCase())
-/** What the manager's tools reach: the same actions the page has, done in her name. */
-const managerBoard: Board = {
+// The pipeline manager works from the Claude app and reaches the board through the connector (connector.ts).
+/** What her tools reach: the same actions the page has, done in her name. */
+const pipelineBoard: Board = {
   async overview() {
     const state = JSON.parse(await snapshot()) as { features: Feature[]; forYou?: unknown }
     return {
@@ -1497,14 +1495,13 @@ const managerBoard: Board = {
   chats: () => listGrills().map((g) => ({ id: g.id, about: g.about ? (g.about.kind === 'ticket' ? `ticket #${g.about.number}` : g.about.kind === 'design' ? `the design studio for #${g.about.number}` : g.about.kind === 'feature' ? `the design studio for "${g.about.title}"` : `chat with the ${g.about.title}`) : `grilling: ${nameOf(g)}`, repo: g.repo, status: g.status, waitingQuestions: g.status === 'waiting' ? (g.turns.at(-1)?.questions ?? []).map((q) => q.title) : [], ticketsToPublish: g.proposal && !g.published ? g.proposal.tickets.length : 0 })),
   roles: () => flow.map((f) => f.role.toLowerCase()),
   repos: () => Object.keys(repos),
-  startRun: async (body) => startRun({ ...body, by: `${named('manager', 0) ?? 'the manager'}, from the chat` }),
-  stopRun: (pid) => stopRun(pid, 'manager'),
-  design: (key, number, answer, say) => answerDesign(key, number, answer, say, 'manager').body,
+  startRun: async (body) => startRun({ ...body, actor: 'pipeline', by: `${pipelineName()}, from the Claude app` }),
+  stopRun: (pid) => stopRun(pid, 'pipeline'),
   unqueue: (id) => dequeue(id),
   queueFirst: (id) => toFront(id),
   startGrilling(key, idea) {
     const g = startGrill(idea, key)
-    record({ repo: key, kind: 'action', by: 'manager', detail: `opened a grilling session: ${idea.slice(0, 80)}` })
+    record({ repo: key, kind: 'action', by: 'pipeline', detail: `opened a grilling session: ${idea.slice(0, 80)}` })
     return { opened: true, note: 'The session is on the board under Grilling. It will ask the user its questions there.', id: g.id }
   },
   issue(key, number) {
@@ -1517,28 +1514,11 @@ const managerBoard: Board = {
   instructions: (role) => ((stage) => (stage ? readFileSync(promptPath(stage.prompt), 'utf8') : undefined))(stageOf(role)),
   saveInstructions: (role, text) => ((stage) => (stage ? saveRole(stage.id, { text }) : 'No such role.'))(stageOf(role)),
   did(detail, repo, issue) {
-    record({ repo: repo ?? '*', kind: 'action', by: 'manager', ...(issue ? { issue } : {}), detail })
-    forget()
-  }
-}
-useBoard(managerBoard)
-
-// The pipeline manager works from the Claude app and reaches the board through the connector (connector.ts). She
-// is given the same board as the manager's chat, done in her own name, and fewer tools: see pipelineTools.
-const pipelineBoard: Board = {
-  ...managerBoard,
-  startRun: async (body) => startRun({ ...body, actor: 'pipeline', by: `${pipelineName()}, from the Claude app` }),
-  stopRun: (pid) => stopRun(pid, 'pipeline'),
-  startGrilling(key, idea) {
-    const g = startGrill(idea, key)
-    record({ repo: key, kind: 'action', by: 'pipeline', detail: `opened a grilling session: ${idea.slice(0, 80)}` })
-    return { opened: true, note: 'The session is on the board under Grilling. It will ask the user its questions there.', id: g.id }
-  },
-  did(detail, repo, issue) {
     record({ repo: repo ?? '*', kind: 'action', by: 'pipeline', ...(issue ? { issue } : {}), detail })
     forget()
   }
 }
+
 /** When the pipeline manager last told the person what happened. Kept in a file, so a restart loses nothing. */
 const TOLD_FILE = join(KILN_HOME, 'state', 'pipeline.json')
 function lastTold(): string | undefined {
@@ -1563,7 +1543,7 @@ const desk: Desk = {
   async brief(idea, repo) {
     return {
       rules: startOf(idea, repo).prompt + FROM_THE_APP,
-      inFlight: await managerBoard.overview(),
+      inFlight: await pipelineBoard.overview(),
       notYetPublished: listGrills().filter((g) => !g.about && g.proposal && !(g.published && !g.published.error)).map((g) => ({ id: g.id, feature: nameOf(g), from: g.from === 'app' ? 'the Claude app' : 'the board', tickets: g.proposal!.tickets.map((t) => ({ repo: t.repo, title: t.title, ...(t.change ? { changes: t.change.number } : {}) })) }))
     }
   },
@@ -1604,13 +1584,13 @@ const desk: Desk = {
   async catchUp(keep) {
     const now = new Date().toISOString()
     const since = lastTold() ?? new Date(Date.now() - FIRST_LOOK_MS).toISOString()
-    const board = (await managerBoard.overview()) as { waitsForYou?: unknown[]; tickets: { repo: string; issue: number; title: string; stage: string; at?: string; note?: string; design?: string; pr?: number }[] }
+    const board = (await pipelineBoard.overview()) as { waitsForYou?: unknown[]; tickets: { repo: string; issue: number; title: string; stage: string; at?: string; note?: string; design?: string; pr?: number }[] }
     const at = (hash: string) => `http://localhost:${PORT}/#${hash}`
     const grills = listGrills()
     const waits = {
       yourYesOrNo: heldOpen().map((a) => ({ what: a.says, since: a.at, decideAt: desk.page })),
       toPublish: grills.filter((g) => !g.about && g.proposal && !g.published).map((g) => ({ feature: nameOf(g), tickets: g.proposal!.tickets.length, decideAt: at(`grill/${g.id}`) })),
-      questions: (managerBoard.chats() as { id: string; about: string; waitingQuestions: string[]; ticketsToPublish: number }[]).filter((c) => c.waitingQuestions.length && !c.ticketsToPublish).map((c) => ({ in: c.about, questions: c.waitingQuestions, answerAt: at(c.about.startsWith('grilling:') ? `grill/${c.id}` : 'floor') })),
+      questions: (pipelineBoard.chats() as { id: string; about: string; waitingQuestions: string[]; ticketsToPublish: number }[]).filter((c) => c.waitingQuestions.length && !c.ticketsToPublish).map((c) => ({ in: c.about, questions: c.waitingQuestions, answerAt: at(c.about.startsWith('grilling:') ? `grill/${c.id}` : 'floor') })),
       designsToApprove: [
         ...grills.filter((g) => !g.about && featureReview(g.id)?.state === 'waiting').map((g) => ({ feature: nameOf(g), decideAt: at(`design/_features/${g.id}`) })),
         ...board.tickets.filter((t) => t.design === 'waiting').map((t) => ({ repo: t.repo, issue: t.issue, title: t.title, decideAt: at('floor') }))
@@ -2037,7 +2017,7 @@ createServer(async (req, res) => {
           if (!refusal) out = openChat({ kind: 'design', repo, number: hit!.t.number, title: hit!.t.title })
         } else if (body.role !== undefined) {
           const member = state.team.find((m) => m.id === String(body.role))
-          refusal = !member ? 'No such team member.' : member.id === 'pipeline' ? `${member.name ?? 'This role'} works from the Claude app: type /ava there.` : undefined
+          refusal = !member ? 'No such team member.' : member.id === 'pipeline' ? `${member.name ?? 'This role'} works from the Claude app: type /ava there.` : member.id === 'manager' ? `${member.name ?? 'The manager'} has no chat on the board. The board is run from the Claude app: type /ava there.` : undefined
           if (member && !refusal) out = openChat({ kind: 'mate', role: member.id, name: member.name, title: member.role })
         } else {
           const repo = String(body.repo ?? '')
@@ -2067,16 +2047,8 @@ createServer(async (req, res) => {
           record({ repo: g.repo ?? '*', kind: 'action', by: 'person', detail: `published ${made.length} issue${made.length === 1 ? '' : 's'} for "${nameOf(g)}"${g.published?.error ? ', and it stopped partway' : ''}` })
         }
       } else if (url.pathname.endsWith('/reply')) {
-        // Written from the manager's box on another page: she is told what the person has open, so "send this back" means that ticket.
-        const at = body.open as { repo?: unknown; number?: unknown; page?: unknown } | undefined
-        const key = String(at?.repo ?? '')
-        const seen = repos[key] && Number.isInteger(Number(at?.number)) ? `ticket #${Number(at?.number)} in the repo "${key}"` : PAGES.includes(String(at?.page)) ? `the ${String(at?.page)} page` : ''
         const images = body.images ?? []
-        refusal = imageProblem(images) ?? (text || (images as SentImage[]).length ? replyGrill(id, text.slice(0, 20_000), seen ? `[From the board: the user wrote this with ${seen} open. "This" and "it" mean that, unless they say otherwise.]\n\n` : '', images as SentImage[]) : 'Write an answer first.')
-        if (!refusal) out = getGrill(id)!
-      } else if (url.pathname.endsWith('/ask')) {
-        // The person's yes or no to something the manager asked to do. Only a press on this page reaches here.
-        refusal = await answerAsk(id, String(body.ask ?? ''), body.yes === true)
+        refusal = imageProblem(images) ?? (text || (images as SentImage[]).length ? replyGrill(id, text.slice(0, 20_000), images as SentImage[]) : 'Write an answer first.')
         if (!refusal) out = getGrill(id)!
       } else {
         refusal = url.pathname.endsWith('/stop') ? stopGrill(id) : url.pathname.endsWith('/close') ? closeGrill(id) : 'Not found.'

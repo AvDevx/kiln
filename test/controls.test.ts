@@ -1,6 +1,6 @@
-// The manager's tools and their levels: what she does at once, what waits for a yes, and what she cannot do at all.
+// The pipeline manager's tools and their levels: what she does at once, what waits for a yes, and what she cannot do at all.
 import { expect, test } from 'bun:test'
-import { carryOut, managerGuide, managerTools, type Ask, type Board, type IssueNow } from '../controls.ts'
+import { carryOut, pipelineGuide, pipelineTools, type Ask, type Board, type Desk, type IssueNow } from '../controls.ts'
 
 function fakeBoard() {
   const issues = new Map<number, IssueNow>([
@@ -18,7 +18,6 @@ function fakeBoard() {
     repos: () => ['app'],
     startRun: async (body) => (calls.push(`run ${JSON.stringify(body)}`), { started: true }),
     stopRun: (pid) => (calls.push(`stop ${pid}`), undefined),
-    design: (repo, issue, answer) => (calls.push(`design ${repo} ${issue} ${answer}`), { ok: true }),
     unqueue: () => true,
     queueFirst: () => true,
     startGrilling: (repo, idea) => (calls.push(`grill ${repo} ${idea}`), { opened: true }),
@@ -33,9 +32,10 @@ function fakeBoard() {
   return { board, calls, issues, prompts }
 }
 
-function tools(board: Board, asked = true) {
+function tools(board: Board) {
   const held: Ask[] = []
-  const list = managerTools(board, () => ({ asked, hold: (a) => void held.push(a) }))
+  const desk: Desk = { hold: (a) => void held.push(a), asks: () => held, page: 'http://localhost:4180/#floor', brief: () => ({}), design: () => ({}), catchUp: () => ({}), saveDesign: () => ({ error: 'x' }), propose: () => ({ error: 'x' }) }
+  const list = pipelineTools(board, desk)
   const call = async (name: string, args: object = {}) => JSON.parse((await list.find((t) => t.name === name)!.run(args)).content[0]!.text)
   return { call, held, names: list.map((t) => t.name) }
 }
@@ -53,7 +53,7 @@ test('a change to GitHub is held: nothing happens until the person says yes, and
   const out = await call('change_tickets', { repo: 'app', why: 'Two tickets for one export menu.', changes: [{ do: 'edit', issue: 12, title: 'Export menu', body: 'CSV and PDF in one menu.' }, { do: 'close', issue: 13, why: 'Folded into #12.' }] })
 
   expect(out.held).toBe(true)
-  expect(calls).toEqual([])
+  expect(calls).toEqual(['did asked to: Two tickets for one export menu.'])
   expect(issues.get(12)!.title).toBe('Export as CSV')
   expect(held[0]).toMatchObject({ state: 'open', says: 'Two tickets for one export menu.' })
   expect(held[0]!.shows).toEqual([
@@ -66,7 +66,7 @@ test('a change to GitHub is held: nothing happens until the person says yes, and
   expect(issues.get(12)).toMatchObject({ title: 'Export menu', body: 'CSV and PDF in one menu.' })
   expect(issues.get(13)!.state).toBe('closed')
   // Each change is in the log under her name, and says the person agreed.
-  expect(calls.filter((c) => c.startsWith('did'))).toEqual(['did rewrote ticket #12, with your yes', 'did closed ticket #13, with your yes: Folded into #12.'])
+  expect(calls.filter((c) => c.startsWith('did'))).toEqual(['did asked to: Two tickets for one export menu.', 'did rewrote ticket #12, with your yes', 'did closed ticket #13, with your yes: Folded into #12.'])
 })
 
 test('a change to a ticket that is not there is refused before the person is asked', async () => {
@@ -76,19 +76,10 @@ test('a change to a ticket that is not there is refused before the person is ask
   expect(held).toEqual([])
 })
 
-test('when nobody asked, she can look but not act, pass on an approval or ask for one', async () => {
-  const { board, calls } = fakeBoard()
-  const { call, held } = tools(board, false)
-  expect(await call('board')).toEqual({ tickets: [{ repo: 'app', issue: 12 }] })
-  for (const [name, args] of [['build', { repo: 'app', issue: 12 }], ['design_answer', { repo: 'app', issue: 12, answer: 'approve' }], ['change_tickets', { repo: 'app', why: 'x', changes: [{ do: 'close', issue: 12, why: 'x' }] }]] as const) expect((await call(name, args)).error).toContain('Refused')
-  expect(calls).toEqual([])
-  expect(held).toEqual([])
-})
-
 test('there is no tool to merge, delete work, change settings or reach credentials', () => {
   const { names } = tools(fakeBoard().board)
   expect(names.filter((n) => /merge|delete|discard|setting|limit|secret|token|credential|approve/.test(n))).toEqual([])
-  expect(managerGuide(fakeBoard().board)).toContain('change_tickets')
+  expect(pipelineGuide(fakeBoard().board)).toContain('change_tickets')
 })
 
 test('a wrong repo or role is answered with the right names, and nothing starts', async () => {
@@ -111,7 +102,7 @@ test("a change to a team member's instructions is held, shown passage by passage
   await carryOut(board, held[0]!)
   expect(held[0]!.state).toBe('yes')
   expect(prompts.get('tester')).toBe('Try the app. Try the empty state. Be brief.\nEnd with <verdict>.')
-  expect(calls).toEqual(['save tester', "did changed the tester's instructions, with your yes"])
+  expect(calls).toEqual(['did asked to: The tester should try the empty state too.', 'save tester', "did changed the tester's instructions, with your yes"])
 })
 
 test('a change that does not fit the instructions is refused before the person is asked', async () => {

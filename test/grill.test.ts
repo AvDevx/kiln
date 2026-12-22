@@ -35,13 +35,13 @@ test('a chat about a ticket can edit and comment on tickets, but cannot create o
   for (const door of ['Bash(gh issue:*)', 'Bash(gh api:*)', 'Bash(gh issue create:*)']) expect(t).not.toContain(door)
 })
 
-const MANAGER = { kind: 'mate', role: 'manager', title: 'Manager' } as const
+const MATE = { kind: 'mate', role: 'review', title: 'Reviewer' } as const
 const settle = () => new Promise((r) => setTimeout(r, 20))
 
 test('a second message goes to the session that is already open: nothing is started again', async () => {
   const fake = fakeSessions((_, n) => `Answer ${n}.`)
   useSessions(fake)
-  const chat = openChat(MANAGER)
+  const chat = openChat(MATE)
 
   replyGrill(chat.id, 'Where is ticket 12?')
   await settle()
@@ -60,7 +60,7 @@ test('a second message goes to the session that is already open: nothing is star
 test('the answer shows on the page while it is still being written', async () => {
   const fake = fakeSessions(() => 'It is with the tester now.', true)
   useSessions(fake)
-  const chat = openChat(MANAGER)
+  const chat = openChat(MATE)
 
   replyGrill(chat.id, 'Where is ticket 12?')
   await settle()
@@ -77,7 +77,7 @@ test('the answer shows on the page while it is still being written', async () =>
 test('stopping cuts the turn short and keeps the session, and what was written, for the next message', async () => {
   const fake = fakeSessions((_, n) => `Answer ${n}.`, true)
   useSessions(fake)
-  const chat = openChat(MANAGER)
+  const chat = openChat(MATE)
   replyGrill(chat.id, 'Tell me everything.')
   await settle()
 
@@ -94,7 +94,7 @@ test('stopping cuts the turn short and keeps the session, and what was written, 
 test('a conversation whose session has gone is carried on from where it was, not started over', async () => {
   const fake = fakeSessions((_, n) => `Answer ${n}.`)
   useSessions(fake)
-  const chat = openChat(MANAGER)
+  const chat = openChat(MATE)
   replyGrill(chat.id, 'Where is ticket 12?')
   await settle()
 
@@ -106,55 +106,6 @@ test('a conversation whose session has gone is carried on from where it was, not
   expect(fake.opened).toHaveLength(2)
   expect(fake.opened[1]!.options.resume).toBe('session-1')
   expect(fake.opened[1]!.heard).toEqual(['And 13?'])
-  closeGrill(chat.id)
-})
-
-test("the manager's chat alone gets the board's tools, and has no way to GitHub but through them", async () => {
-  const fake = fakeSessions(() => 'Hello.')
-  useSessions(fake)
-  const { useBoard } = await import('../grill.ts')
-  useBoard({ repos: () => ['app'], roles: () => ['developer'] } as never)
-  const manager = openChat(MANAGER)
-  const reviewer = openChat({ kind: 'mate', role: 'review', title: 'Reviewer' })
-  replyGrill(manager.id, 'Hi')
-  replyGrill(reviewer.id, 'Hi')
-  await settle()
-
-  const [hers, theirs] = fake.opened
-  expect(hers!.options.tools!.map((t) => t.name)).toContain('change_tickets')
-  expect(theirs!.options.tools).toBeUndefined()
-  expect(hers!.options.allowedTools.filter((t) => /gh api|control\.ts/.test(t) || ['Write', 'Edit'].includes(t) || (/gh (issue|label)/.test(t) && !/gh (issue view|issue list|label list)/.test(t)))).toEqual([])
-  closeGrill(manager.id)
-  closeGrill(reviewer.id)
-})
-
-test('what she asks to do is kept with her chat, done only on a yes, and she is told the answer either way', async () => {
-  const fake = fakeSessions((_, n) => `Answer ${n}.`)
-  useSessions(fake)
-  const { answerAsk, useBoard } = await import('../grill.ts')
-  const closed: number[] = []
-  useBoard({ repos: () => ['app'], roles: () => ['developer'], issue: () => ({ title: 'Old', body: 'old text', state: 'open' }), closeIssue: (_: string, n: number) => void closed.push(n), did: () => {} } as never)
-  const chat = openChat(MANAGER)
-  replyGrill(chat.id, 'Close 12 and 13, they are done another way.')
-  await settle()
-  const change = fake.opened[0]!.options.tools!.find((t) => t.name === 'change_tickets')!
-  for (const issue of [12, 13]) await change.run({ repo: 'app', why: `Close #${issue}.`, changes: [{ do: 'close', issue, why: 'Done another way.' }] })
-  const [first, second] = getGrill(chat.id)!.asks!
-  expect(closed).toEqual([])
-
-  expect(await answerAsk(chat.id, first!.id, true)).toBeUndefined()
-  await settle()
-  expect(closed).toEqual([12])
-  expect(first!.state).toBe('yes')
-  expect(fake.opened[0]!.heard.at(-1)).toContain('The user said yes on the page to: Close #12.')
-  // A second click does nothing.
-  expect(await answerAsk(chat.id, first!.id, true)).toBe('That was already answered.')
-
-  expect(await answerAsk(chat.id, second!.id, false)).toBeUndefined()
-  await settle()
-  expect(closed).toEqual([12])
-  expect(second!.state).toBe('no')
-  expect(fake.opened[0]!.heard.at(-1)).toContain('The user said no')
   closeGrill(chat.id)
 })
 
@@ -293,7 +244,7 @@ test('a feature gets a short name from its session, and the name the person give
 
   expect(renameGrill(g.id, '   ')).toBe('Give it a name.')
   expect(renameGrill('nobody', 'A name')).toBe('No such session.')
-  expect(renameGrill(openChat(MANAGER).id, 'A name')).toBe('Only a feature can be renamed.')
+  expect(renameGrill(openChat(MATE).id, 'A name')).toBe('Only a feature can be renamed.')
   for (const s of fake.opened) s.finish()
   closeGrill(`f-${g.id}`)
   closeGrill(g.id)
@@ -318,13 +269,13 @@ test('a message can carry pictures: the session gets them, the conversation keep
   const chat = openChat({ kind: 'mate', role: 'review', title: 'Reviewer' })
 
   // What cannot be sent is refused in plain words, and nothing reaches the session.
-  expect(replyGrill(chat.id, 'look', '', [{ type: 'image/svg+xml', data: png.data }])).toMatch(/PNG, JPEG, GIF and WebP/)
-  expect(replyGrill(chat.id, 'look', '', Array(6).fill(png))).toMatch(/5 pictures at most/)
-  expect(replyGrill(chat.id, 'look', '', [{ type: 'image/png', data: 'A'.repeat(7_000_000) }])).toMatch(/5 MB at most/)
+  expect(replyGrill(chat.id, 'look', [{ type: 'image/svg+xml', data: png.data }])).toMatch(/PNG, JPEG, GIF and WebP/)
+  expect(replyGrill(chat.id, 'look', Array(6).fill(png))).toMatch(/5 pictures at most/)
+  expect(replyGrill(chat.id, 'look', [{ type: 'image/png', data: 'A'.repeat(7_000_000) }])).toMatch(/5 MB at most/)
   expect(fake.opened).toHaveLength(0)
 
   // Pictures alone are a message.
-  expect(replyGrill(chat.id, '', '', [png])).toBeUndefined()
+  expect(replyGrill(chat.id, '', [png])).toBeUndefined()
   await settle()
   expect(fake.opened[0]!.seen[0]).toEqual([png])
   const kept = getGrill(chat.id)!.turns[0]!.images!

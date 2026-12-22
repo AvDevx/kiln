@@ -100,11 +100,11 @@ A decision the person makes on the board's own page: a yes on something held, ap
 
 ## Levels
 
-How far the manager may go with an action, kept by the board. Easily undone: she does it and tells the person. Changes GitHub or how the factory works: held for the person's yes. The person's own decision, such as a design: she only passes on their answer. Merging, deleting unmerged work, her own limits and credentials: never.
+How far the pipeline manager may go with an action, kept by the board. Easily undone: she does it and tells the person. Changes GitHub or how the factory works: held for the person's yes on the board. Approving a design, publishing, merging, deleting unmerged work, the limits and credentials: never, she has no tool for them.
 
 ## Held
 
-An action the manager or the pipeline manager asked for that waits for the person's yes. Nothing has changed until they answer. The manager's are shown in her chat; the pipeline manager's at the top of the floor.
+An action the pipeline manager asked for that waits for the person's yes. Nothing has changed until they answer. It is shown at the top of the floor.
 
 ## Unasked
 

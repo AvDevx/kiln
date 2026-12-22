@@ -31,17 +31,6 @@ Your answer is kept in `state/design-reviews/`, which no sandbox can write to, s
 
 The board shows the pictures only. It never serves the mock-up page itself, because an agent wrote it. A mock-up is a drawing of what to build, not the app running.
 
-## The manager runs the board
-
-The manager's chat, on the Team page, can move work on the board. Tell her in plain words and she does it:
-
-- "Send 12 back to the tester, the empty state is wrong." The ticket's pull request goes back to that one team member with your instruction. Sent to the developer, the work is changed and goes through every check again. Sent to the reviewer or tester, they check it as it stands, and it only returns to the developer if they ask for changes.
-- "Build 14 now", "run everything", "stop that run", "get screenshots of 12".
-- "Approve the design on 9", or "tell the designer to move the button". She passes on your answer; she does not approve a design herself.
-- "Where is 12?" She reads the board and answers.
-
-She is the only one who can. She works through tools the board itself gives her chat, and the board keeps each to a level whatever she is told. Starting, stopping, sending back and reordering she does at once and tells you. Creating, rewriting or closing a ticket is held: you see each ticket before and after, and it happens only when you press Yes. A design she can only pass on your answer to. She has no tool to merge, delete work, change settings or reach credentials, and no direct way to change GitHub. Her chat is on every page, bottom right, and knows which ticket you have open.
-
 ## Ava runs the board from the Claude app
 
 Ava is the pipeline manager. She is Claude in the Claude app, not a chat on the board. There you talk a feature through with her, and you run the board in plain words: "Ava, where is 14?", "send 12 back to the tester, the empty state is wrong", "build 14 now", "stop that run". What she does is in the board's log under her name.

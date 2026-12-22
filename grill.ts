@@ -9,17 +9,15 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { flow, HANDBACK_LABEL, live, packDir, PRIORITY_LABEL, promptPath, READY_LABEL, repos, toolPrefix, tracker } from './config.ts'
+import { flow, HANDBACK_LABEL, packDir, PRIORITY_LABEL, promptPath, READY_LABEL, repos, toolPrefix, tracker } from './config.ts'
 import { KILN_HOME } from './home.ts'
 import { startOf, type Start } from './start.ts'
 import { github as gh } from './github.ts'
 import { sessions, type OpenSession, type SentImage } from './sessions.ts'
 import { DESIGN_MAX, designDir, featureBrief, featureDir, featureReview, linkTickets, saveFeatureReview, studioBrief, takeVersion, versionsIn } from './studio.ts'
-import { carryOut, managerGuide, managerTools, type Ask, type Board } from './controls.ts'
 import { problemsWith, PROPOSING, publish, readProposal, settleRepos, splitProposal, type Proposal, type Published, problemsFromApp } from './proposal.ts'
-import { LOCAL_BACKEND, needsDesign, type DesignCall } from './manager.ts'
+import { needsDesign, type DesignCall } from './manager.ts'
 import { designProblems } from './designlock.ts'
-import { liveLogin } from './live.ts'
 
 const DIR = join(KILN_HOME, 'state', 'grills')
 
@@ -86,10 +84,6 @@ export interface Grill {
   untold?: boolean
   /** For the design studio: the version the designer's last reply made, if it made one. */
   version?: number
-  /** For the manager's chat: what she wants to do that waits for the person's yes, and what came of each. */
-  asks?: Ask[]
-  /** False while a turn the board started is going: nobody asked, so she only looks. */
-  asked?: boolean
   /** 'app': grilled with the pipeline manager in the Claude app. There is no session here to write to: only the proposal, to change and publish. */
   from?: 'app'
 }
@@ -134,23 +128,20 @@ const READS = ['ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'sed -n'
 
 /** Either studio: the designer on one ticket's design, or on a whole feature's. */
 const isStudio = (about?: About) => about?.kind === 'design' || about?.kind === 'feature'
+/** The manager's chat was on the board until the pipeline manager took it over from the Claude app. One left by an older board is not opened. */
 const isManager = (about?: About) => about?.kind === 'mate' && about.role === 'manager'
 
 /**
  * What a session may run. A grilling only reads GitHub: its tickets reach GitHub through Publish. A chat about a
- * ticket may also edit and comment on tickets after a yes, but not create one. The manager keeps the wider door.
+ * ticket may also edit and comment on tickets after a yes, but not create one.
  */
 export function allowedTools(about?: About): string {
   const t = tracker()
-  // The manager changes GitHub only through the board's tools, which keep her to her levels.
   // The designer in the studio reads the app and writes the design. Nothing else: no commands, no GitHub.
   if (isStudio(about)) return ['Read', 'Glob', 'Grep', 'Write', 'Edit'].join(',')
   const github = about?.kind === 'ticket' ? ['gh issue edit', 'gh issue comment'] : []
-  // She writes no files: her chat sits in Kiln's own folder, where the settings and her limits are kept.
-  return ['Read', 'Glob', 'Grep', 'Skill', 'Agent', 'Task', 'TodoWrite', ...(isManager(about) ? [] : ['Write', 'Edit']), ...[...READS, ...github].map((c) => `Bash(${c}:*)`), ...(t ? [toolPrefix(t.connector)] : [])].join(',')
+  return ['Read', 'Glob', 'Grep', 'Skill', 'Agent', 'Task', 'TodoWrite', 'Write', 'Edit', ...[...READS, ...github].map((c) => `Bash(${c}:*)`), ...(t ? [toolPrefix(t.connector)] : [])].join(',')
 }
-
-/** Told to the manager on every turn of her chat, so a chat opened before these controls existed has them too. */
 
 /** What a chat's session is told before the user's first message, and where it runs. */
 function chatStart(about: About): Start {
@@ -212,9 +203,6 @@ ${readFileSync(file, 'utf8')}
 </instructions>
 
 If the user wants you to work differently from now on, propose the exact change to those instructions in plain words, ask, and after a yes edit that file. Keep every placeholder in {{double braces}} and every output marker the instructions name exactly as they are: the runner depends on them. The change applies from your next ticket, and the user can see it and undo it on the board's Team page.`
-  } else if (about.role === 'manager') {
-    const rules = flow.filter((f) => f.optional).map((f) => `- ${f.role}: bring in when ${f.useWhen ?? '(not set)'} Skip when ${f.skipWhen ?? '(not set)'}`).join('\n')
-    brief = `You have no instruction file. You decide which optional team members each ticket needs, pass work on, send it back when a reviewer or tester asks for changes, and hand a ticket to a person when the send-backs run out. Your rules for the optional members:\n${rules || '- No member is optional.'}\n\nYou cannot change these rules from here: tell the user to open you on the board's Team page and edit them there.${live?.gateway && liveLogin() ? `\n\n${LOCAL_BACKEND}` : ''}`
   } else throw new Error('That team member is not in the flow any more.')
   const prompt = `The user wants to talk with you as ${who}, one of the agents in Kiln, a factory that builds GitHub tickets. Speak as that team member, in the first person, plainly. You are not on a ticket now: this is a conversation about how you work, something you built or judged, or a question in your field.
 
@@ -223,17 +211,11 @@ ${brief}
 The repos the team works in:
 ${repoList || '- None yet.'}
 
-The log file names carry the ticket number and the stage (yours is \`${about.role}\`). Read the ones that matter before you speak about past work; do not answer from memory you do not have. You may read any of the code. ${about.role === 'manager' ? 'You do not change code.' : 'You do not change code, tickets or pull requests in this conversation.'}`
+The log file names carry the ticket number and the stage (yours is \`${about.role}\`). Read the ones that matter before you speak about past work; do not answer from memory you do not have. You may read any of the code. You do not change code, tickets or pull requests in this conversation.`
   return { prompt, cwd, dirs: [...Object.values(repos).map((r) => r.path), join(packDir, 'prompts')] }
 }
 
 const grills = new Map<string, Grill>()
-/** What the manager's tools reach. The board hands it over when it starts; without it her chat can only talk. */
-let board: Board | undefined
-export function useBoard(b: Board): void {
-  board = b
-}
-
 /** Be told when the studio made a new version of a design. The board keeps the record of it. */
 let studioMade: (repo: string, issue: number, version: number, said: string) => void = () => {}
 export function onStudioVersion(tell: typeof studioMade): void {
@@ -374,6 +356,7 @@ export function loadGrills(): void {
         g.problems = stops(g, g.proposal)
       }
       if (!g.about && !g.name && g.proposal) g.name = proposedName(g.proposal)
+      if (isManager(g.about)) continue
       grills.set(g.id, g)
     } catch {
       // A file that does not parse is left alone and not listed.
@@ -437,7 +420,6 @@ function turn(g: Grill, text: string, first: boolean, images: SentImage[] = []):
 
   // One session stays open per conversation, so only its first message pays for a start. After a quiet spell, or a
   // restart of the board, it is opened again and carries on from where the conversation was.
-  const manages = isManager(g.about) ? board : undefined
   let session = open.get(g.id)
   if (!session || session.closed) {
     session = sessions.open({
@@ -446,9 +428,7 @@ function turn(g: Grill, text: string, first: boolean, images: SentImage[] = []):
       allowedTools: allowedTools(g.about).split(','),
       // The designer in the studio is offered nothing but reading and writing files: it has no command to run.
       ...(isStudio(g.about) ? { only: allowedTools(g.about).split(',') } : {}),
-      instructions: ASKING + (isStudio(g.about) ? STUDIO_END : g.about ? CHAT_END : GRILL_END) + (manages ? managerGuide(manages) : ''),
-      // The manager's chat alone is given the board's tools. What needs a yes is kept with the chat for the person to answer.
-      ...(manages ? { tools: managerTools(manages, () => ({ asked: g.asked !== false, hold: (ask) => { (g.asks ??= []).push(ask); save(g) } })) } : {}),
+      instructions: ASKING + (isStudio(g.about) ? STUDIO_END : g.about ? CHAT_END : GRILL_END),
       ...(!first && g.session ? { resume: g.session } : {})
     })
     open.set(g.id, session)
@@ -479,7 +459,7 @@ function turn(g: Grill, text: string, first: boolean, images: SentImage[] = []):
   const mine = session
   void mine.send(!first ? text : g.about ? `${start.prompt}\n\nThe user's first message:\n\n${text}` : start.prompt, (e) => {
     if (e.type === 'session') g.session = e.id
-    else if (e.type === 'used') usedBy(isManager(g.about) ? 'manager' : isStudio(g.about) ? 'design' : 'chat', g, e.usage, e.model)
+    else if (e.type === 'used') usedBy(isStudio(g.about) ? 'design' : 'chat', g, e.usage, e.model)
     else if (e.type === 'words') {
       writing += e.text
       g.activity = 'Writing'
@@ -553,7 +533,7 @@ export function openChat(about: About): Grill {
 }
 
 /** Send the user's answer and let the session carry on. */
-export function replyGrill(id: string, text: string, note = '', images: SentImage[] = []): string | undefined {
+export function replyGrill(id: string, text: string, images: SentImage[] = []): string | undefined {
   const g = grills.get(id)
   if (!g) return 'No such session.'
   if (g.status === 'working') return 'It is still working on the last message.'
@@ -565,7 +545,7 @@ export function replyGrill(id: string, text: string, note = '', images: SentImag
   // The session cannot see GitHub change under it, so it is told what Publish made before it hears anything else.
   const told = g.untold && g.published ? `[From the board: the proposal was published. ${g.published.issues.map((i) => `"${i.title}" is ${repos[i.repo]?.github ?? i.repo}#${i.number}`).join('; ')}. A change to any of these is now proposed with "change".]\n\n` : ''
   g.untold = false
-  turn(g, told + note + text, !g.session, images)
+  turn(g, told + text, !g.session, images)
   return undefined
 }
 
@@ -722,29 +702,6 @@ export function closeGrill(id: string): string | undefined {
   grills.delete(id)
   rmSync(fileOf(id), { force: true })
   if (safeId(id)) rmSync(join(IMAGES_DIR, id), { recursive: true, force: true })
-  return undefined
-}
-
-/** The person's answer to something the manager asked to do. On yes it is done, and either way she is told. */
-export async function answerAsk(id: string, askId: string, yes: boolean): Promise<string | undefined> {
-  const g = grills.get(id)
-  const ask = g?.asks?.find((a) => a.id === askId)
-  if (!g || !ask) return 'No such request.'
-  if (ask.state !== 'open') return 'That was already answered.'
-  if (g.status === 'working') return 'She is still writing. Answer when she has finished.'
-  if (!yes) ask.state = 'no'
-  else if (!board) return 'The board is not ready.'
-  else {
-    // Marked before it runs, so a second click cannot do it twice.
-    ask.state = 'yes'
-    save(g)
-    await carryOut(board, ask)
-  }
-  save(g)
-  const broke = (ask.state as Ask['state']) === 'failed'
-  const told = yes ? `Yes: ${ask.says}` : `No, do not: ${ask.says}`
-  g.turns.push({ who: 'you', at: new Date().toISOString(), text: told })
-  turn(g, yes ? `The user said yes on the page to: ${ask.says}\n\nThe board has carried it out. Its answer: ${ask.result}\n\nTell the user in a line or two what was done${broke ? ', and plainly what went wrong' : ''}.` : `The user said no on the page to: ${ask.says}\n\nNothing was changed. Acknowledge in one line and ask what they want instead, if anything.`, false)
   return undefined
 }
 

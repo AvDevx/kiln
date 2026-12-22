@@ -7,25 +7,10 @@
 // The real implementation is Anthropic's Agent SDK, with your own login, as the `claude` command used. A test can
 // put a stand-in in its place with `useSessions`.
 
-import { createSdkMcpServer, query, tool, type Options, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
-import type { z } from 'zod'
-
-/** A tool the board itself gives a session. It runs here, in the board, not in the session. */
-export interface SessionTool {
-  name: string
-  description: string
-  input: z.ZodRawShape
-  run(args: any): Promise<{ content: { type: 'text'; text: string }[] }>
-}
-
-/** The name a session knows a board tool by. */
-export const boardTool = (name: string) => `mcp__board__${name}`
-
+import { query, type Options, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 export interface SessionOptions {
   /** Claude's own tools are cut down to these: no other is even offered to the session. Left out: all of them. */
   only?: string[]
-  /** Tools the board gives this session, on top of Claude's own. Each is allowed without asking. */
-  tools?: SessionTool[]
   /** The folder the session works in. */
   cwd: string
   /** Other folders it may read. */
@@ -105,8 +90,7 @@ const real: Sessions = {
     const opts: Options = {
       cwd: options.cwd,
       additionalDirectories: options.dirs,
-      allowedTools: [...options.allowedTools, ...(options.tools ?? []).map((t) => boardTool(t.name))],
-      ...(options.tools?.length ? { mcpServers: { board: createSdkMcpServer({ name: 'board', version: '1.0.0', tools: options.tools.map((t) => tool(t.name, t.description, t.input, t.run)) }) } } : {}),
+      allowedTools: options.allowedTools,
       permissionMode: 'acceptEdits',
       // A cut-down session also gets none of the person's connectors (mail, chat, a browser).
       ...(options.only ? { tools: options.only, strictMcpConfig: true } : {}),

@@ -1,24 +1,20 @@
-// What the manager can see and do on the board, as tools the board gives her chat.
+// What the pipeline manager can see and do on the board, as tools the board gives her through the connector.
 //
 // Every tool has a level, and the level is kept here, by the board, not by her instructions:
 //
 //   see   she reads it. Nothing changes.
 //   tell  easily undone. She does it at once and tells the person.
-//   pass  the person's own decision (a design). She may only pass on their words, in a turn they started.
-//   ask   changes GitHub or how the factory works. It is held until the person says yes on the page.
+//   ask   changes GitHub or how the factory works. It is held until the person says yes on the board's page.
 //
-// What she must never do (merge, approve on her own judgement, delete unmerged work, change her own limits, touch
-// credentials) has no tool at all.
-//
-// The pipeline manager, who works from the Claude app, is given the same list through the connector, without
-// 'pass' (pipelineTools). The board cannot know that a yes typed in another app was the person's, so she is never
-// the one who says it: what she asks for is held on the floor, and only a press on the board's own page does it.
+// What she must never do (merge, approve a design, publish, delete unmerged work, change the limits, touch
+// credentials) has no tool at all. She works from the Claude app, and the board cannot know that a yes typed in
+// another app was the person's. So she is never the one who says it: what she asks for is held on the floor, and
+// only a press on the board's own page does it.
 
 import { z } from 'zod'
 import type { ConnectorTool } from './connector.ts'
-import type { SessionTool } from './sessions.ts'
 
-export type Level = 'see' | 'tell' | 'pass' | 'ask'
+export type Level = 'see' | 'tell' | 'ask'
 
 /** One thing shown to the person before they say yes: what a ticket is now and what it would become. */
 export interface Shown {
@@ -66,7 +62,6 @@ export interface Board {
   repos(): string[]
   startRun(body: Record<string, unknown>): Promise<object>
   stopRun(pid: number): string | undefined
-  design(repo: string, issue: number, answer: 'approve' | 'changes', say: string): object
   unqueue(id: string): boolean
   queueFirst(id: string): boolean
   startGrilling(repo: string, idea: string): object
@@ -80,14 +75,6 @@ export interface Board {
   saveInstructions(role: string, text: string): string | undefined
   /** Write in the log, under her name, something she did. */
   did(detail: string, repo?: string, issue?: number): void
-}
-
-/** The turn a tool is called in. */
-export interface Turn {
-  /** True when the person's own message started this turn. False when the board woke her. */
-  asked: boolean
-  /** Keep something for the person's yes. */
-  hold(ask: Ask): void
 }
 
 interface Control {
@@ -122,8 +109,6 @@ function list(board: Board): Control[] {
     { name: 'queue_take_out', level: 'tell', description: 'Take a waiting run out of the queue, by the id the board tool shows.', input: { id: z.string() }, run: (a) => (board.unqueue(a.id) ? (board.did('took a run out of the queue'), { done: true }) : { error: 'Nothing in the queue has that id.' }) },
     { name: 'queue_first', level: 'tell', description: 'Move a waiting run to the front of the queue, by its id.', input: { id: z.string() }, run: (a) => (board.queueFirst(a.id) ? (board.did('moved a run to the front of the queue'), { done: true }) : { error: 'Nothing in the queue has that id.' }) },
     { name: 'start_grilling', level: 'tell', description: 'Open a grilling session for a new feature the user describes. The session asks the user its questions on the board; you never answer them.', input: { repo, idea: z.string().describe('The feature, in the words the user used.') }, run: (a) => checked(a.repo) ?? board.startGrilling(a.repo, a.idea) },
-
-    { name: 'design_answer', level: 'pass', description: "Pass on the user's answer on a design that waits for approval. Approving a design is the user's decision, never yours: use this only with their own words.", input: { repo, issue, answer: z.enum(['approve', 'changes']), say: z.string().optional().describe('For changes: what to change, in their words.') }, run: (a) => checked(a.repo) ?? board.design(a.repo, a.issue, a.answer, a.say ?? '') },
 
     {
       name: 'change_tickets',
@@ -216,29 +201,6 @@ function applyEdits(board: Board, role: string, edits: Edit[]): string {
 const text = (out: object) => ({ content: [{ type: 'text' as const, text: JSON.stringify(out) }] })
 const failed = (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) })
 
-/** Her tools for one turn, each kept to its level. */
-export function managerTools(board: Board, turn: () => Turn): SessionTool[] {
-  return list(board).map((c) => ({
-    name: c.name,
-    description: c.description,
-    input: c.input,
-    async run(args) {
-      try {
-        const t = turn()
-        if (c.level === 'see') return text(await c.run(args))
-        if (c.level === 'tell') return text(t.asked ? await c.run(args) : { error: 'Refused: nobody asked for this. Unasked, you only look and report.' })
-        if (!t.asked) return text({ error: 'Refused: this needs the user, and they are not in this conversation right now. Report it and leave it.' })
-        if (c.level === 'pass') return text(await c.run(args))
-        const { says, shows } = c.shows!(args)
-        t.hold({ id: `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, at: new Date().toISOString(), tool: c.name, args, says, shows, state: 'open' })
-        return text({ held: true, note: 'Nothing has been done. The user now sees this on the page, each ticket before and after, with Yes and No. Say in one line what you asked for, then stop and wait: you will be told their answer.' })
-      } catch (error) {
-        return text(failed(error))
-      }
-    }
-  }))
-}
-
 /** Do what the person said yes to. The result is kept on the ask. */
 export async function carryOut(board: Board, ask: Ask): Promise<Ask> {
   const c = list(board).find((x) => x.name === ask.tool && x.level === 'ask')
@@ -249,23 +211,6 @@ export async function carryOut(board: Board, ask: Ask): Promise<Ask> {
     out = failed(error)
   }
   return Object.assign(ask, { state: 'error' in out ? 'failed' : 'yes', result: JSON.stringify(out) })
-}
-
-/** What her instructions say about the tools: the names, and the rules the board keeps whatever she does. */
-export function managerGuide(board: Board): string {
-  const of = (level: Level) => list(board).filter((c) => c.level === level).map((c) => `\`${c.name}\``).join(', ')
-  return `
-
-You run the board. Of the whole team, only you can move work on it, and you do it with the board's own tools (their names start with mcp__board__). You see everything the board shows.
-
-- To look: ${of('see')}. Look before you answer or move anything; never answer "where is X" from memory.
-- Done at once, then you tell the user in a line or two what you started: ${of('tell')}. When the user tells you plainly to move a ticket ("send 12 back to the tester, the empty state is wrong"), that is the yes. Ask first only when it is unclear which ticket or role they mean, or when the move would stop work that is running.
-- The user's own decision, which you only pass on in their words: ${of('pass')}.
-- Held for the user's yes on the page, every time: ${of('ask')}. Calling one does nothing by itself; the page shows the user what would change, before and after. Do not ask them again in words.
-
-The board keeps these rules whatever you do, so do not look for a way round them: you cannot merge, approve anything on your own judgement, delete work that is not merged, change your own limits, or read or change credentials. You have no direct way to change GitHub: use the tools.
-
-The repos: ${board.repos().join(', ') || 'none yet'}. The roles: ${board.roles().join(', ')}. Only one run goes in a repo at a time: if one is going, what you start is put in the queue behind it and starts on its own. The answer then has "queued" and says what it is behind: tell the user that.`
 }
 
 /** Where the pipeline manager's requests are kept for the person's press, and where the person finds them. */
@@ -292,9 +237,7 @@ export interface Desk {
  * the person decided both may move work. What she asks for is only kept: the press that does it is on the page.
  */
 export function pipelineTools(board: Board, desk: Desk): ConnectorTool[] {
-  const made: ConnectorTool[] = list(board)
-    .filter((c) => c.level !== 'pass')
-    .map((c) => ({
+  const made: ConnectorTool[] = list(board).map((c) => ({
       name: c.name,
       description: c.level === 'ask' ? `${c.description} You are given the address of the page where they answer: give it to them, then stop. Call \`held\` later to learn their answer.` : c.description,
       input: c.input,

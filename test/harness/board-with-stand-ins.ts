@@ -29,24 +29,14 @@ useSessions({
     return {
       async send(text, hear, images) {
         hear({ type: 'session', id: options.resume ?? 'practice-session' })
-        // The manager's stand-in uses her real tools, so the levels can be watched: "fold 15 into 14" asks, "send this back" acts.
-        const use = async (name: string, args: object) => JSON.parse((await options.tools!.find((t) => t.name === name)!.run(args)).content[0]!.text)
-        const open = /ticket #(\d+) in the repo "([^"]+)" open/.exec(text)
         let did = ''
-        if (options.tools && /fold 15 into 14/i.test(text)) {
-          hear({ type: 'tool', name: 'mcp__board__change_tickets', input: {} })
-          did = JSON.stringify(await use('change_tickets', { repo: open?.[2] ?? 'demo', why: 'Fold ticket 15 into 14: they change the same screen.', changes: [{ do: 'edit', issue: 14, title: 'Totals and export on the orders page', body: 'Show the totals row and add the export button.\n\n- Totals under the table\n- Export as CSV' }, { do: 'close', issue: 15, why: 'Folded into #14.' }] }))
-        } else if (options.tools && /send this back/i.test(text) && open) {
-          hear({ type: 'tool', name: 'mcp__board__send_back', input: {} })
-          did = JSON.stringify(await use('send_back', { repo: open[2], issue: Number(open[1]), to: 'tester', say: text.split('\n').at(-1) }))
-        }
         const say = async (short: string) => {
           for (const word of short.split(/(?<= )/)) { await new Promise((r) => setTimeout(r, 30)); hear({ type: 'words', text: word }) }
           hear({ type: 'said', text: short })
           return {}
         }
         // A grilling about discounts proposes two tickets, one with a screen, so the designer can be watched starting on its own.
-        if (!options.tools && !options.cwd.includes('/state/designs/') && /discount/i.test(text) && n++ === 0) {
+        if (!options.cwd.includes('/state/designs/') && /discount/i.test(text) && n++ === 0) {
           const proposal = { spec: { repo: 'demo', title: 'Discount codes', body: 'A shopper types a code in the basket and the total drops.' }, tickets: [{ id: 'T1', repo: 'demo', title: 'Discount code box in the basket', body: 'A box and an Apply button above the total. SAVE5 takes 5.00 off.', screen: true }, { id: 'T2', repo: 'demo', title: 'Work out a discount', body: 'A pure function: code and subtotal in, amount off out.', blockedBy: [] }] }
           return say('Practice board: here are the tickets for discount codes. One of them builds a screen.\n\n```kiln-proposal\n' + JSON.stringify(proposal) + '\n```')
         }
@@ -74,12 +64,6 @@ useSessions({
           n++
           const short = 'Practice board: I made the total larger and red, and added a line under the heading. Look at the Total row on the right.'
           for (const word of short.split(/(?<= )/)) { await new Promise((r) => setTimeout(r, 40)); hear({ type: 'words', text: word }) }
-          hear({ type: 'said', text: short })
-          return {}
-        }
-        if (did) {
-          const short = `Practice board: her tool answered ${did.slice(0, 220)}`
-          for (const word of short.split(/(?<= )/)) hear({ type: 'words', text: word })
           hear({ type: 'said', text: short })
           return {}
         }
