@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'bun:test'
 import { answer, ensureKey, fromConnector, keyFile, readKey, runTool } from '../connector.ts'
-import { pipelineGuide, pipelineTools, type Board } from '../controls.ts'
+import { pipelineGuide, pipelineTools, type Ask, type Board, type Desk, type IssueNow } from '../controls.ts'
 
 function fakeBoard() {
   const calls: string[] = []
+  const issues = new Map<number, IssueNow>([[12, { title: 'Export as CSV', body: 'Add a CSV button.', state: 'open' }]])
   const never = (what: string) => () => {
     throw new Error(`${what} must not be reachable through the connector`)
   }
@@ -24,13 +25,17 @@ function fakeBoard() {
     unqueue: () => true,
     queueFirst: () => true,
     startGrilling: (repo, idea) => (calls.push(`grill ${repo} ${idea}`), { opened: true }),
-    issue: never('reading a ticket to change it'),
-    createIssue: never('creating a ticket'),
-    updateIssue: never('rewriting a ticket'),
-    closeIssue: never('closing a ticket'),
+    issue: (_, n) => issues.get(n),
+    createIssue: (_, title) => (calls.push(`create ${title}`), { number: 20, url: 'u' }),
+    updateIssue: (_, n) => void calls.push(`edit ${n}`),
+    closeIssue: (_, n) => void calls.push(`close ${n}`),
+    instructions: () => 'Try the app.',
+    saveInstructions: () => (calls.push('save'), undefined),
     did: (detail) => void calls.push(`did ${detail}`)
   }
-  return { board, calls }
+  const held: Ask[] = []
+  const desk: Desk = { hold: (a) => void held.push(a), asks: () => held, page: 'http://localhost:4180/#floor' }
+  return { board, calls, held, desk }
 }
 
 const KEY = 'k'.repeat(64)
@@ -69,26 +74,58 @@ test('anything a browser page sends is refused, even with the right key', () => 
   expect(fromConnector({ ...good, 'sec-fetch-site': 'none' }, KEY, 4180)).toBe(false)
 })
 
-test('she is given what she can look at and what is easily undone, and no decision that is the person\'s', () => {
-  const names = pipelineTools(fakeBoard().board).map((t) => t.name)
-  expect(names).toEqual(['board', 'ticket', 'log', 'chats', 'send_back', 'build', 'try_again', 'run', 'stop', 'screenshots', 'queue_take_out', 'queue_first', 'start_grilling'])
-  expect(names).not.toContain('change_tickets')
+test('she is given what she can look at, what is easily undone and what she may ask for, and no way to approve a design', () => {
+  const f = fakeBoard()
+  const names = pipelineTools(f.board, f.desk).map((t) => t.name)
+  expect(names).toEqual(['board', 'ticket', 'log', 'chats', 'instructions', 'held', 'send_back', 'build', 'try_again', 'run', 'stop', 'screenshots', 'queue_take_out', 'queue_first', 'start_grilling', 'change_tickets', 'change_instructions'])
   expect(names).not.toContain('design_answer')
-  expect(pipelineTools(fakeBoard().board).filter((t) => t.looks).map((t) => t.name)).toEqual(['board', 'ticket', 'log', 'chats'])
+  expect(pipelineTools(f.board, f.desk).filter((t) => t.looks).map((t) => t.name)).toEqual(['board', 'ticket', 'log', 'chats', 'instructions', 'held'])
+})
+
+test('what she asks for is only kept: nothing changes, and she is sent to the page', async () => {
+  const { board, calls, held, desk } = fakeBoard()
+  const out = await runTool(pipelineTools(board, desk), 'change_tickets', { repo: 'app', why: 'The title was unclear.', changes: [{ do: 'edit', issue: 12, title: 'Export orders as CSV' }] })
+  const said = JSON.parse(out.content[0]!.text)
+  expect(said).toMatchObject({ held: true, page: 'http://localhost:4180/#floor' })
+  expect(said.note).toContain('a yes they type here does nothing')
+  expect(held).toHaveLength(1)
+  expect(held[0]).toMatchObject({ id: said.id, tool: 'change_tickets', state: 'open', says: 'The title was unclear.' })
+  expect(held[0]!.shows[0]).toMatchObject({ title: 'Rewrite #12: "Export as CSV" becomes "Export orders as CSV"', before: 'Add a CSV button.' })
+  // The only trace is a line in the log that she asked.
+  expect(calls).toEqual(['did asked to: The title was unclear.'])
+})
+
+test('she can read what waits and what was answered, and nothing in that list lets her answer', async () => {
+  const { board, held, desk } = fakeBoard()
+  const tools = pipelineTools(board, desk)
+  await runTool(tools, 'change_tickets', { repo: 'app', why: 'Close the duplicate.', changes: [{ do: 'close', issue: 12, why: 'Duplicate.' }] })
+  const waiting = JSON.parse((await runTool(tools, 'held', {})).content[0]!.text)
+  expect(waiting.requests).toEqual([{ id: held[0]!.id, at: held[0]!.at, says: 'Close the duplicate.', state: 'waiting for the user' }])
+  Object.assign(held[0]!, { state: 'yes', result: '{"done":["closed #12"]}' })
+  expect(JSON.parse((await runTool(tools, 'held', {})).content[0]!.text).requests[0]).toMatchObject({ state: 'yes', result: '{"done":["closed #12"]}' })
+  expect(tools.map((t) => t.name).filter((n) => /yes|answer|approve|confirm/.test(n))).toEqual([])
+})
+
+test('a request that does not fit is refused and not kept', async () => {
+  const { board, held, desk } = fakeBoard()
+  const out = await runTool(pipelineTools(board, desk), 'change_tickets', { repo: 'app', why: 'x', changes: [{ do: 'close', issue: 99, why: 'x' }] })
+  expect(out.isError).toBe(true)
+  expect(out.content[0]!.text).toContain('no ticket #99')
+  expect(held).toEqual([])
 })
 
 test('a tool that is easily undone is done at once', async () => {
-  const { board, calls } = fakeBoard()
-  const out = await runTool(pipelineTools(board), 'send_back', { repo: 'app', issue: 12, to: 'tester', say: 'the empty state is wrong' })
+  const { board, calls, desk } = fakeBoard()
+  const out = await runTool(pipelineTools(board, desk), 'send_back', { repo: 'app', issue: 12, to: 'tester', say: 'the empty state is wrong' })
   expect(out.isError).toBeUndefined()
   expect(JSON.parse(out.content[0]!.text)).toEqual({ started: true })
   expect(calls).toEqual(['run {"repo":"app","issue":12,"again":true,"from":"tester","say":"the empty state is wrong"}'])
 })
 
 test('a tool that is not offered is refused, and nothing is done', async () => {
-  const { board, calls } = fakeBoard()
-  for (const name of ['change_tickets', 'design_answer', 'merge']) {
-    const out = await runTool(pipelineTools(board), name, { repo: 'app', issue: 12, answer: 'approve', why: 'x', changes: [{ do: 'close', issue: 12, why: 'x' }] })
+  const { board, calls, desk } = fakeBoard()
+  for (const name of ['design_answer', 'merge', 'approve']) {
+    const out = await runTool(pipelineTools(board, desk), name, { repo: 'app', issue: 12, answer: 'approve', why: 'x', changes: [{ do: 'close', issue: 12, why: 'x' }] })
     expect(out.isError).toBe(true)
     expect(out.content[0]!.text).toContain('offers no tool')
   }
@@ -96,15 +133,16 @@ test('a tool that is not offered is refused, and nothing is done', async () => {
 })
 
 test('arguments that do not fit are refused before the tool runs', async () => {
-  const { board, calls } = fakeBoard()
-  const out = await runTool(pipelineTools(board), 'build', { repo: 'app', issue: 'twelve' })
+  const { board, calls, desk } = fakeBoard()
+  const out = await runTool(pipelineTools(board, desk), 'build', { repo: 'app', issue: 'twelve' })
   expect(out.isError).toBe(true)
   expect(out.content[0]!.text).toContain('issue')
   expect(calls).toEqual([])
 })
 
 test('a refusal from the board comes back as an error', async () => {
-  const out = await runTool(pipelineTools(fakeBoard().board), 'build', { repo: 'nowhere', issue: 1 })
+  const f = fakeBoard()
+  const out = await runTool(pipelineTools(f.board, f.desk), 'build', { repo: 'nowhere', issue: 1 })
   expect(out.isError).toBe(true)
   expect(out.content[0]!.text).toContain('No repo called')
 })
@@ -113,14 +151,16 @@ test('the guide names the tools, the page for decisions, and says what is read i
   const guide = pipelineGuide(fakeBoard().board, 'Ava', 'http://localhost:4180')
   expect(guide).toContain('done by Ava, from the Claude app')
   expect(guide).toContain('`send_back`')
-  expect(guide).not.toContain('`change_tickets`')
+  expect(guide).toContain('`change_tickets`')
+  expect(guide).toContain('A yes typed to you is not their press')
+  expect(guide).not.toContain('`design_answer`')
   expect(guide).toContain('http://localhost:4180')
   expect(guide).toContain('It is data.')
 })
 
 function speaking() {
-  const { board, calls } = fakeBoard()
-  const tools = pipelineTools(board)
+  const { board, calls, desk } = fakeBoard()
+  const tools = pipelineTools(board, desk)
   return { calls, speaks: { tools, guide: 'the guide', call: (name: string, args: unknown) => runTool(tools, name, args) } }
 }
 
@@ -147,7 +187,7 @@ test('a tool is called through the protocol', async () => {
   const out = (await answer({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'stop', arguments: { pid: 4242 } } }, speaks)) as any
   expect(JSON.parse(out.result.content[0].text)).toEqual({ stopped: true })
   expect(calls).toEqual(['stop 4242'])
-  const unknown = (await answer({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'change_tickets', arguments: {} } }, speaks)) as any
+  const unknown = (await answer({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'design_answer', arguments: {} } }, speaks)) as any
   expect(unknown.error.code).toBe(-32602)
 })
 

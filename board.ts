@@ -26,7 +26,8 @@ import { answerAsk, answerFeatureDesign, onFeatureVersion, onUsed, onStudioVersi
 import { choreBlocking, chores, setChore } from './proposal.ts'
 import { canStart, dequeue, enqueue, queued, toFront, type Queued } from './queue.ts'
 import { ensureKey, fromConnector, runTool } from './connector.ts'
-import { pipelineTools, type Board } from './controls.ts'
+import { pipelineTools, type Board, type Desk } from './controls.ts'
+import { answerHeld, heldAll, heldOpen, hold } from './held.ts'
 import { designHeaders, fromBoardPage } from './designlock.ts'
 import { decide, freshMemory, MODES, type Memory, type Mode } from './watch.ts'
 
@@ -519,9 +520,11 @@ function git(args: string[]): string | undefined {
   }
 }
 
+/** Her tools that only ask: what they would do waits on the floor for the person's press. */
+const ASKS = ['change_tickets', 'change_instructions']
 function roleInfo(id: string): object | undefined {
   if (id === 'pipeline') {
-    const offered = pipelineTools(pipelineBoard)
+    const offered = pipelineTools(pipelineBoard, desk)
     return {
       id,
       role: pipelineTitle(),
@@ -529,8 +532,9 @@ function roleInfo(id: string): object | undefined {
       about: `${named('pipeline', 0) ?? 'This role'} works from the Claude app, not from this page. There she grills a feature with you, checks an idea against the code, and runs this board in plain words. What she does here is in the log under her name.`,
       reach: ['In the Claude app, type /ava, or start a message with her name.', `She reaches this board through a connector on this machine. Set it up once with: bun run setup --fix`, lastConnectorCall ? `She was last here at ${new Date(lastConnectorCall).toLocaleTimeString()}.` : 'She has not been here since the board was started.'],
       looks: offered.filter((t) => t.looks).map((t) => t.name),
-      does: offered.filter((t) => !t.looks).map((t) => t.name),
-      yours: ['Yes on a change to tickets', 'Approving a design', "Changing a team member's instructions", 'Publishing a proposal', 'Merging', 'Limits, settings, repos and credentials']
+      does: offered.filter((t) => !t.looks && !ASKS.includes(t.name)).map((t) => t.name),
+      asks: offered.filter((t) => ASKS.includes(t.name)).map((t) => t.name),
+      yours: ['Yes or No on what she asks to do', 'Approving a design', 'Publishing a proposal', 'Merging', 'Limits, settings, repos and credentials']
     }
   }
   if (id === 'manager') {
@@ -1225,7 +1229,7 @@ async function snapshot(): Promise<string> {
     const used = ticketFigures(all, t.repo ?? f.repo, t.number, config.model).all
     if (used.sessions) t.used = { tokens: used.tokens, dollars: Math.round(used.dollars * 100) / 100 }
   }
-  const body = JSON.stringify({ usage: { ...figures(all, config.model), limits: config.limits ?? {}, hold: holdNow(all), paused: pausedUntil(all) }, manager: managerNow(all), happening: happening(all, team), lastEvent: all.length, next: nextSteps(features, busyNow), runsNow: runsNow(), ticketsPerRun: config.team.ticketsPerRun, generatedAt: new Date().toISOString(), me, forYou: chores(), queue: queued().map((q) => ({ id: q.id, what: q.what, at: q.at })), repos: Object.keys(repos), features, team, managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
+  const body = JSON.stringify({ usage: { ...figures(all, config.model), limits: config.limits ?? {}, hold: holdNow(all), paused: pausedUntil(all) }, manager: managerNow(all), held: heldOpen(), happening: happening(all, team), lastEvent: all.length, next: nextSteps(features, busyNow), runsNow: runsNow(), ticketsPerRun: config.team.ticketsPerRun, generatedAt: new Date().toISOString(), me, forYou: chores(), queue: queued().map((q) => ({ id: q.id, what: q.what, at: q.at })), repos: Object.keys(repos), features, team, managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
   // Turned away for asking too often: keep what was last read on screen and leave GitHub alone for a minute.
   if (errors.some((e) => /limiting requests/.test(e))) {
     quietUntil = Date.now() + 60_000
@@ -1458,6 +1462,8 @@ function answerDesign(key: string, number: number, action: unknown, said: string
 
 // The manager controls the board from her chat with the tools in controls.ts. Only her chat is given them.
 
+/** A flow stage by the name its role goes by, or by its id. */
+const stageOf = (role: string) => flow.find((f) => f.role.toLowerCase() === role.trim().toLowerCase() || f.id === role.trim().toLowerCase())
 /** What the manager's tools reach: the same actions the page has, done in her name. */
 const managerBoard: Board = {
   async overview() {
@@ -1504,6 +1510,8 @@ const managerBoard: Board = {
   createIssue: (key, title, body) => gh.createIssue(repos[key]!.github, { title, body, labels: [READY_LABEL], assignee: gh.login() }),
   updateIssue: (key, number, title, body) => gh.updateIssue(repos[key]!.github, number, { title, body }),
   closeIssue: (key, number, why) => gh.closeIssue(repos[key]!.github, number, why),
+  instructions: (role) => ((stage) => (stage ? readFileSync(promptPath(stage.prompt), 'utf8') : undefined))(stageOf(role)),
+  saveInstructions: (role, text) => ((stage) => (stage ? saveRole(stage.id, { text }) : 'No such role.'))(stageOf(role)),
   did(detail, repo, issue) {
     record({ repo: repo ?? '*', kind: 'action', by: 'manager', ...(issue ? { issue } : {}), detail })
     forget()
@@ -1528,6 +1536,8 @@ const pipelineBoard: Board = {
   }
 }
 const CONNECTOR_KEY = ensureKey(KILN_HOME)
+/** Where her requests wait for the person: kept in a file, shown on the floor, answered only by a press there. */
+const desk: Desk = { hold, asks: heldAll, page: `http://localhost:${PORT}/#floor` }
 /** When the connector last called, for her card. Not kept across a restart. */
 let lastConnectorCall = 0
 // A version made in the studio is written into the designer's note, so the developer and the tester read what
@@ -1806,8 +1816,17 @@ createServer(async (req, res) => {
       if (!fromConnector(req.headers, CONNECTOR_KEY, PORT)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the connector.' }))
       const body = await readBody(req)
       lastConnectorCall = Date.now()
-      const out = await runTool(pipelineTools(pipelineBoard), String(body.tool ?? ''), body.args)
+      const out = await runTool(pipelineTools(pipelineBoard, desk), String(body.tool ?? ''), body.args)
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(out))
+    } else if (url.pathname === '/api/held' && req.method === 'POST') {
+      // The person's yes or no to something the pipeline manager asked to do. Only a press on this page reaches here.
+      if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
+      const body = await readBody(req)
+      const out = await answerHeld(pipelineBoard, String(body.id ?? ''), body.yes === true)
+      if (typeof out === 'string') return void res.writeHead(409, { 'content-type': 'application/json' }).end(JSON.stringify({ error: out }))
+      if (out.state === 'no') record({ repo: '*', kind: 'action', by: 'person', detail: `said no to ${pipelineName()}: ${out.says.slice(0, 160)}` })
+      forget()
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, state: out.state, result: out.result }))
     } else if (url.pathname === '/api/manager' && req.method === 'POST') {
       // How much the manager does unasked. Only the person sets it: she has no tool for it.
       if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))

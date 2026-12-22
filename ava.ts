@@ -13,11 +13,11 @@ import { pipelineGuide, pipelineTools, type Board } from './controls.ts'
 import { KILN_HOME } from './home.ts'
 
 const PORT = Number(process.env.KILN_BOARD_PORT ?? 4180)
-const page = `http://localhost:${PORT}`
+const page = `http://localhost:${PORT}/#floor`
 
 // Only the names are needed here, to describe the tools. Running one is the board's job.
 const names = { roles: () => flow.map((f) => f.role.toLowerCase()), repos: () => Object.keys(repos) } as Board
-const tools = pipelineTools(names)
+const tools = pipelineTools(names, { hold() {}, asks: () => [], page })
 const guide = pipelineGuide(names, config.names?.pipeline?.[0] ?? 'the pipeline manager', page)
 
 const stopped = (why: string): ToolResult => ({ content: [{ type: 'text', text: JSON.stringify({ error: `${why} Nothing was done. Tell the user to start the board (in a terminal: cd ${HERE} && bun run board), then try again.` }) }], isError: true })
@@ -29,7 +29,7 @@ async function call(name: string, args: unknown): Promise<ToolResult> {
   try {
     res = await fetch(`http://127.0.0.1:${PORT}/api/connector`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify({ tool: name, args }), signal: AbortSignal.timeout(180_000) })
   } catch {
-    return stopped(`The Kiln board is not running at ${page}.`)
+    return stopped(`The Kiln board is not running on port ${PORT}.`)
   }
   const out = (await res.json().catch(() => undefined)) as (ToolResult & { error?: string }) | undefined
   if (res.ok && out?.content) return out

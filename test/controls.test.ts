@@ -8,6 +8,7 @@ function fakeBoard() {
     [13, { title: 'Export as PDF', body: 'Add a PDF button.', state: 'open' }]
   ])
   const calls: string[] = []
+  const prompts = new Map([['tester', 'Try the app. Be brief.\nEnd with <verdict>.']])
   const board: Board = {
     overview: async () => ({ tickets: [{ repo: 'app', issue: 12 }] }),
     ticket: async (repo, issue) => ({ repo, issue }),
@@ -25,9 +26,11 @@ function fakeBoard() {
     createIssue: (_, title, body) => (issues.set(20, { title, body, state: 'open' }), calls.push(`create ${title}`), { number: 20, url: 'u' }),
     updateIssue: (_, n, title, body) => (issues.set(n, { title, body, state: 'open' }), void calls.push(`edit ${n}`)),
     closeIssue: (_, n) => (issues.get(n)!.state = 'closed', void calls.push(`close ${n}`)),
+    instructions: (role) => prompts.get(role),
+    saveInstructions: (role, text) => (text.includes('<verdict>') ? (prompts.set(role, text), void calls.push(`save ${role}`)) : 'Not saved. The prompt must still tell the tester to output <verdict>.'),
     did: (detail) => void calls.push(`did ${detail}`)
   }
-  return { board, calls, issues }
+  return { board, calls, issues, prompts }
 }
 
 function tools(board: Board, asked = true) {
@@ -94,4 +97,47 @@ test('a wrong repo or role is answered with the right names, and nothing starts'
   expect((await call('build', { repo: 'nope', issue: 1 })).error).toContain('The repos are: app')
   expect((await call('send_back', { repo: 'app', issue: 12, to: 'boss', say: 'x' })).error).toContain('developer, tester')
   expect(calls).toEqual([])
+})
+
+test("a change to a team member's instructions is held, shown passage by passage, and made on yes", async () => {
+  const { board, calls, prompts } = fakeBoard()
+  const { call, held } = tools(board)
+  expect(await call('instructions', { role: 'tester' })).toEqual({ role: 'tester', instructions: 'Try the app. Be brief.\nEnd with <verdict>.' })
+  const out = await call('change_instructions', { role: 'tester', why: 'The tester should try the empty state too.', edits: [{ find: 'Be brief.', replace: 'Try the empty state. Be brief.' }] })
+  expect(out.held).toBe(true)
+  expect(prompts.get('tester')).toBe('Try the app. Be brief.\nEnd with <verdict>.')
+  expect(held[0]!.shows).toEqual([{ title: "The tester's instructions", before: 'Be brief.', after: 'Try the empty state. Be brief.' }])
+
+  await carryOut(board, held[0]!)
+  expect(held[0]!.state).toBe('yes')
+  expect(prompts.get('tester')).toBe('Try the app. Try the empty state. Be brief.\nEnd with <verdict>.')
+  expect(calls).toEqual(['save tester', "did changed the tester's instructions, with your yes"])
+})
+
+test('a change that does not fit the instructions is refused before the person is asked', async () => {
+  const { board } = fakeBoard()
+  const { call, held } = tools(board)
+  expect((await call('change_instructions', { role: 'tester', why: 'x', edits: [{ find: 'Not in there.', replace: 'y' }] })).error).toContain('nowhere')
+  expect((await call('change_instructions', { role: 'nobody', why: 'x', edits: [{ find: 'a', replace: 'b' }] })).error).toContain('No role called')
+  expect(held).toEqual([])
+})
+
+test('a change that would break what the runner reads is refused when it is carried out, and says why', async () => {
+  const { board, prompts } = fakeBoard()
+  const { call, held } = tools(board)
+  await call('change_instructions', { role: 'tester', why: 'Shorter.', edits: [{ find: 'End with <verdict>.', replace: '' }] })
+  await carryOut(board, held[0]!)
+  expect(held[0]!.state).toBe('failed')
+  expect(held[0]!.result).toContain('<verdict>')
+  expect(prompts.get('tester')).toContain('<verdict>')
+})
+
+test('instructions that changed after the person was asked are not overwritten', async () => {
+  const { board, prompts } = fakeBoard()
+  const { call, held } = tools(board)
+  await call('change_instructions', { role: 'tester', why: 'x', edits: [{ find: 'Be brief.', replace: 'Be thorough.' }] })
+  prompts.set('tester', 'Rewritten by hand.\nEnd with <verdict>.')
+  await carryOut(board, held[0]!)
+  expect(held[0]!.state).toBe('failed')
+  expect(prompts.get('tester')).toBe('Rewritten by hand.\nEnd with <verdict>.')
 })

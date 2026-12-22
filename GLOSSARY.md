@@ -80,7 +80,7 @@ The door the pipeline manager reaches the board through. It is on this machine o
 
 ## Press
 
-A decision the person makes on the board's own page: a yes on a change to tickets, approving a design, publishing. The pipeline manager has no tool for one. A yes typed in another app is not a press, because the board cannot tell who typed it.
+A decision the person makes on the board's own page: a yes on something held, approving a design, publishing. The pipeline manager can ask and can read the answer; she has no tool that gives it. A yes typed in another app is not a press, because the board cannot tell who typed it.
 
 ## Levels
 
@@ -88,7 +88,7 @@ How far the manager may go with an action, kept by the board. Easily undone: she
 
 ## Held
 
-An action the manager asked for that waits for the person's yes. Nothing has changed until they answer.
+An action the manager or the pipeline manager asked for that waits for the person's yes. Nothing has changed until they answer. The manager's are shown in her chat; the pipeline manager's at the top of the floor.
 
 ## Unasked
 

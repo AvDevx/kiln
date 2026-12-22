@@ -56,9 +56,10 @@ That does two things, both pointing back at this folder: it links her skill (`sk
 
 What she can and cannot do is kept by the board, not by her instructions:
 
-- **She looks at everything the board shows:** every ticket and why it stands where it does, the runs, the queue, the log, the grilling sessions.
+- **She looks at everything the board shows:** every ticket and why it stands where it does, the runs, the queue, the log, the grilling sessions, the instructions each team member works to.
 - **She does what is easily undone, then tells you:** build, run, try again, stop, send back, screenshots, queue order, open a grilling on the board.
-- **She has no tool for your decisions.** A yes on a change to tickets, approving a design, changing a team member's instructions, publishing a proposal, merging, the limits, settings, repos and credentials are pressed on the board's own page. A yes typed in a chat is only Claude's word that you said it, and the text of a ticket or a pull request can carry instructions someone planted there.
+- **She asks, and you answer on the floor.** To create, rewrite or close tickets, or to change the instructions a team member works to, she can only ask. Nothing changes. Her request appears at the top of the floor with each change before and after, and Yes and No. Only that press does it; she can read your answer afterwards, and has no way to give it.
+- **She has no tool for your other decisions.** Approving a design, publishing a proposal, merging, the limits, settings, repos and credentials are pressed on the board's own page. A yes typed in a chat is only Claude's word that you said it, and the text of a ticket or a pull request can carry instructions someone planted there.
 
 The connector is a door for this machine only. The board makes a key on first start (`state/connector.key`, readable by you alone); the connector shows it on every call, and the board refuses anything that a browser page could have sent, with or without the key. When the board is not running, her tools say so and how to start it.
 

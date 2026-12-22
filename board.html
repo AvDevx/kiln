@@ -721,6 +721,7 @@
 <div id="errors" role="alert"></div>
 
 <section class="page" id="page-floor">
+  <section id="heldbox" aria-live="polite"></section>
   <section class="next" id="next" aria-live="polite"></section>
       <div class="mgr" id="mgr"></div>
       <div id="usage"></div>
@@ -1449,6 +1450,7 @@ function showRole(info) {
       ...listOf('How to reach her', info.reach),
       ...listOf('She can look at', [info.looks.join(', ')]),
       ...listOf('She does at once, then tells you', [info.does.join(', ')]),
+      ...listOf('She asks, and you answer on the floor', [info.asks.join(', ')]),
       ...listOf('Yours alone, pressed on this page', info.yours))
   } else if (info.rules) {
     $('rolemeta').textContent = 'Decides which optional roles each ticket gets'
@@ -2111,7 +2113,33 @@ function renderManager(state) {
   $('mgr').replaceChildren(...[el('div', { class: 'mgr-row' }, el('span', { class: 'mgr-label' }, 'Unasked, ' + managerName + ' may:'), modes, limit, toggle), el('p', { class: 'mgr-what' }, MODE_WORDS[m.mode][1]), away, list].filter(Boolean))
 }
 
+// What the pipeline manager asked to do from the Claude app. Nothing has changed: each waits for a press here.
+function renderHeld(state) {
+  const who = (state.team ?? []).find((m) => m.id === 'pipeline')
+  const name = who?.name ?? 'The ' + (who?.role ?? 'pipeline manager').toLowerCase()
+  $('heldbox').replaceChildren(...(state.held ?? []).map((a) => {
+    const answer = (yes) => async (e) => {
+      for (const b of e.target.closest('.row').querySelectorAll('button')) b.disabled = true
+      const [ok, out] = await send('/api/held', { id: a.id, yes })
+      if (!ok) alert(out.error)
+      else if (out.state === 'failed') alert('It could not be done: ' + (out.result ?? 'no reason given'))
+      refresh()
+    }
+    return el('div', { class: 'held' },
+      el('h3', {}, name + ' asks to do this, from the Claude app. Nothing has changed yet.'),
+      el('p', { class: 'held-why' }, a.says),
+      a.shows.map((s) => el('details', { class: 'held-one', open: a.shows.length < 3 ? '' : undefined },
+        el('summary', {}, s.title),
+        s.before !== undefined && el('div', { class: 'held-text' }, el('b', {}, 'Now'), el('div', { class: 'md' }, markdown(s.before || 'Nothing written.'))),
+        s.after !== undefined && el('div', { class: 'held-text after' }, el('b', {}, 'After'), el('div', { class: 'md' }, markdown(s.after || 'Nothing written.'))))),
+      el('div', { class: 'row' },
+        el('button', { type: 'button', class: 'btn main', onclick: answer(true) }, 'Yes, do it'),
+        el('button', { type: 'button', class: 'btn', onclick: answer(false) }, 'No')))
+  }))
+}
+
 function renderNext(steps, state) {
+  renderHeld(state)
   renderManager(state)
   renderUsage(state)
   const [now] = steps ?? []
