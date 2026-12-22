@@ -108,7 +108,7 @@ function list(board: Board): Control[] {
   return [
     { name: 'board', level: 'see', description: 'Where every ticket stands and why, who has it, its pull request, the runs going now, the queue, and what waits for the user. Call it before you move anything, and again to answer "where is X".', input: {}, run: () => board.overview() },
     { name: 'ticket', level: 'see', description: 'One ticket in full: its status and the reason for it, everything that happened to it in order, the latest steps of the agent on it, where its logs are, its design and its pull request text.', input: { repo, issue }, run: (a) => checked(a.repo) ?? board.ticket(a.repo, a.issue) },
-    { name: 'log', level: 'see', description: "The factory's log, newest last: every start, wait, failure, fallback and action, with who caused it. Give a repo and ticket to see only theirs.", input: { repo: repo.optional(), issue: issue.optional(), last: z.number().int().min(1).max(200).optional() }, run: (a) => ({ events: board.log({ repo: a.repo, issue: a.issue, last: a.last ?? 40 }) }) },
+    { name: 'log', level: 'see', description: "The factory's log, newest last: every start, failure, fallback and action, with who caused it and whether anybody asked for it. Give a repo and ticket to see only theirs.", input: { repo: repo.optional(), issue: issue.optional(), last: z.number().int().min(1).max(200).optional() }, run: (a) => ({ events: board.log({ repo: a.repo, issue: a.issue, last: a.last ?? 40 }) }) },
     { name: 'chats', level: 'see', description: 'The grilling sessions and chats on the board, and the questions in them that wait for the user. You may say which questions wait. You never answer one for the user.', input: {}, run: () => ({ chats: board.chats() }) },
 
     { name: 'instructions', level: 'see', description: 'The instructions one team member works to on every ticket, in full. Read them before you say how a role works, and before you propose a change to them.', input: { role: z.string().describe('The role.') }, run: (a) => ((text) => (text === undefined ? { error: `No role called "${a.role}" has instructions. The roles are: ${board.roles().join(', ')}.` } : { role: a.role, instructions: text }))(board.instructions(a.role)) },
@@ -280,6 +280,8 @@ export interface Desk {
   design(feature: string): object
   /** Keep a design made in the Claude app as the feature's next version. The person approves it on the board. */
   saveDesign(input: { feature: string; html: string; notes: string }): { version: number; page: string } | { error: string } | { problems: string[] }
+  /** What waits for the person now, and what happened since she last told them. Unless kept, the next call starts from now. */
+  catchUp(keep: boolean): object | Promise<object>
   /** Put a grilled feature on the board as a proposal. Nothing goes to GitHub. */
   propose(input: { id?: string; idea: string; summary: string; proposal: unknown }): { id: string; problems: string[]; page: string } | { error: string }
 }
@@ -324,6 +326,19 @@ export function pipelineTools(board: Board, desk: Desk): ConnectorTool[] {
     waitsFor: z.array(z.string()).describe('Ids of forYou items that must be done first.'),
     change: z.object({ number: z.number().int().positive(), summary: z.string() }).optional().describe('Set when this is a change to a ticket that exists already: its number, and one line on what changes.'),
     priority: z.boolean().optional().describe('True only when the user said the work is urgent.')
+  })
+  made.unshift({
+    name: 'catch_up',
+    description: 'Call this first in every conversation about the board, and at the start of every scheduled look. It gives what waits for the user right now, with the address where each is decided, and what happened since you last told them: what the manager did unasked, what you did yourself on a schedule, and what came of the work. When it answers "nothing: true", say nothing about it. Once you have called it, the next call starts from now, so tell the user what it gave you.',
+    input: { scheduled: z.boolean().optional().describe('True on a scheduled look, when the user is not in the conversation. What happened is then kept for when they come back, and the look is written in the log.') },
+    looks: true,
+    run: async (a: { scheduled?: boolean }) => {
+      try {
+        return text(await desk.catchUp(a.scheduled === true))
+      } catch (error) {
+        return text(failed(error))
+      }
+    }
   })
   made.splice(made.findIndex((t) => !t.looks), 0, {
     name: 'feature_brief',
@@ -410,6 +425,7 @@ export function pipelineGuide(board: Board, name = 'the pipeline manager', page 
   const of = (level: Level) => list(board).filter((c) => c.level === level).map((c) => `\`${c.name}\``).join(', ')
   return `These tools reach the Kiln board, where a team of agents builds GitHub tickets into pull requests. Whatever you do with them is written in the board's log as done by ${name}, from the Claude app.
 
+- When a conversation about the board starts, and at the start of a scheduled look: \`catch_up\`. It says what waits for the user and what happened while they were away.
 - To look: ${of('see')}, \`held\`. Look before you answer or move anything; never answer "where is X" from memory.
 - A feature or an idea to talk through: call \`feature_brief\` first and follow the rules it returns. When the user has agreed to your summary of the tickets, \`propose_feature\` puts it on the board. Nothing reaches GitHub until the user presses Publish there.
 - A feature's design: \`design\` shows the one there is and gives the rules; \`save_design\` keeps one you made here with the user. The user approves it on the board.

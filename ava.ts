@@ -17,7 +17,7 @@ const page = `http://localhost:${PORT}/#floor`
 
 // Only the names are needed here, to describe the tools. Running one is the board's job.
 const names = { roles: () => flow.map((f) => f.role.toLowerCase()), repos: () => Object.keys(repos) } as Board
-const tools = pipelineTools(names, { hold() {}, asks: () => [], page, brief: () => ({}), design: () => ({}), saveDesign: () => ({ error: 'The board is not running.' }), propose: () => ({ error: 'The board is not running.' }) })
+const tools = pipelineTools(names, { hold() {}, asks: () => [], page, brief: () => ({}), design: () => ({}), catchUp: () => ({}), saveDesign: () => ({ error: 'The board is not running.' }), propose: () => ({ error: 'The board is not running.' }) })
 const guide = pipelineGuide(names, config.names?.pipeline?.[0] ?? 'the pipeline manager', page)
 
 const stopped = (why: string): ToolResult => ({ content: [{ type: 'text', text: JSON.stringify({ error: `${why} Nothing was done. Tell the user to start the board (in a terminal: cd ${HERE} && bun run board), then try again.` }) }], isError: true })
@@ -26,8 +26,10 @@ async function call(name: string, args: unknown): Promise<ToolResult> {
   const key = readKey(KILN_HOME)
   if (!key) return stopped('The board has not been started on this machine yet, so there is no key for it.')
   let res: Response
+  // A connection is not kept between calls: the board closes an idle one after a few seconds, and a call sent down
+  // one it had just closed failed as if the board were stopped.
   try {
-    res = await fetch(`http://127.0.0.1:${PORT}/api/connector`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify({ tool: name, args }), signal: AbortSignal.timeout(180_000) })
+    res = await fetch(`http://127.0.0.1:${PORT}/api/connector`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, connection: 'close' }, body: JSON.stringify({ tool: name, args }), signal: AbortSignal.timeout(180_000) })
   } catch {
     return stopped(`The Kiln board is not running on port ${PORT}.`)
   }

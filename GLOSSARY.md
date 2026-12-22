@@ -86,6 +86,14 @@ _Avoid_: calling her the manager, or the manager's chat.
 
 The door the pipeline manager reaches the board through. It is on this machine only, asks for a key kept in a file here, and takes nothing a browser page could send. Behind it are only the tools the board offers her.
 
+## Coming-back summary
+
+What the pipeline manager opens a conversation with: what waits for the person now, and what happened on the board since she last told them. Read from the board and the log, never from her memory. Given only when there is something.
+
+## Scheduled look
+
+The pipeline manager looking at the board at a time the person set, with nobody in the conversation. She may do what is easily undone and may ask for changes, which wait for a press as always. What happened is kept, so the next conversation with the person still opens with all of it.
+
 ## Press
 
 A decision the person makes on the board's own page: a yes on something held, approving a design, publishing. The pipeline manager can ask and can read the answer; she has no tool that gives it. A yes typed in another app is not a press, because the board cannot tell who typed it.
