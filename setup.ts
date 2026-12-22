@@ -9,7 +9,8 @@
 // It never writes credentials. Those you fill in yourself.
 
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { github as gh } from './github.ts'
 import { allRepos, tracker, config, flow, flowProblems, HERE, pack, packDir, packSkills, pluginDir, repos, skillFile, unplaced } from './config.ts'
@@ -96,6 +97,34 @@ else {
   if (line && /connected/i.test(line) && !/fail|needs auth|not connected/i.test(line)) ok(`${chosen.name} connector`)
   else bad(`${chosen.name} connector`, `"${chosen.connector}" is not connected on your Claude account. Connect it (claude.ai > Settings > Connectors) and check with: claude mcp list\nOr choose another tracker, or none, on the board's Settings page. Without it the factory still builds, but cannot update ${chosen.name} cards.`)
 }
+
+// The pipeline manager works from the Claude app. Two things put her there: her skill, so "/ava" is understood in
+// any conversation, and the connector, so that conversation can reach the board. Both point back at this folder.
+head(`The Claude app: ${config.names?.pipeline?.[0] ?? 'the pipeline manager'}`)
+const skillFrom = join(HERE, 'skills', 'ava')
+const skillAt = join(homedir(), '.claude', 'skills', 'ava')
+const linked = () => {
+  try {
+    return realpathSync(skillAt) === realpathSync(skillFrom)
+  } catch {
+    return false
+  }
+}
+if (linked()) ok('the ava skill: type /ava in the Claude app')
+else if (existsSync(skillAt)) bad('the ava skill', `${skillAt} exists and is not Kiln's. Move it away, then run this again.`)
+else
+  bad('the ava skill', `Run: ln -s ${skillFrom} ${skillAt}`, () => {
+    mkdirSync(join(homedir(), '.claude', 'skills'), { recursive: true })
+    symlinkSync(skillFrom, skillAt)
+    return linked()
+  })
+const bun = tryRun('sh', ['-c', 'command -v bun']) ?? 'bun'
+// The connector must find the same config and board as this run did.
+const carried = (['KILN_HOME', 'KILN_BOARD_PORT'] as const).flatMap((k) => (process.env[k] ? ['-e', `${k}=${process.env[k]}`] : []))
+const addConnector = ['mcp', 'add', '--scope', 'user', 'kiln', ...carried, '--', bun, join(HERE, 'ava.ts')]
+const connected = () => (tryRun('claude', ['mcp', 'get', 'kiln']) ?? '').includes(join(HERE, 'ava.ts'))
+if (connected()) ok('the kiln connector: the Claude app can reach the board')
+else bad('the kiln connector', `Run: claude ${addConnector.join(' ')}\nThen start a new conversation in the Claude app.`, () => tryRun('claude', addConnector) !== undefined && connected())
 
 head('Repos')
 const localFile = join(KILN_HOME, 'kiln.local.json')

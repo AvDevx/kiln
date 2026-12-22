@@ -12,6 +12,9 @@
     "ticketsPerRun": 3
   },
   "names": {
+    "pipeline": [
+      "Ava"
+    ],
     "manager": [
       "Natasha"
     ],
@@ -35,6 +38,7 @@
     ]
   },
   "titles": {
+    "pipeline": "Pipeline manager",
     "manager": "Assistant to the manager"
   },
   "flow": [

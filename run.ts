@@ -647,7 +647,7 @@ function ensurePlaywright(): void {
  * Keep the clickable design the designer wrote, as one more version beside the earlier ones. The page is an
  * agent's writing: it is only ever copied here and served by the board behind a lock, never opened by the runner.
  */
-function keepDesign(dir: string, round: number, checked: boolean, stdout: string, about: { from: string; live: boolean; by: string }): boolean | 'too big' {
+function keepDesign(dir: string, checked: boolean, stdout: string, about: { from: string; live: boolean; by: string }): boolean | 'too big' {
   if (!existsSync(dir)) return false
   const page = join(dir, 'design.html')
   const big = existsSync(page) && statSync(page).size > DESIGN_MAX
@@ -1041,7 +1041,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       if (draws) {
         // A folder with a clickable design in it is kept even when no picture was taken.
         const pictures = saveShots(designDir!, result.stdout, { from: branch, live: false, by: role }, readdirSync(designDir!).some((f) => /^(design|v\d+)\.html$/.test(f)), 'frames')
-        const clickable = keepDesign(designDir!, round, Boolean(repo.browser), result.stdout, { from: branch, live: false, by: role })
+        const clickable = keepDesign(designDir!, Boolean(repo.browser), result.stdout, { from: branch, live: false, by: role })
         if (clickable === 'too big') record({ repo: repoKey, kind: 'fallback', issue: issue.number, by: 'runner', detail: 'The clickable design was larger than 8 MB.', did: 'It was left out. The pictures and the note are kept.', act: false })
         if (pictures || clickable === true) say(`${role} drew the design`)
       }

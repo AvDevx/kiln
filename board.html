@@ -233,6 +233,8 @@
   #rolebody { padding: 14px 16px; max-height: 68vh; overflow: auto; }
   #rolebody p { margin: 0 0 10px; font-size: 13px; color: #a9bac9; max-width: 78ch; }
   #rolebody label { display: block; margin: 12px 0 4px; font-weight: 600; font-size: 13px; }
+  #rolebody h3 { margin: 14px 0 4px; font-size: 13px; font-weight: 600; }
+  #rolebody ul { margin: 0 0 6px; padding-left: 18px; font-size: 13px; color: #a9bac9; max-width: 78ch; }
   #rolebody textarea { display: block; width: 100%; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--steel); background: #0a1016; color: #e3ecf4; resize: vertical;
     font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
   #rolebody textarea.prompt { height: 52vh; }
@@ -996,17 +998,19 @@ function renderPages(state) {
 
   // Floor: a thin strip.
   document.getElementById('strip').replaceChildren(...team.map((m, i) =>
-    el('li', {}, el('a', { href: '#team', class: m.stuck ? 'busy stuck' : m.quiet ? 'busy quiet' : m.doing ? 'busy' : '', title: 'Chat with ' + (m.name ?? 'the ' + m.role.toLowerCase()) + '. ' + (m.doing ?? 'Idle') + '.', onclick: (e) => { e.preventDefault(); openChat({ role: m.id }) } },
+    el('li', {}, el('a', { href: '#team', class: m.stuck ? 'busy stuck' : m.quiet ? 'busy quiet' : m.doing ? 'busy' : '', title: m.id === 'pipeline' ? (m.name ?? 'The ' + m.role.toLowerCase()) + ' works from the Claude app. See how to reach her.' : 'Chat with ' + (m.name ?? 'the ' + m.role.toLowerCase()) + '. ' + (m.doing ?? 'Idle') + '.', onclick: (e) => { e.preventDefault(); if (m.id === 'pipeline') { location.hash = '#team'; openRole(m, i) } else openChat({ role: m.id }) } },
       el('span', { class: 'pic' }, el('img', { src: '/api/face?style=notionists&i=' + i + '&awake=' + (m.doing ? 1 : 0), alt: '' }), el('i', { 'aria-hidden': 'true' })),
       el('span', { class: 'txt' }, el('b', {}, m.name ?? m.role),
-        el('span', { class: 'doing' }, m.stuck ? 'Stuck on #' + m.ticket?.number : m.quiet ? 'Quiet on #' + m.ticket?.number : m.step ?? m.doing ?? 'Idle'),
+        el('span', { class: 'doing' }, m.id === 'pipeline' ? 'In the Claude app' : m.stuck ? 'Stuck on #' + m.ticket?.number : m.quiet ? 'Quiet on #' + m.ticket?.number : m.step ?? m.doing ?? 'Idle'),
         m.since && el('span', { class: 'used' }, m.ticket?.number ? '#' + m.ticket.number + ', ' : '', since(m.since, ''))),
-      el('span', { class: 'say' }, 'Chat')))))
+      el('span', { class: 'say' }, m.id === 'pipeline' ? '/ava' : 'Chat')))))
   managerFace = Math.max(0, team.findIndex((m) => m.id === 'manager'))
 
   // Team: a party of character cards. Every number is from the real run history.
   const PER_LEVEL = 3
   const sheet = (m) => {
+    // She works from the Claude app, so the run history has no numbers of hers.
+    if (m.id === 'pipeline') return { xp: 0, nums: [['/ava', 'in the Claude app']], rate: null, away: true }
     if (m.id === 'manager') {
       const planned = runs.filter((r) => r.plan)
       const nums = flow.filter((f) => f.optional).map((f) => [planned.length ? planned.filter((r) => r.skipped.includes(f.id)).length + ' of ' + planned.length : '0', 'skipped the ' + f.role.toLowerCase()])
@@ -1038,20 +1042,20 @@ function renderPages(state) {
   document.getElementById('crew').replaceChildren(...team.map((m, i) => {
     const s = sheets[i], lv = level(s.xp), into = s.xp % PER_LEVEL
     return el('li', {}, el('button', { class: 'mate' + (m.doing ? ' busy' : ''), type: 'button', style: '--c:' + (m.colour ?? '#a8d8ff'),
-        'aria-label': (m.name ? m.name + ', ' : '') + m.role + ', level ' + lv + ', ' + (m.doing ?? 'idle') + '. Edit this role', onclick: () => openRole(m, i) },
+        'aria-label': (m.name ? m.name + ', ' : '') + m.role + ', level ' + lv + ', ' + (m.doing ?? 'idle') + '. ' + (s.away ? 'See how to reach her' : 'Edit this role'), onclick: () => openRole(m, i) },
       el('span', { class: 'stage' }, face(m, i, Boolean(m.doing), true),
         el('span', { class: 'lvl', title: 'One level for every ' + PER_LEVEL + ' tickets' }, el('span', {}, el('small', {}, 'LV'), el('b', {}, String(lv)))),
-        el('span', { class: 'state' }, m.doing ? 'On a ticket' : 'At camp')),
+        el('span', { class: 'state' }, s.away ? 'In the Claude app' : m.doing ? 'On a ticket' : 'At camp')),
       el('span', { class: 'body' },
         el('span', { class: 'name' }, el('b', {}, m.name ?? m.role), m.name && el('i', {}, m.role)),
         el('span', { class: 'xp' }, el('span', {}, el('span', {}, 'Experience'), el('span', {}, into + ' of ' + PER_LEVEL + ' tickets to level ' + (lv + 1))),
           el('span', { class: 'bar' }, el('i', { style: 'width:' + (100 * into) / PER_LEVEL + '%' }))),
-        el('span', { class: 'quest' }, el('small', {}, m.doing ? 'Current quest' : 'No quest'),
-          m.doing ?? 'Waiting for the next ticket.', m.ticket?.title && el('em', {}, m.ticket.title)),
+        el('span', { class: 'quest' }, el('small', {}, s.away ? 'Standing quest' : m.doing ? 'Current quest' : 'No quest'),
+          s.away ? 'Grills features with you and runs this board from the Claude app.' : m.doing ?? 'Waiting for the next ticket.', m.ticket?.title && el('em', {}, m.ticket.title)),
         el('span', { class: 'nums' }, s.nums.map(([big, label]) => el('span', {}, el('b', {}, big), label))),
         s.rate && el('span', { class: 'xp' }, el('span', {}, el('span', {}, s.rate[0]), el('span', {}, s.rate[1] + ' of ' + s.rate[2])),
           el('span', { class: 'bar rate' }, el('i', { style: 'width:' + (100 * s.rate[1]) / s.rate[2] + '%' }))),
-        el('span', { class: 'edit', 'aria-hidden': 'true' }, m.id === 'manager' ? 'Edit rules' : 'Edit prompt'))))
+        el('span', { class: 'edit', 'aria-hidden': 'true' }, s.away ? 'How to reach her' : m.id === 'manager' ? 'Edit rules' : 'Edit prompt'))))
   }))
 
   renderInsights(runs, flow, nameOf, colour)
@@ -1436,7 +1440,17 @@ function roleStatus(text, tone) { const p = $('rolestatus'); p.textContent = tex
 function showRole(info) {
   role = info
   $('rolename').textContent = roleTitle || info.role
-  if (info.rules) {
+  $('rolesave').hidden = Boolean(info.away)
+  if (info.away) {
+    // The pipeline manager: nothing to edit here. How to reach her, what she can do, and what stays yours.
+    const listOf = (title, items) => [el('h3', {}, title), el('ul', {}, ...items.map((t) => el('li', {}, t)))]
+    $('rolemeta').textContent = 'Works from the Claude app'
+    $('rolebody').replaceChildren(el('p', {}, info.about),
+      ...listOf('How to reach her', info.reach),
+      ...listOf('She can look at', [info.looks.join(', ')]),
+      ...listOf('She does at once, then tells you', [info.does.join(', ')]),
+      ...listOf('Yours alone, pressed on this page', info.yours))
+  } else if (info.rules) {
     $('rolemeta').textContent = 'Decides which optional roles each ticket gets'
     $('rolebody').replaceChildren(el('p', {}, info.about),
       ...(info.rules.length ? info.rules.flatMap((r) => [
@@ -1465,6 +1479,7 @@ async function openRole(member, index) {
   role = null
   roleMember = member
   $('rolechat').textContent = 'Chat with ' + (member.name ?? 'the ' + member.role.toLowerCase())
+  $('rolechat').hidden = member.id === 'pipeline'
   $('roleface').replaceChildren(...face(member, index, true).childNodes)
   $('rolename').textContent = member.name ? member.name + ', ' + member.role.toLowerCase() : member.role
   roleTitle = $('rolename').textContent

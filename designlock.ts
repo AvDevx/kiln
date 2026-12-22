@@ -28,8 +28,7 @@ export const designPolicy = (port: number) => [
   `frame-ancestors http://127.0.0.1:${port} http://localhost:${port}`
 ].join('; ')
 
-/** What the board's own frame allows a design: its scripts, and nothing that would make it part of the board. */
-export const DESIGN_FRAME = 'allow-scripts'
+// The board's own frame (board.html) allows a design the same and no more: sandbox="allow-scripts".
 
 /** The headers a design is served with. `download`: the name to save it under, as one file. */
 export function designHeaders(port: number, download?: string): Record<string, string> {

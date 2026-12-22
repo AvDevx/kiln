@@ -10,7 +10,7 @@ _Avoid_: log line, record.
 
 ## Run
 
-One pass of the runner over a repo's ready tickets, started by a person, by Natasha, or from the command line.
+One pass of the runner over a repo's ready tickets, started by a person, by the manager, by the pipeline manager, or from the command line.
 
 ## Stage
 
@@ -67,6 +67,20 @@ A ticket's working copy with its packages installed, left on disk from one run t
 ## Prepared
 
 A ready ticket whose workspace is installed and whose plan the manager has made, before anyone clicked. An agent starts on it within seconds.
+
+## Pipeline manager
+
+The role that runs the board from the Claude app, with the person: Claude there, under the `ava` skill. She looks at everything the board shows and does what is easily undone. She is not the manager: the manager stays inside the factory, plans each ticket and watches when nobody is there.
+
+_Avoid_: calling her the manager, or the manager's chat.
+
+## Connector
+
+The door the pipeline manager reaches the board through. It is on this machine only, asks for a key kept in a file here, and takes nothing a browser page could send. Behind it are only the tools the board offers her.
+
+## Press
+
+A decision the person makes on the board's own page: a yes on a change to tickets, approving a design, publishing. The pipeline manager has no tool for one. A yes typed in another app is not a press, because the board cannot tell who typed it.
 
 ## Levels
 

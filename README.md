@@ -42,6 +42,28 @@ The manager's chat, on the Team page, can move work on the board. Tell her in pl
 
 She is the only one who can. She works through tools the board itself gives her chat, and the board keeps each to a level whatever she is told. Starting, stopping, sending back and reordering she does at once and tells you. Creating, rewriting or closing a ticket is held: you see each ticket before and after, and it happens only when you press Yes. A design she can only pass on your answer to. She has no tool to merge, delete work, change settings or reach credentials, and no direct way to change GitHub. Her chat is on every page, bottom right, and knows which ticket you have open.
 
+## Ava runs the board from the Claude app
+
+Ava is the pipeline manager. She is Claude in the Claude app, not a chat on the board. There you talk a feature through with her, and you run the board in plain words: "Ava, where is 14?", "send 12 back to the tester, the empty state is wrong", "build 14 now", "stop that run". What she does is in the board's log under her name.
+
+Set her up once:
+
+```
+bun run setup --fix
+```
+
+That does two things, both pointing back at this folder: it links her skill (`skills/ava`) into `~/.claude/skills`, and it adds a connector called `kiln` to Claude Code. Start a new conversation in the Claude app afterwards, and type `/ava` or start a message with her name. Without that, Claude is just Claude and does not touch the board.
+
+What she can and cannot do is kept by the board, not by her instructions:
+
+- **She looks at everything the board shows:** every ticket and why it stands where it does, the runs, the queue, the log, the grilling sessions.
+- **She does what is easily undone, then tells you:** build, run, try again, stop, send back, screenshots, queue order, open a grilling on the board.
+- **She has no tool for your decisions.** A yes on a change to tickets, approving a design, changing a team member's instructions, publishing a proposal, merging, the limits, settings, repos and credentials are pressed on the board's own page. A yes typed in a chat is only Claude's word that you said it, and the text of a ticket or a pull request can carry instructions someone planted there.
+
+The connector is a door for this machine only. The board makes a key on first start (`state/connector.key`, readable by you alone); the connector shows it on every call, and the board refuses anything that a browser page could have sent, with or without the key. When the board is not running, her tools say so and how to start it.
+
+She is not the manager. The manager (Natasha, by default) stays inside Kiln: she decides which roles each ticket needs, and when nobody is there she makes her two repairs and reminds you of what waits.
+
 ## Commands
 
 ```bash

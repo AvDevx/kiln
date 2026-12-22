@@ -26,7 +26,7 @@ const PRICES: [RegExp, { in: number; out: number; cacheRead: number }][] = [
   [/opus/i, { in: 4, out: 20, cacheRead: 0.2 }],
   [/fable|mythos/i, { in: 8, out: 40, cacheRead: 0.2 }]
 ]
-export const PRICES_AS_OF = 'November 2026'
+// The prices above are as of November 2026.
 
 /** The estimate at list price, in dollars. A model nobody has a price for is priced as Sonnet. */
 export function estimate(u: Usage, model = 'sonnet'): number {

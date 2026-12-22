@@ -33,7 +33,7 @@ export type EventKind =
   | 'quiet' // an agent has taken no step for a while; detail says for how long
   | 'stuck' // an agent has taken no step for so long that it counts as stopped
   | 'fallback' // something failed and the factory carried on another way; detail is what failed, did is what it did instead
-  | 'action' // a person or the manager did something on the board; detail says what
+  | 'action' // a person, the manager or the pipeline manager did something on the board; detail says what
   | 'skipped' // a run looked at a ticket and left it; detail is why
 
 export interface FactoryEvent {
@@ -43,7 +43,7 @@ export interface FactoryEvent {
   /** The run it came from. Every event a run records carries the same one. */
   run?: string
   /** Who caused it. Left out on older lines. */
-  by?: 'runner' | 'agent' | 'manager' | 'person'
+  by?: 'runner' | 'agent' | 'manager' | 'pipeline' | 'person'
   /** For 'wait' and 'waited': merges, handbacks, finding, planning, sandbox, desk or backend. */
   what?: string
   /** For 'fallback': what the factory did instead. */

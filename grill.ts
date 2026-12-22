@@ -9,7 +9,7 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { flow, HANDBACK_LABEL, HERE, live, packDir, PRIORITY_LABEL, promptPath, READY_LABEL, repos, toolPrefix, tracker } from './config.ts'
+import { flow, HANDBACK_LABEL, live, packDir, PRIORITY_LABEL, promptPath, READY_LABEL, repos, toolPrefix, tracker } from './config.ts'
 import { KILN_HOME } from './home.ts'
 import { startOf, type Start } from './start.ts'
 import { github as gh } from './github.ts'
@@ -129,10 +129,8 @@ This is an open conversation while you work, not an interview. Most replies have
 
 const READS = ['ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'sed -n', 'sort', 'uniq', 'cut', 'awk', 'jq', 'echo', 'pwd', 'date', 'git -C', 'git log', 'git show', 'git grep', 'git diff', 'git status', 'git branch', 'git ls-files', 'git ls-tree', 'git rev-parse', 'git blame', 'gh issue view', 'gh issue list', 'gh label list', 'gh pr list', 'gh pr view', 'gh pr diff', 'gh pr checks', 'gh repo view']
 
-/** The command that controls the board. Only the manager's chat may run it. */
 /** Either studio: the designer on one ticket's design, or on a whole feature's. */
 const isStudio = (about?: About) => about?.kind === 'design' || about?.kind === 'feature'
-const studioDir = (about: About) => (about.kind === 'design' ? designDir(about.repo, about.number) : about.kind === 'feature' ? featureDir(about.grill) : '')
 const isManager = (about?: About) => about?.kind === 'mate' && about.role === 'manager'
 
 /**

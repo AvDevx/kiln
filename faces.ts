@@ -26,6 +26,8 @@ const v = (n: number) => `variant${String(n).padStart(2, '0')}`
 
 /** Looks by flow stage id, then by stage kind. Several entries mean one per seat. */
 const LOOKS: Record<string, Look[]> = {
+  // Works from the Claude app: a turtleneck, glasses, a hand on the phone.
+  pipeline: [{ tile: 'ff9f8a', hair: v(36), clothes: v(21), glasses: v(5), gesture: 'handPhone' }],
   // Blazer, pointing the way.
   manager: [{ tile: 'ffd166', hair: v(23), clothes: v(16), gesture: 'pointLongArm' }],
   // Pens in the shirt pocket, hair in buns.

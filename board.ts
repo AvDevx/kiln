@@ -6,11 +6,9 @@
 // through your gh login, with the factory's own record of what is running.
 
 import { execFile, execFileSync, spawn } from 'node:child_process'
-import { timingSafeEqual } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { dirname, join, relative } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { cardOf, toolsLimited } from './tracker.ts'
 import { allRepos, READY_LABEL, tracker, flow, live, loadRepos, LOCAL_FILE, localRepos, HERE, pack, promptPath, repos, config, type Need, type RepoConfig } from './config.ts'
@@ -27,7 +25,8 @@ import type { SentImage } from './sessions.ts'
 import { answerAsk, answerFeatureDesign, onFeatureVersion, onUsed, onStudioVersion, useBoard, closeGrill, editProposal, getGrill, grillImage, imageProblem, IMAGE_BYTES_MOST, IMAGES_MOST, listGrills, loadGrills, nameOf, onGrillChange, openChat, publishProposal, renameGrill, replyGrill, startGrill, stopGrill } from './grill.ts'
 import { choreBlocking, chores, setChore } from './proposal.ts'
 import { canStart, dequeue, enqueue, queued, toFront, type Queued } from './queue.ts'
-import type { Board } from './controls.ts'
+import { ensureKey, fromConnector, runTool } from './connector.ts'
+import { pipelineTools, type Board } from './controls.ts'
 import { designHeaders, fromBoardPage } from './designlock.ts'
 import { decide, freshMemory, MODES, type Memory, type Mode } from './watch.ts'
 
@@ -378,7 +377,11 @@ interface Member {
 const named = (id: string, seat: number) => config.names?.[id]?.[seat]
 /** What the manager role is called. Read each time, so a change on the Settings page shows at once. */
 const managerTitle = () => config.titles?.manager?.trim() || 'Manager'
+/** What the pipeline manager's role is called. She works from the Claude app, through the connector. */
+const pipelineTitle = () => config.titles?.pipeline?.trim() || 'Pipeline manager'
+const pipelineName = () => named('pipeline', 0) ?? `the ${pipelineTitle().toLowerCase()}`
 const crew = (): Member[] => [
+  { role: pipelineTitle(), id: 'pipeline', kind: 'pipeline', seat: 0, name: named('pipeline', 0) },
   { role: managerTitle(), id: 'manager', kind: 'manager', seat: 0, name: named('manager', 0) },
   ...flow.flatMap((s) => (s.kind === 'build' ? Array.from({ length: config.team.developers }, (_, i) => ({ role: `${s.role} ${i + 1}`, id: s.id, kind: s.kind, seat: i, name: named(s.id, i) })) : [{ role: s.role, id: s.id, kind: s.kind, seat: 0, name: named(s.id, 0) }]))
 ]
@@ -517,6 +520,19 @@ function git(args: string[]): string | undefined {
 }
 
 function roleInfo(id: string): object | undefined {
+  if (id === 'pipeline') {
+    const offered = pipelineTools(pipelineBoard)
+    return {
+      id,
+      role: pipelineTitle(),
+      away: true,
+      about: `${named('pipeline', 0) ?? 'This role'} works from the Claude app, not from this page. There she grills a feature with you, checks an idea against the code, and runs this board in plain words. What she does here is in the log under her name.`,
+      reach: ['In the Claude app, type /ava, or start a message with her name.', `She reaches this board through a connector on this machine. Set it up once with: bun run setup --fix`, lastConnectorCall ? `She was last here at ${new Date(lastConnectorCall).toLocaleTimeString()}.` : 'She has not been here since the board was started.'],
+      looks: offered.filter((t) => t.looks).map((t) => t.name),
+      does: offered.filter((t) => !t.looks).map((t) => t.name),
+      yours: ['Yes on a change to tickets', 'Approving a design', "Changing a team member's instructions", 'Publishing a proposal', 'Merging', 'Limits, settings, repos and credentials']
+    }
+  }
   if (id === 'manager') {
     return {
       id,
@@ -535,6 +551,7 @@ function roleInfo(id: string): object | undefined {
 
 /** Save a role's prompt or the manager's rules. Returns a refusal message, or undefined when saved. */
 function saveRole(id: string, body: { text?: unknown; rules?: unknown }): string | undefined {
+  if (id === 'pipeline') return 'This role has nothing to edit here: its instructions are the ava skill, in skills/ava.'
   if (id === 'manager') {
     if (!Array.isArray(body.rules)) return 'Nothing to save.'
     const raw = JSON.parse(readFileSync(CONFIG_FILE, 'utf8')) as { flow: { id: string; optional?: boolean; useWhen?: string; skipWhen?: string }[] }
@@ -712,7 +729,7 @@ function removeRepo(key: string): string | undefined {
 // Settings: team size, model, labels and names, and the setup health check
 // ---------------------------------------------------------------------------
 
-const seats = () => [{ id: 'manager', role: 'Manager', count: 1 }, ...flow.map((s) => ({ id: s.id, role: s.role, count: s.kind === 'build' ? config.team.developers : 1 }))]
+const seats = () => [{ id: 'pipeline', role: 'Pipeline manager', count: 1 }, { id: 'manager', role: 'Manager', count: 1 }, ...flow.map((s) => ({ id: s.id, role: s.role, count: s.kind === 'build' ? config.team.developers : 1 }))]
 
 /** Save the local backend's settings and the agents' sign-in. Returns a refusal, or undefined when saved. */
 function saveLive(body: Record<string, unknown>): string | undefined {
@@ -814,7 +831,7 @@ async function saveSettings(body: Record<string, unknown>): Promise<string | und
   const dollars = (v: unknown) => (v === undefined || v === '' || Number(v) === 0 ? 0 : Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) <= 100_000 ? Math.round(Number(v) * 100) / 100 : undefined)
   if (dollars(lim.daily) === undefined || dollars(lim.ticket) === undefined) return 'A limit is an amount in dollars, or empty for none.'
   const limits = { ...(dollars(lim.daily) ? { daily: dollars(lim.daily)! } : {}), ...(dollars(lim.ticket) ? { ticket: dollars(lim.ticket)! } : {}) }
-  const next = { limits, team: { developers, sendBacks, ticketsPerRun }, model, labels: { ready, handBack, priority: config.labels.priority || 'priority' }, names, titles: title ? { manager: title } : {} }
+  const next = { limits, team: { developers, sendBacks, ticketsPerRun }, model, labels: { ready, handBack, priority: config.labels.priority || 'priority' }, names, titles: { ...(config.titles?.pipeline ? { pipeline: config.titles.pipeline } : {}), ...(title ? { manager: title } : {}) } }
   Object.assign(raw, next)
   writeFileSync(CONFIG_FILE, `${JSON.stringify(raw, null, 2)}\n`)
   Object.assign(config, next)
@@ -999,7 +1016,7 @@ function happening(all: FactoryEvent[], team: Member[]): { latest?: { text: stri
       case 'quiet': return `${who(e.role)} has gone quiet on${on(e)}. ${e.detail ?? ''}`
       case 'stuck': return `${who(e.role)} looks stuck on${on(e)}. ${e.detail ?? ''}`
       case 'fallback': return `${e.detail ?? 'Something failed.'} ${e.did ?? ''}`.trim()
-      case 'action': return `${e.by === 'manager' ? who('Manager') : 'You'} ${e.detail ?? 'did something on the board'}.`
+      case 'action': return `${e.by === 'manager' ? who('Manager') : e.by === 'pipeline' ? (named('pipeline', 0) ?? `The ${pipelineTitle().toLowerCase()}`) : 'You'} ${e.detail ?? 'did something on the board'}.`
       default: return undefined
     }
   }
@@ -1354,6 +1371,8 @@ function startRun(body: Record<string, unknown>, turn = false): { error: string 
   if (body.from !== undefined && body.from !== '' && !back) return { error: `A ticket can go back to: ${flow.slice(flow.findIndex((f) => f.kind === 'build')).map((f) => f.role.toLowerCase()).join(', ')}. It needs an open pull request to go back at all.` }
   const say = again ? String(body.say ?? '').trim().slice(0, 4000) : ''
   const by = typeof body.by === 'string' && body.by ? body.by.slice(0, 60) : undefined
+  // Whose name it goes in the log under. Kept on the body, so a run that waits in the queue keeps it.
+  const actor = !by ? 'person' : body.actor === 'pipeline' ? 'pipeline' : 'manager'
   const show = body.show === true && Boolean(issue)
   // Today's limit, or Claude's own: nothing new starts, and the board says why. A restart after a pause is let through at its time.
   const hold = holdNow(readEvents())
@@ -1386,7 +1405,7 @@ function startRun(body: Record<string, unknown>, turn = false): { error: string 
   if (busy || (ahead && !turn)) {
     const behind = busy?.what ?? ahead!.what
     const added = enqueue({ repo, what, body })
-    if (!added.already) record({ repo: repo || '*', kind: 'action', by: by ? 'manager' : 'person', ...(issue ? { issue } : {}), detail: `put a run in the queue (${what}), behind ${behind}` })
+    if (!added.already) record({ repo: repo || '*', kind: 'action', by: actor, ...(issue ? { issue } : {}), detail: `put a run in the queue (${what}), behind ${behind}` })
     forget()
     return { queued: added.item, behind, already: added.already }
   }
@@ -1402,7 +1421,7 @@ function startRun(body: Record<string, unknown>, turn = false): { error: string 
   const run: StartedRun = { pid: child.pid, at: new Date().toISOString(), what, log }
   writeFileSync(join(RUNS_DIR, `${stamp}.json`), JSON.stringify(run))
   // Written before the run has done anything, so the click shows on the board at once.
-  record({ repo: repo || '*', kind: 'action', by: turn ? 'runner' : by ? 'manager' : 'person', ...(issue ? { issue } : {}), detail: turn ? `started the next run in the queue (${run.what})` : `started a run (${run.what})` })
+  record({ repo: repo || '*', kind: 'action', by: turn ? 'runner' : actor, ...(issue ? { issue } : {}), detail: turn ? `started the next run in the queue (${run.what})` : `started a run (${run.what})` })
   forget()
   return run
 }
@@ -1437,8 +1456,7 @@ function answerDesign(key: string, number: number, action: unknown, said: string
   return { code: 200, body: { saved: true, ...('error' in run ? { later: run.error } : 'queued' in run ? { later: `A run is going (${run.behind}), so this ticket is in the queue behind it.` } : { started: true }) } }
 }
 
-// The manager controls the board from her chat through one command, control.ts, which shows the board a key that
-// only her chat is given. Only her chat is allowed to run that command.
+// The manager controls the board from her chat with the tools in controls.ts. Only her chat is given them.
 
 /** What the manager's tools reach: the same actions the page has, done in her name. */
 const managerBoard: Board = {
@@ -1492,6 +1510,26 @@ const managerBoard: Board = {
   }
 }
 useBoard(managerBoard)
+
+// The pipeline manager works from the Claude app and reaches the board through the connector (connector.ts). She
+// is given the same board as the manager's chat, done in her own name, and fewer tools: see pipelineTools.
+const pipelineBoard: Board = {
+  ...managerBoard,
+  startRun: async (body) => startRun({ ...body, actor: 'pipeline', by: `${pipelineName()}, from the Claude app` }),
+  stopRun: (pid) => stopRun(pid, 'pipeline'),
+  startGrilling(key, idea) {
+    const g = startGrill(idea, key)
+    record({ repo: key, kind: 'action', by: 'pipeline', detail: `opened a grilling session: ${idea.slice(0, 80)}` })
+    return { opened: true, note: 'The session is on the board under Grilling. It will ask the user its questions there.', id: g.id }
+  },
+  did(detail, repo, issue) {
+    record({ repo: repo ?? '*', kind: 'action', by: 'pipeline', ...(issue ? { issue } : {}), detail })
+    forget()
+  }
+}
+const CONNECTOR_KEY = ensureKey(KILN_HOME)
+/** When the connector last called, for her card. Not kept across a restart. */
+let lastConnectorCall = 0
 // A version made in the studio is written into the designer's note, so the developer and the tester read what
 // changed, and into the log.
 // What every conversation uses is kept, so the manager's own cost and the chats' are lines of their own.
@@ -1520,7 +1558,7 @@ onStudioVersion((key, number, version, said) => {
   forget()
 })
 
-function stopRun(pid: number, who: 'person' | 'manager' = 'person'): string | undefined {
+function stopRun(pid: number, who: 'person' | 'manager' | 'pipeline' = 'person'): string | undefined {
   const run = runsNow().find((r) => r.pid === pid)
   if (!run) return 'No such run.'
   try {
@@ -1763,6 +1801,13 @@ createServer(async (req, res) => {
     } else if (url.pathname === '/api/connectors' && req.method === 'GET') {
       res.writeHead(own(req) ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' })
       res.end(JSON.stringify(own(req) ? { connectors: await connectorList() } : { error: 'Not found.' }))
+    } else if (url.pathname === '/api/connector' && req.method === 'POST') {
+      // The pipeline manager, from the Claude app. Not a page: see connector.ts for what is let through.
+      if (!fromConnector(req.headers, CONNECTOR_KEY, PORT)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the connector.' }))
+      const body = await readBody(req)
+      lastConnectorCall = Date.now()
+      const out = await runTool(pipelineTools(pipelineBoard), String(body.tool ?? ''), body.args)
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(out))
     } else if (url.pathname === '/api/manager' && req.method === 'POST') {
       // How much the manager does unasked. Only the person sets it: she has no tool for it.
       if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
@@ -1873,8 +1918,8 @@ createServer(async (req, res) => {
           if (!refusal) out = openChat({ kind: 'design', repo, number: hit!.t.number, title: hit!.t.title })
         } else if (body.role !== undefined) {
           const member = state.team.find((m) => m.id === String(body.role))
-          refusal = member ? undefined : 'No such team member.'
-          if (member) out = openChat({ kind: 'mate', role: member.id, name: member.name, title: member.role })
+          refusal = !member ? 'No such team member.' : member.id === 'pipeline' ? `${member.name ?? 'This role'} works from the Claude app: type /ava there.` : undefined
+          if (member && !refusal) out = openChat({ kind: 'mate', role: member.id, name: member.name, title: member.role })
         } else {
           const repo = String(body.repo ?? '')
           const hit = state.features.flatMap((f) => f.tickets.map((t) => ({ f, t }))).find(({ f, t }) => (t.repo ?? f.repo) === repo && t.number === Number(body.number))
@@ -1964,9 +2009,6 @@ createServer(async (req, res) => {
       // Your answer on a design: approve it, or ask the designer for changes. Then the team is started on the ticket.
       if (!fromThisPage(req)) return void res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Refused: this did not come from the board page.' }))
       const body = await readBody(req)
-      const key = String(body.repo ?? '')
-      const number = Number(body.number)
-      const text = String(body.text ?? '').trim().slice(0, 6000)
       const out = answerDesign(String(body.repo ?? ''), Number(body.number), body.action, String(body.text ?? ''))
       res.writeHead(out.code, { 'content-type': 'application/json' }).end(JSON.stringify(out.body))
     } else if ((url.pathname === '/api/run' || url.pathname === '/api/run/stop') && req.method === 'POST') {

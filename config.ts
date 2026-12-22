@@ -90,9 +90,9 @@ export interface FactoryConfig {
   limits?: { daily?: number; ticket?: number }
   /** After how many minutes without a step an agent is shown as quiet (5 if left out) and as stuck (15), and for how many days after a merge a ticket's steps are kept (30). */
   watch?: { quietMinutes?: number; stuckMinutes?: number; keepStepsDays?: number }
-  /** First names for the team, by 'manager' or flow stage id; one per seat. Shown on the board only. */
+  /** First names for the team, by 'pipeline', 'manager' or flow stage id; one per seat. Shown on the board only. */
   names?: Record<string, string[]>
-  /** What a role is called on the board and in pull requests, by role id. Only 'manager' is read today. */
+  /** What a role is called on the board and in pull requests, by role id. 'manager' and 'pipeline' are read. */
   titles?: Record<string, string>
   flow: Stage[]
   /** Repos that are safe to name in git. Private ones go in kiln.local.json instead. */
