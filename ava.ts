@@ -17,7 +17,7 @@ const page = `http://localhost:${PORT}/#floor`
 
 // Only the names are needed here, to describe the tools. Running one is the board's job.
 const names = { roles: () => flow.map((f) => f.role.toLowerCase()), repos: () => Object.keys(repos) } as Board
-const tools = pipelineTools(names, { hold() {}, asks: () => [], page, brief: () => ({}), propose: () => ({ error: 'The board is not running.' }) })
+const tools = pipelineTools(names, { hold() {}, asks: () => [], page, brief: () => ({}), design: () => ({}), saveDesign: () => ({ error: 'The board is not running.' }), propose: () => ({ error: 'The board is not running.' }) })
 const guide = pipelineGuide(names, config.names?.pipeline?.[0] ?? 'the pipeline manager', page)
 
 const stopped = (why: string): ToolResult => ({ content: [{ type: 'text', text: JSON.stringify({ error: `${why} Nothing was done. Tell the user to start the board (in a terminal: cd ${HERE} && bun run board), then try again.` }) }], isError: true })

@@ -35,7 +35,7 @@ function fakeBoard() {
   }
   const held: Ask[] = []
   const sent: { id?: string; idea: string; summary: string; proposal: unknown }[] = []
-  const desk: Desk = { hold: (a) => void held.push(a), asks: () => held, page: 'http://localhost:4180/#floor', brief: (idea) => ({ rules: `Grill: ${idea}` }), propose: (input) => (sent.push(input), input.idea === 'bad' ? { id: 'g1', problems: ['"A" has no description.'], page: 'http://localhost:4180/#grill/g1' } : { id: 'g1', problems: [], page: 'http://localhost:4180/#grill/g1' }) }
+  const desk: Desk = { hold: (a) => void held.push(a), asks: () => held, page: 'http://localhost:4180/#floor', brief: (idea) => ({ rules: `Grill: ${idea}` }), design: (feature) => ({ feature, state: 'none' }), saveDesign: (input) => (input.html.includes('<script src') ? { problems: ['It loads a script.'] } : { version: 1, page: 'http://localhost:4180/#design/_features/g1' }), propose: (input) => (sent.push(input), input.idea === 'bad' ? { id: 'g1', problems: ['"A" has no description.'], page: 'http://localhost:4180/#grill/g1' } : { id: 'g1', problems: [], page: 'http://localhost:4180/#grill/g1' }) }
   return { board, calls, held, desk, sent }
 }
 
@@ -78,9 +78,9 @@ test('anything a browser page sends is refused, even with the right key', () => 
 test('she is given what she can look at, what is easily undone and what she may ask for, and no way to approve a design', () => {
   const f = fakeBoard()
   const names = pipelineTools(f.board, f.desk).map((t) => t.name)
-  expect(names).toEqual(['board', 'ticket', 'log', 'chats', 'instructions', 'feature_brief', 'held', 'send_back', 'build', 'try_again', 'run', 'stop', 'screenshots', 'queue_take_out', 'queue_first', 'start_grilling', 'change_tickets', 'change_instructions', 'propose_feature'])
+  expect(names).toEqual(['board', 'ticket', 'log', 'chats', 'instructions', 'feature_brief', 'design', 'held', 'send_back', 'build', 'try_again', 'run', 'stop', 'screenshots', 'queue_take_out', 'queue_first', 'start_grilling', 'change_tickets', 'change_instructions', 'save_design', 'propose_feature'])
   expect(names).not.toContain('design_answer')
-  expect(pipelineTools(f.board, f.desk).filter((t) => t.looks).map((t) => t.name)).toEqual(['board', 'ticket', 'log', 'chats', 'instructions', 'feature_brief', 'held'])
+  expect(pipelineTools(f.board, f.desk).filter((t) => t.looks).map((t) => t.name)).toEqual(['board', 'ticket', 'log', 'chats', 'instructions', 'feature_brief', 'design', 'held'])
 })
 
 test('what she asks for is only kept: nothing changes, and she is sent to the page', async () => {
@@ -217,4 +217,16 @@ test('a feature talked through with her goes to the board as a proposal, and she
   // A ticket with no rating never reaches the board.
   expect((await runTool(tools, 'propose_feature', { idea: 'x', summary: 'x', tickets: [{ ...ticket, criticality: undefined }], forYou: [] })).isError).toBe(true)
   expect(sent.length).toBe(2)
+})
+
+test('she can look at a feature\'s design and save one, and is told that only the user approves it', async () => {
+  const { board, desk } = fakeBoard()
+  const tools = pipelineTools(board, desk)
+  expect(JSON.parse((await runTool(tools, 'design', { feature: 'g1' })).content[0]!.text)).toEqual({ feature: 'g1', state: 'none' })
+  const saved = JSON.parse((await runTool(tools, 'save_design', { feature: 'g1', html: '<main>Basket</main>', notes: 'One screen.' })).content[0]!.text)
+  expect(saved).toMatchObject({ saved: true, version: 1, page: 'http://localhost:4180/#design/_features/g1' })
+  expect(saved.note).toContain('You cannot approve it')
+  const refused = JSON.parse((await runTool(tools, 'save_design', { feature: 'g1', html: '<script src="x.js"></script>', notes: 'x' })).content[0]!.text)
+  expect(refused).toMatchObject({ saved: false, problems: ['It loads a script.'] })
+  expect(tools.map((t) => t.name)).not.toContain('design_answer')
 })

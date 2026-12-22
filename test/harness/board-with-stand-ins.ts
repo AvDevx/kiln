@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url'
 import { useGitHub } from '../../github.ts'
 import { fakeGitHub } from '../fake-github.ts'
 import { useSessions } from '../../sessions.ts'
+import { useAgents } from '../../agents.ts'
+import { fakeAgents } from '../fake-agents.ts'
 
 const dir = process.env.KILN_TEST_DIR
 if (!dir || !process.env.KILN_HOME || !process.env.KILN_BOARD_PORT) {
@@ -17,6 +19,8 @@ if (!dir || !process.env.KILN_HOME || !process.env.KILN_BOARD_PORT) {
 }
 
 useGitHub(fakeGitHub(join(dir, 'github.json')))
+// The manager's judgements on this board are the script's too: a practice board never asks the real one.
+useAgents(fakeAgents(join(dir, 'agents.json'), join(dir, 'agents-log.json')))
 // A chat on this board is answered by a script, a word at a time, so the page can be watched without Claude.
 useSessions({
   open(options) {

@@ -14,10 +14,11 @@ import { KILN_HOME } from './home.ts'
 import { startOf, type Start } from './start.ts'
 import { github as gh } from './github.ts'
 import { sessions, type OpenSession, type SentImage } from './sessions.ts'
-import { designDir, featureBrief, featureDir, featureReview, linkTickets, saveFeatureReview, studioBrief, takeVersion, versionsIn } from './studio.ts'
+import { DESIGN_MAX, designDir, featureBrief, featureDir, featureReview, linkTickets, saveFeatureReview, studioBrief, takeVersion, versionsIn } from './studio.ts'
 import { carryOut, managerGuide, managerTools, type Ask, type Board } from './controls.ts'
 import { problemsWith, PROPOSING, publish, readProposal, settleRepos, splitProposal, type Proposal, type Published, problemsFromApp } from './proposal.ts'
-import { LOCAL_BACKEND } from './manager.ts'
+import { LOCAL_BACKEND, needsDesign, type DesignCall } from './manager.ts'
+import { designProblems } from './designlock.ts'
 import { liveLogin } from './live.ts'
 
 const DIR = join(KILN_HOME, 'state', 'grills')
@@ -370,7 +371,7 @@ export function loadGrills(): void {
       // A proposal kept from before is checked against the repos the board has now.
       if (g.proposal && !g.published) {
         settleRepos(g.proposal, repos)
-        g.problems = problemsWith(g.proposal, Object.keys(repos))
+        g.problems = stops(g, g.proposal)
       }
       if (!g.about && !g.name && g.proposal) g.name = proposedName(g.proposal)
       grills.set(g.id, g)
@@ -380,6 +381,8 @@ export function loadGrills(): void {
   }
   // A design drawn before its feature had a name is called by the name now.
   for (const g of [...grills.values()]) if (!g.about && g.name) retitleDesign(g)
+  // A board stopped while the manager was judging a design asks her again, so the tickets do not wait for ever.
+  for (const g of [...grills.values()]) if (!g.about && featureReview(g.id)?.state === 'deciding') void decideDesign(g)
 }
 
 export const listGrills = () => [...grills.values()].sort((a, b) => b.updated.localeCompare(a.updated))
@@ -648,8 +651,55 @@ export function publishProposal(id: string): string | undefined {
   // Which of the published tickets wait for the feature's design.
   if (!g.about) linkTickets(g.id, g.proposal.tickets.flatMap((t) => (t.number ? [{ repo: t.repo, number: t.number, screen: t.screen === true }] : [])))
   if (!g.published.error && !g.about) g.status = 'done'
+  // A feature grilled in the Claude app that has screens and no design: its screen tickets wait while the manager
+  // judges whether the designer draws one. The hold is written before anything can start them.
+  if (g.from === 'app' && !g.published.error && !featureReview(g.id) && g.proposal.tickets.some((t) => t.screen && t.number)) {
+    saveFeatureReview(g.id, { state: 'deciding', at: new Date().toISOString(), title: nameOf(g), notes: [] })
+    void decideDesign(g)
+  }
   save(g)
   return undefined
+}
+
+let designCalled: (id: string, call: DesignCall) => void = () => {}
+/** Be told what the manager judged about a feature's design. */
+export function onDesignCall(tell: typeof designCalled): void {
+  designCalled = tell
+}
+
+/** The manager's call on a feature nobody designed. Whatever the person did while she thought stands. */
+async function decideDesign(g: Grill): Promise<void> {
+  const p = g.proposal
+  const call = await needsDesign(nameOf(g), p?.spec?.body ?? '', (p?.tickets ?? []).filter((t) => t.screen).map((t) => ({ repo: t.repo, title: t.title, body: t.body })))
+  const review = featureReview(g.id)
+  if (review?.state !== 'deciding' || !grills.has(g.id)) return
+  if (call.draw) startDesign(g)
+  else saveFeatureReview(g.id, { ...review, state: 'skipped', at: new Date().toISOString(), why: call.why })
+  designCalled(g.id, call)
+  changed(g.id)
+}
+
+/**
+ * Keep a design the pipeline manager made in the Claude app as the next version of a feature's design. The page is
+ * checked against the lock first. The person approves it on the board; the screen tickets wait until then.
+ */
+export function designFromApp(id: string, html: string, notes: string): { version: number } | { error: string } | { problems: string[] } {
+  const g = grills.get(id)
+  if (!g || g.about) return { error: `There is no feature with the id "${id}" on the board. \`chats\` lists them; a feature needs a proposal on the board before it can have a design.` }
+  const review = featureReview(id)
+  if (review?.state === 'approved') return { error: 'The user approved this design and the team builds to it, so it is not changed from here.' }
+  if (review?.state === 'drawing') return { error: 'The designer is drawing this feature right now. Wait for that version, then look at it with `design`.' }
+  if (Buffer.byteLength(html) > DESIGN_MAX) return { error: 'The page is too big to keep. Make it smaller: fewer or lighter inline pictures.' }
+  const problems = designProblems(html)
+  if (problems.length) return { problems }
+  const dir = featureDir(id)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'design.html'), html)
+  const version = takeVersion(dir, false, { by: 'Pipeline manager', from: 'the Claude app' })
+  if (!version) return { error: 'That page is the same as the latest version, so nothing new was kept.' }
+  saveFeatureReview(id, { state: 'waiting', at: new Date().toISOString(), title: nameOf(g), notes: [...(review?.notes ?? []), `Version ${version}, made in the Claude app: ${notes.trim().slice(0, 6000)}`] })
+  changed(id)
+  return { version }
 }
 
 /** Stop the turn in progress. What it has said so far is kept. */

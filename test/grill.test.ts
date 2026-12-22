@@ -10,8 +10,9 @@ process.env.KILN_HOME = dir
 const { CONFIG } = await import('./harness/factory.ts')
 writeFileSync(join(dir, 'kiln.config.json'), JSON.stringify(CONFIG))
 writeFileSync(join(dir, 'kiln.local.json'), JSON.stringify({ tracker: null, repos: {} }))
-const { allowedTools, closeGrill, getGrill, openChat, proposeFromApp, publishProposal, replyGrill, stopGrill } = await import('../grill.ts')
-const { heedCritical } = await import('../manager.ts')
+const { allowedTools, closeGrill, designFromApp, getGrill, openChat, proposeFromApp, publishProposal, replyGrill, stopGrill } = await import('../grill.ts')
+const { heedCritical, parseDesignCall } = await import('../manager.ts')
+const { featureDir, featureReview, saveFeatureReview, versionsIn } = await import('../studio.ts')
 const { useSessions } = await import('../sessions.ts')
 const { fakeSessions } = await import('./fake-sessions.ts')
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -385,4 +386,32 @@ test('a critical ticket keeps the roles marked for critical work, whatever was p
   const kept = heedCritical(plan, true, optional)
   expect(kept.use).toEqual({ design: true, ui: false, test: true })
   expect(kept.why).toBe('A small change. The ticket is rated critical, so the architect was added.')
+})
+
+test('a design made in the Claude app becomes the feature\'s design, waiting for the person; a page that loads something is refused', () => {
+  const f = proposeFromApp({ idea: 'Gift wrap', summary: 'One.', proposal: sent({ screen: true }) }, 'Ava') as { id: string }
+  expect(designFromApp(f.id, '<main><img src="https://example.com/a.png"></main>', 'x')).toMatchObject({ problems: [expect.stringContaining('picture or media')] })
+  expect(versionsIn(featureDir(f.id))).toEqual([])
+  expect(featureReview(f.id)).toBeUndefined()
+
+  expect(designFromApp(f.id, '<main>Gift wrap, v1</main>', 'One screen with a tick box.')).toEqual({ version: 1 })
+  expect(readFileSync(join(featureDir(f.id), 'v1.html'), 'utf8')).toBe('<main>Gift wrap, v1</main>')
+  expect(featureReview(f.id)).toMatchObject({ state: 'waiting', title: 'Reorder a past basket', notes: ['Version 1, made in the Claude app: One screen with a tick box.'] })
+  // The same page again is not a new version; a changed one is, and the notes of both are kept.
+  expect(designFromApp(f.id, '<main>Gift wrap, v1</main>', 'again')).toMatchObject({ error: expect.stringContaining('same as the latest') })
+  expect(designFromApp(f.id, '<main>Gift wrap, v2</main>', 'Now with a price.')).toEqual({ version: 2 })
+  expect(featureReview(f.id)!.notes.length).toBe(2)
+
+  // Once the person approved it, it is theirs.
+  saveFeatureReview(f.id, { ...featureReview(f.id)!, state: 'approved', version: 2 })
+  expect(designFromApp(f.id, '<main>v3</main>', 'x')).toMatchObject({ error: expect.stringContaining('approved') })
+  expect(designFromApp('nope', '<main></main>', 'x')).toMatchObject({ error: expect.stringContaining('no feature with the id') })
+  closeGrill(f.id)
+})
+
+test('the manager\'s call on a design: a clear no is a no, and anything unclear means it is drawn', () => {
+  expect(parseDesignCall('{"design": false, "why": "One label changes."}')).toEqual({ draw: false, why: 'One label changes.' })
+  expect(parseDesignCall('Sure: {"design": true, "why": "A new screen."}')).toEqual({ draw: true, why: 'A new screen.' })
+  expect(parseDesignCall(undefined)).toMatchObject({ draw: true, unreached: true })
+  expect(parseDesignCall('{"design": "no"}')).toMatchObject({ draw: true, unreached: true })
 })

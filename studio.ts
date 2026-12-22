@@ -78,11 +78,14 @@ const FEATURE_REVIEWS = join(KILN_HOME, 'state', 'design-reviews', '_features')
 export const featureDir = (id: string) => join(FEATURES, safeId(id))
 
 /**
+ * deciding: the manager is judging whether this feature needs a design, and the screen tickets wait for her answer.
  * drawing: the designer is on the first version. waiting: drawn, and the screen tickets wait for the person.
- * approved: build to it. skipped: the person wants no design, and nothing waits.
+ * approved: build to it. skipped: no design, and nothing waits; `why` is set when that was the manager's call.
  */
 export interface FeatureReview {
-  state: 'drawing' | 'waiting' | 'approved' | 'skipped'
+  state: 'deciding' | 'drawing' | 'waiting' | 'approved' | 'skipped'
+  /** The manager's reason, when she judged whether a design was needed. */
+  why?: string
   at: string
   title: string
   /** The version the person approved. */
@@ -145,6 +148,7 @@ export function featureDesignFor(repo: string, number: number): FeatureDesign | 
 export function designHold(repo: string, number: number): string | undefined {
   const d = featureDesignFor(repo, number)
   if (!d) return undefined
+  if (d.review.state === 'deciding') return 'the manager is deciding whether its feature needs a design'
   if (d.review.state === 'drawing') return 'the designer is drawing its feature'
   if (d.review.state === 'waiting') return 'the design of its feature waits for you to approve it'
   return undefined
@@ -191,3 +195,23 @@ After you write it, reply with a note the developer and the tester will build an
 
 When the user later asks for a change: make it, keep everything they did not mention, write \`design.html\` again, and say in two or three lines what changed and how to see it. A question needs no new version. You do not approve the design: the user does.`
 }
+
+/** What the pipeline manager is told about making a feature's design in the Claude app. */
+export const DESIGN_FROM_THE_APP = `A feature has one clickable design, covering every screen and every state. You may make it in the Claude app with the user, and save it with \`save_design\`. The developer and the tester then build and check from it, and the user approves it on the board.
+
+Before you draw: in each repository that has a screen of this feature, read its \`CLAUDE.md\` or \`AGENTS.md\` and \`GLOSSARY.md\` if they exist, find where the app defines its design tokens and shared components, and read the two or three existing screens closest to this feature. The design must look like the app it is for, not like a new product: the app's own colours, type, spacing and components, and its exact words.
+
+The page is shown locked, and anything else arrives broken, so \`save_design\` refuses a page that breaks these:
+- One file that loads nothing. Styles and scripts inside it; pictures and icons as inline SVG or data: addresses. No links to style sheets, scripts, fonts or images, no fetch, no forms that submit, no frames.
+- Made-up data written into the page. Nothing real from the repository's data, no secrets, no real people.
+- Every screen of the feature can be reached by using it, the way a person would move between them, and every state too. States only the outside world causes (empty, failed, not allowed) get a small switch in a bar at the top, which is yours and looks apart from the app.
+- Plain HTML, CSS and a little script: no framework.
+- One design for the feature, even when its screens are in more than one app: one part for each app, each in that app's own look, with a switch between them in your top bar.
+
+With the page, send notes the developer and the tester build and check from:
+- **What the person sees:** each screen in two or three sentences, and how to reach each state in the design.
+- **Built from:** the app's components and tokens you copied, each with its file path.
+- **Words on screen:** anything not obvious from the design.
+- **To check by eye:** the short list a tester should confirm on the real screen.
+
+Show the user the design here as you work, and save it when they are happy with it. A later save is a new version; the earlier ones are kept. You do not approve it: the user does, on the board, and the tickets that build a screen wait until then. Once it is approved it is not changed from here.`

@@ -1653,18 +1653,21 @@ async function answerFeature(id, action, title) {
   return true
 }
 /** Where a feature's design stands, with what the person can do about it. `d` is the feature's design, or nothing. */
-function designStrip(d, grill, title) {
+function designStrip(d, grill, title, fromApp) {
   const open = d && el('a', { class: 'btn' + (d.state === 'waiting' ? ' main' : ''), href: '#design/_features/' + d.id }, d.state === 'drawing' ? 'Watch the designer' : d.state === 'waiting' ? 'Open the design' : 'See the design')
   const ask = (label) => el('button', { type: 'button', class: 'btn', onclick: async () => { if (await answerFeature(d?.id ?? grill, 'ask', title)) location.hash = '#design/_features/' + (d?.id ?? grill) } }, label)
   const skip = d && el('button', { type: 'button', class: 'btn', onclick: () => answerFeature(d.id, 'skip', title) }, 'Build without a design')
   const waits = d?.screens.length ? ' ' + d.screens.map((n) => '#' + n).join(', ') + (d.screens.length === 1 ? ' waits' : ' wait') + ' for it.' : ' The tickets that build a screen wait for it.'
-  const text = !d ? 'No ticket here is marked as building a screen, so the designer has not been asked.'
+  const text = !d && fromApp ? 'No design yet. Make one in the Claude app (type /ava), or ask the designer here. If there is none when you publish, the manager decides whether the designer draws one, and the tickets that build a screen wait for her answer.'
+    : !d ? 'No ticket here is marked as building a screen, so the designer has not been asked.'
+    : d.state === 'deciding' ? 'The manager is deciding whether this feature needs a design.' + waits.replace('for it.', 'for her answer.')
     : d.state === 'drawing' ? 'The designer is drawing this feature now, one clickable design for all of it.' + waits
     : d.state === 'waiting' ? 'The design is drawn: version ' + d.versions.at(-1) + '. Click through it, change it with the designer, and approve it.' + waits
     : d.state === 'approved' ? 'You approved version ' + (d.version ?? d.versions.at(-1)) + '. The tickets that build a screen are built to it.'
+    : d.why ? 'The manager judged that this needs no design: ' + d.why + ' Nothing waits for one.'
     : 'You chose to build this with no design. Nothing waits for one.'
   return el('div', { class: 'design-strip' }, el('b', {}, 'Design'), el('span', {}, text),
-    el('span', { class: 'row' }, d && d.state !== 'skipped' && (d.versions.length > 0 || d.state === 'drawing') && open, (!d || d.state === 'skipped') && ask('Ask for a design'), d && (d.state === 'drawing' || d.state === 'waiting') && skip))
+    el('span', { class: 'row' }, d && d.state !== 'skipped' && (d.versions.length > 0 || d.state === 'drawing') && open, (!d || d.state === 'skipped') && ask('Ask for a design'), d && (d.state === 'deciding' || d.state === 'drawing' || d.state === 'waiting') && skip))
 }
 /** Keep every strip on the page in step with the board. */
 function drawStrips() {
@@ -1673,7 +1676,7 @@ function drawStrips() {
     const mark = JSON.stringify(f?.design ?? null)
     if (box.dataset.shown === mark) continue
     box.dataset.shown = mark
-    box.replaceChildren(designStrip(f?.design, box.dataset.designStrip, box.dataset.title))
+    box.replaceChildren(designStrip(f?.design, box.dataset.designStrip, box.dataset.title, box.dataset.app === '1'))
   }
 }
 function loadStudio(force) {
@@ -1714,7 +1717,7 @@ function loadStudio(force) {
       el('div', {}, el('p', { class: 'studio-crumb' }, whole ? el('a', { href: back }, 'The whole feature' + (f?.design.screens.length ? ': ' + f.design.screens.map((n) => '#' + n).join(', ') + (f.design.screens.length === 1 ? ' waits' : ' wait') + ' for this design' : '')) : el('a', { href: back }, repo + ' #' + number)), el('h1', {}, t?.title ?? (whole ? 'This feature is not on the board any more' : 'This ticket is not on the board any more'))),
       whole && (state === 'drawing' || state === 'waiting') && el('button', { type: 'button', class: 'btn', onclick: async () => { if (await answerFeature(m[2], 'skip', f.title)) location.hash = back } }, 'Build without a design'),
       waiting && el('button', { type: 'button', class: 'btn main', onclick: approve }, 'Approve version ' + latest)),
-    !waiting && t && state !== 'drawing' && el('p', { class: 'note' }, state === 'approved' ? 'You approved this design. The team builds from version ' + (whole ? f.design.version ?? latest : latest) + '.' : state === 'skipped' ? 'You chose to build this feature with no design.' : 'This design is not waiting for your answer right now.'),
+    !waiting && t && state !== 'drawing' && el('p', { class: 'note' }, state === 'approved' ? 'You approved this design. The team builds from version ' + (whole ? f.design.version ?? latest : latest) + '.' : state === 'skipped' ? (f?.design?.why ? 'The manager judged that this feature needs no design: ' + f.design.why : 'You chose to build this feature with no design.') : 'This design is not waiting for your answer right now.'),
     design ? clickable(repo, t) : el('p', { class: 'lede' }, state === 'drawing' ? 'The designer is reading the app and drawing the first version. It appears here when the reply on the left ends. You can leave this page: it carries on.' : whole ? 'There is no design for this feature yet. Ask the designer on the left to draw it.' : 'There is no clickable design for this ticket yet. Ask the designer on the left to make one.')
   ].filter(Boolean))
 }
@@ -2562,7 +2565,7 @@ function proposalPart(g, say) {
   if (live && g.status !== 'working') {
     const problems = g.problems ?? []
     if (problems.length) out.push(el('div', { class: 'prop-stop', role: 'alert' }, 'This cannot be published yet:', el('ul', {}, problems.map((x) => el('li', {}, x)))))
-    out.push(el('div', { 'data-design-strip': g.id, 'data-title': g.title ?? g.card }))
+    out.push(el('div', { 'data-design-strip': g.id, 'data-title': g.title ?? g.card, 'data-app': g.from === 'app' && g.proposal?.tickets.some((t) => t.screen) ? '1' : undefined }))
     queueMicrotask(drawStrips)
     const status = el('p', {}, propEdit ? 'Save or cancel the ticket you are editing first.' : 'Publishing creates these on GitHub, assigned to you and ready for the team.')
     const publish = el('button', { type: 'button', class: 'btn main', disabled: problems.length || propEdit ? '' : undefined, onclick: async () => {
@@ -2686,7 +2689,9 @@ function renderSeat(g) {
       if (onDesign()) { studioFor = ''; return loadStudio(true) }
       location.hash = '#floor'; refresh()
     } }, about ? 'Clear chat' : 'Close session'))
-  const intro = about && !g.turns.length && el('p', { class: 'lede', style: 'margin:0 0 16px' }, about.kind === 'design'
+  const intro = about && !g.turns.length && el('p', { class: 'lede', style: 'margin:0 0 16px' }, about.kind === 'feature'
+    ? 'This design was made in the Claude app. Say what to change, in your own words, and the designer makes a new version on the right; the earlier ones are kept. Approve when it is what you want built.'
+    : about.kind === 'design'
     ? 'Say what to change, in your own words: "make the total bold", "show what an empty basket looks like", "try the button on the left". Each change is a new version on the right, and the earlier ones are kept. Approve when it is what you want built.'
     : about.kind === 'ticket'
     ? 'Ask anything about this ticket: what the team did and why, what the pull request changes, why it is waiting. You can also have the ticket changed, or a follow-up written. It reads the ticket, the pull request and the logs before it answers.'

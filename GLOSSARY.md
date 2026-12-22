@@ -124,7 +124,7 @@ The view where the person changes a design with the designer: their conversation
 
 ## Feature design
 
-The one clickable design of a whole feature: every screen and state it adds. The designer starts on it, unasked, when a grilling proposes a ticket that builds a screen. The person can ask for one where none was started, or choose to build without it.
+The one clickable design of a whole feature: every screen and state it adds. For a feature grilled on the board, the designer starts on it, unasked, when the grilling proposes a ticket that builds a screen. For one grilled in the Claude app, the pipeline manager can make it there with the person and save it; if it is published with screen tickets and no design, the manager judges whether the designer draws one. The person can ask for one where none was started, or choose to build without it.
 
 ## Screen ticket
 

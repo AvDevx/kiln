@@ -41,3 +41,29 @@ test('the lock travels with the page, and a download is one named file', () => {
   expect(designHeaders(4180)['content-disposition']).toBeUndefined()
   expect(designHeaders(4180, 'Totals row "v2".html')['content-disposition']).toBe('attachment; filename="Totals-row-v2-.html"')
 })
+
+// ---------------------------------------------------------------------------
+// A page is checked before it is kept, so its maker is told what the lock would break
+// ---------------------------------------------------------------------------
+
+const { designProblems } = await import('../designlock.ts')
+
+test('a page that loads nothing passes, with inline styles, scripts, SVG and data pictures', () => {
+  const page = `<!doctype html><html><head><style>.a{background:url(data:image/png;base64,AAAA)} .b{fill:url(#grad)}</style></head><body><main><svg><use href="#i"/></svg><img src="data:image/svg+xml,%3Csvg/%3E"><form onsubmit="return false"><input type="text"></form><a href="#next">Next</a><script>document.querySelector('a').onclick = () => {}</script></main></body></html>`
+  expect(designProblems(page)).toEqual([])
+})
+
+test('a page is told of each thing it loads, calls or submits', () => {
+  const bad: [string, string][] = [
+    ['<div></div><script src="https://cdn.example/x.js"></script>', 'loads a script'],
+    ['<div></div><link rel="stylesheet" href="app.css">', 'links to a style sheet'],
+    ['<div></div><style>@import "x.css";</style>', '@import'],
+    ['<div style="background:url(https://example.com/a.png)"></div>', 'url(...)'],
+    ['<div></div><img src="/logo.png">', 'picture or media'],
+    ['<div></div><iframe srcdoc="x"></iframe>', 'frame'],
+    ['<div></div><script>fetch("/api/orders")</script>', 'calls out'],
+    ['<div></div><form action="/save"></form>', 'form that submits'],
+    ['just some words', 'not an HTML page']
+  ]
+  for (const [page, says] of bad) expect(designProblems(page).join(' ')).toContain(says)
+})

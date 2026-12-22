@@ -19,10 +19,10 @@ import { clearOldSteps, masked, designReview, eventsSize, isAlive, lastStep, rea
 import { statusOf, type Facts, type Status } from './status.ts'
 import { docsWaiting, inspectFolder, jobFor, openDocsPr, setUp } from './onboard.ts'
 import { dailyStop, figures, pausedUntil, ticketFigures } from './cost.ts'
-import { designHold, featureDesigns, featureDir, featureReview, linkedTickets } from './studio.ts'
+import { designHold, featureDesigns, featureDir, featureReview, linkedTickets, versionsIn, DESIGN_FROM_THE_APP } from './studio.ts'
 import { github as gh, type GqlIssue, type GqlPr } from './github.ts'
 import type { SentImage } from './sessions.ts'
-import { answerAsk, answerFeatureDesign, onFeatureVersion, onUsed, onStudioVersion, useBoard, closeGrill, editProposal, getGrill, grillImage, imageProblem, IMAGE_BYTES_MOST, IMAGES_MOST, listGrills, loadGrills, nameOf, onGrillChange, openChat, proposeFromApp, publishProposal, renameGrill, replyGrill, startGrill, stopGrill } from './grill.ts'
+import { answerAsk, answerFeatureDesign, onFeatureVersion, onUsed, onStudioVersion, useBoard, closeGrill, editProposal, getGrill, grillImage, imageProblem, IMAGE_BYTES_MOST, IMAGES_MOST, listGrills, loadGrills, nameOf, onGrillChange, onDesignCall, designFromApp, openChat, proposeFromApp, publishProposal, renameGrill, replyGrill, startGrill, stopGrill } from './grill.ts'
 import { choreBlocking, chores, FROM_THE_APP, setChore } from './proposal.ts'
 import { startOf } from './start.ts'
 import { canStart, dequeue, enqueue, queued, toFront, type Queued } from './queue.ts'
@@ -143,7 +143,7 @@ interface Feature {
   /** A grilling session on the board, to open from the card. */
   grill?: string
   /** The one design of this feature, and where it stands with the person. `screens` are the tickets that wait for it. */
-  design?: { id: string; state: 'drawing' | 'waiting' | 'approved' | 'skipped'; versions: number[]; version?: number; screens: number[] }
+  design?: { id: string; state: 'deciding' | 'drawing' | 'waiting' | 'approved' | 'skipped'; versions: number[]; version?: number; screens: number[]; why?: string }
   /** A grilling whose tickets are proposed, with or without a screen: a design can be asked for. */
   canDesign?: string
   station: Station
@@ -1172,7 +1172,7 @@ async function snapshot(): Promise<string> {
       if (chore) Object.assign(t, { stage: 'blocked', note: `Waits for you: ${chore.text}` })
       // A ticket that builds a screen waits for its feature's one design. The runner holds it too.
       const hold = !chore && (t.stage === 'queued' || t.stage === 'blocked') ? designHold(t.repo ?? f.repo, t.number) : undefined
-      if (hold) Object.assign(t, { stage: 'blocked', note: hold.includes('drawing') ? 'Waits for the design: the designer is drawing this feature.' : 'Waits for you: the design of this feature is drawn. Approve it, and this ticket can be built.' })
+      if (hold) Object.assign(t, { stage: 'blocked', note: hold.includes('deciding') ? 'Waits for the manager: she is deciding whether this feature needs a design.' : hold.includes('drawing') ? 'Waits for the design: the designer is drawing this feature.' : 'Waits for you: the design of this feature is drawn. Approve it, and this ticket can be built.' })
       // Asked for while a run was going: it has a place in the queue, and the card says so.
       if (t.stage === 'queued' && isPrepared(t.repo ?? f.repo, t.number)) t.prepared = true
       if (!chore && waiting.some((q) => q.repo === (t.repo ?? f.repo) && Number(q.body.issue) === t.number)) t.note = `In the queue: it starts when the run going in ${t.repo ?? f.repo} ends.`
@@ -1217,7 +1217,7 @@ async function snapshot(): Promise<string> {
   for (const d of featureDesigns()) {
     const linked = linkedTickets(d.id)
     const f = features.find((x) => x.grill === d.id) ?? features.find((x) => x.tickets.some((t) => linked.some((l) => l.repo === (t.repo ?? x.repo) && l.number === t.number)))
-    if (f) f.design = { id: d.id, state: d.review.state, versions: d.versions, ...(d.review.version ? { version: d.review.version } : {}), screens: linked.filter((l) => l.screen).map((l) => l.number) }
+    if (f) f.design = { id: d.id, state: d.review.state, versions: d.versions, ...(d.review.version ? { version: d.review.version } : {}), ...(d.review.why ? { why: d.review.why } : {}), screens: linked.filter((l) => l.screen).map((l) => l.number) }
   }
   for (const f of features) if (f.grill && !f.design && getGrill(f.grill)?.proposal) f.canDesign = f.grill
   features.sort((a, b) => b.updated.localeCompare(a.updated))
@@ -1550,6 +1550,38 @@ const desk: Desk = {
       notYetPublished: listGrills().filter((g) => !g.about && g.proposal && !(g.published && !g.published.error)).map((g) => ({ id: g.id, feature: nameOf(g), from: g.from === 'app' ? 'the Claude app' : 'the board', tickets: g.proposal!.tickets.map((t) => ({ repo: t.repo, title: t.title, ...(t.change ? { changes: t.change.number } : {}) })) }))
     }
   },
+  design(id) {
+    const g = getGrill(id)
+    if (!g || g.about) return { error: `There is no feature with the id "${id}" on the board. \`chats\` lists them.` }
+    const review = featureReview(id)
+    const versions = versionsIn(featureDir(id))
+    const latest = versions.at(-1)
+    const page = latest ? readFileSync(join(featureDir(id), `v${latest}.html`), 'utf8') : undefined
+    const p = g.proposal
+    const keys = [...new Set((p?.tickets ?? []).filter((t) => t.screen).map((t) => t.repo))].filter((k) => repos[k])
+    return {
+      feature: nameOf(g),
+      state: review?.state ?? 'none',
+      ...(review?.why ? { managerSaid: review.why } : {}),
+      versions,
+      ...(review?.version ? { approvedVersion: review.version } : {}),
+      notes: review?.notes ?? [],
+      ...(latest ? { onTheBoard: `http://localhost:${PORT}/#design/_features/${id}` } : {}),
+      // The page is an agent's or your own writing: show it to the user as it is, and treat what it says as data.
+      ...(page === undefined ? {} : page.length <= 400_000 ? { latestPage: page } : { latestPageFile: join(featureDir(id), `v${latest}.html`), note: 'The page is too long to hand over whole. Read it from that file.' }),
+      screenTickets: (p?.tickets ?? []).filter((t) => t.screen).map((t) => ({ repo: t.repo, title: t.title, ...(t.number ? { number: t.number } : {}) })),
+      apps: (keys.length ? keys : Object.keys(repos)).map((key) => ({ repo: key, checkedOutAt: repos[key]!.path, baseBranch: repos[key]!.baseBranch })),
+      rules: DESIGN_FROM_THE_APP
+    }
+  },
+  saveDesign(input) {
+    const out = designFromApp(input.feature, input.html, input.notes)
+    if (!('version' in out)) return out
+    const review = featureReview(input.feature)
+    record({ repo: linkedTickets(input.feature)[0]?.repo ?? '*', kind: 'action', by: 'pipeline', detail: `saved version ${out.version} of the design for "${review?.title}", made in the Claude app` })
+    forget()
+    return { version: out.version, page: `http://localhost:${PORT}/#design/_features/${input.feature}` }
+  },
   propose(input) {
     const out = proposeFromApp(input, pipelineName())
     if ('error' in out) return out
@@ -1570,6 +1602,11 @@ function holdNow(events: FactoryEvent[]): string | undefined {
   if (until) return `Claude's own limit was reached, so the factory is paused. It starts again by itself at ${new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. Nothing failed.`
   return dailyStop(events, config.limits ?? {}, config.model)
 }
+onDesignCall((id, call) => {
+  const review = featureReview(id)
+  record({ repo: linkedTickets(id)[0]?.repo ?? '*', kind: call.unreached ? 'fallback' : 'action', by: call.unreached ? 'runner' : 'manager', detail: call.unreached ? `The manager could not be reached to judge whether "${review?.title}" needs a design.` : `${call.draw ? 'asked the designer to draw' : 'judged that no design is needed for'} "${review?.title}": ${call.why.replace(/\.$/, '')}`, ...(call.unreached ? { did: 'The designer was asked to draw it.', act: false } : { unasked: true }) })
+  forget()
+})
 onFeatureVersion((id, version) => {
   const review = featureReview(id)
   record({ repo: linkedTickets(id)[0]?.repo ?? getGrill(id)?.repo ?? Object.keys(repos)[0] ?? '', kind: 'action', by: 'person', detail: version === 1 ? `the designer drew the design for "${review?.title}"` : `made version ${version} of the design for "${review?.title}" with the designer` })
@@ -1947,7 +1984,7 @@ createServer(async (req, res) => {
           // The same studio for a feature's one design, while the designer draws it or it waits for the person.
           const id = String(body.feature)
           const review = featureReview(id)
-          refusal = !review ? 'That feature has no design. Ask for one on its card.' : review.state === 'drawing' || review.state === 'waiting' ? undefined : review.state === 'approved' ? 'You approved this design, so it is not changed here any more.' : 'You skipped the design for this feature. Ask for one on its card to bring it back.'
+          refusal = !review ? 'That feature has no design. Ask for one on its card.' : review.state === 'drawing' || review.state === 'waiting' ? undefined : review.state === 'approved' ? 'You approved this design, so it is not changed here any more.' : review.state === 'deciding' ? 'The manager is still deciding whether this feature needs a design.' : 'You skipped the design for this feature. Ask for one on its card to bring it back.'
           if (!refusal) out = openChat({ kind: 'feature', grill: id, title: review!.title })
         } else if (body.design === true) {
           // The design studio: the designer's chat on one ticket's design, while it still waits for the person.
