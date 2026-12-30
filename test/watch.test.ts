@@ -109,3 +109,11 @@ test('in keep building she starts nothing while a limit holds', () => {
   expect(decide([], m, now({ idle: true, ready: ['app'], hold: "Today's limit is reached." }))).toEqual([])
   expect(decide([], m, now({ idle: true, ready: ['app'] })).map((s) => s.do)).toEqual(['start'])
 })
+
+test('a ticket stopped by GitHub\'s request limit is left with the person as a limit, not as failed work', () => {
+  const m = awake()
+  const steps = decide([ev('failed', { issue: 31, detail: 'Command failed: gh pr create --repo o/r\nGraphQL: API rate limit already exceeded for user ID 1.' })], m, now())
+  expect(steps.map((s) => s.do)).toEqual(['needs', 'notify'])
+  expect(m.needs['app#31']).toContain("stopped on GitHub's request limit, not on the work")
+  expect(m.needs['app#31']).not.toContain('looks like the work itself')
+})

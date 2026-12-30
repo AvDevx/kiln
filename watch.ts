@@ -9,6 +9,7 @@
 // calls Claude, so watching costs no usage.
 
 import type { FactoryEvent } from './state.ts'
+import { isRateLimit } from './limits.ts'
 
 /** asked: she never acts on her own. watch: she repairs and reports. build: as watch, and she keeps the team busy. */
 export type Mode = 'asked' | 'watch' | 'build'
@@ -118,6 +119,11 @@ export function decide(events: FactoryEvent[], memory: Memory, now: Now): Step[]
         const why = `Tried #${e.issue} again: it failed for a reason that was not the work (${said}).`
         memory.repairs[key] = { what, at: e.ts, why }
         steps.push({ do: 'retry', repo: e.repo, issue: e.issue, why })
+      } else if (isRateLimit(`${e.detail ?? ''}\n${e.error ?? ''}`)) {
+        // The runner has already waited as long as it may. Trying again at once would only meet the same limit.
+        const why = `#${e.issue} stopped on GitHub's request limit, not on the work: ${said}. Press Try again once the limit has lifted.`
+        memory.needs[key] = why
+        steps.push({ do: 'needs', repo: e.repo, issue: e.issue, why }, { do: 'notify', text: why })
       } else {
         const why = `#${e.issue} failed and it looks like the work itself: ${said}. I did not try it again.`
         memory.needs[key] = why

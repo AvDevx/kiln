@@ -9,12 +9,16 @@
 // board and onboarding must not stop to wait, so what they use returns a promise.
 // Each operation says what it does when GitHub cannot be reached or says no:
 // it either throws or answers with the stated fallback.
+//
+// A request limit is not a refusal. When GitHub says "too many requests", every operation here waits and asks
+// again, for as long as `setGitHubPatience` allows, before it throws or falls back. See `limits.ts`.
 
 import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { about, changes, isRateLimit, waitFor, type Allowance } from './limits.ts'
 
 /** An issue as GitHub's REST API gives it. */
 export interface ApiIssue {
@@ -179,9 +183,73 @@ export interface GitHub {
 
 const run = promisify(execFile)
 
-/** For the runner: throws when gh fails. */
+// How long one operation may wait for a request limit to lift. The runner works alone and can wait out a whole
+// hourly allowance. The board answers people and must not: it sets a short patience when it starts.
+let patienceMs = 70 * 60_000
+/** Set how long an operation may wait for GitHub's request limit to lift before it gives up. */
+export function setGitHubPatience(ms: number): void {
+  patienceMs = ms
+}
+
+// When a wait would outlast the patience, GitHub's own end of the limit is kept, and nothing is sent until then.
+let limitedUntil = 0
+let lastChange = 0
+
+const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+const failureText = (error: unknown): string => {
+  const e = error as { stderr?: unknown; message?: unknown }
+  return `${String(e.stderr ?? '')}\n${String(e.message ?? '')}`
+}
+const ALLOWANCES = ['api', 'rate_limit', '--jq', '[.resources.core, .resources.graphql]']
+const toAllowances = (raw: string): Allowance[] => JSON.parse(raw) as Allowance[]
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
+
+/** Throws while a limit that outlasts the patience is known to be in force, so nothing is sent for nothing. */
+function refuseWhileLimited(): void {
+  if (Date.now() < limitedUntil) throw new Error(`GitHub API rate limit: the allowance is used up until ${clock(limitedUntil)}. Nothing was sent.`)
+}
+
+/** The wait before the next try, or a thrown error when the patience does not stretch that far. */
+function nextWait(args: string[], error: unknown, allowances: Allowance[] | undefined, attempt: number, waited: number): number {
+  const { ms, known } = waitFor(allowances, attempt, Date.now())
+  if (waited + ms > patienceMs) {
+    if (known) limitedUntil = Date.now() + ms
+    throw new Error(`GitHub API rate limit: ${waited ? `still in force after waiting ${about(waited)}` : 'in force'}${known ? `, until ${clock(Date.now() + ms)}` : ''}. Nothing was changed by this request; it can be tried again.\n${failureText(error).trim()}`)
+  }
+  console.error(`GitHub's request limit is in force. Waiting ${about(ms)} before asking again (gh ${args.slice(0, 2).join(' ')}).`)
+  return ms
+}
+
+/** For the runner: throws when gh fails. A request limit is waited out first. */
 function sh(args: string[]): string {
-  return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024 }).trim()
+  for (let attempt = 0, waited = 0; ; attempt++) {
+    refuseWhileLimited()
+    if (changes(args)) {
+      // GitHub asks for a second between requests that change something.
+      const gap = lastChange + 1000 - Date.now()
+      if (gap > 0) sleepSync(gap)
+    }
+    try {
+      return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024 }).trim()
+    } catch (error) {
+      if (!isRateLimit(failureText(error))) throw error
+      let allowances: Allowance[] | undefined
+      try {
+        allowances = toAllowances(execFileSync('gh', ALLOWANCES, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 }))
+      } catch {
+        allowances = undefined
+      }
+      const ms = nextWait(args, error, allowances, attempt, waited)
+      sleepSync(ms)
+      waited += ms
+    } finally {
+      if (changes(args)) lastChange = Date.now()
+    }
+  }
 }
 
 /** Hand a long text to gh as a file, which is how it takes one safely, and remove the file afterwards. */
@@ -204,7 +272,7 @@ function tryRun(args: string[]): string | undefined {
   }
 }
 
-/** For the setup check: gives up after two minutes. */
+/** For the setup check: gives up after two minutes, and does not wait for a request limit. */
 function tryQuick(args: string[]): string | undefined {
   try {
     return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000 }).trim()
@@ -213,16 +281,31 @@ function tryQuick(args: string[]): string | undefined {
   }
 }
 
-/** For the board: rejects when gh fails. */
-async function ask(args: string[]): Promise<string> {
-  const { stdout } = await run('gh', args, { maxBuffer: 32 * 1024 * 1024 })
-  return stdout.trim()
+/** For the board: rejects when gh fails. A request limit is waited out first, without stopping the board. */
+async function ask(args: string[], timeout?: number): Promise<string> {
+  for (let attempt = 0, waited = 0; ; attempt++) {
+    refuseWhileLimited()
+    if (changes(args)) {
+      const gap = lastChange + 1000 - Date.now()
+      lastChange = Math.max(lastChange + 1000, Date.now())
+      if (gap > 0) await sleep(gap)
+    }
+    try {
+      return (await run('gh', args, { maxBuffer: 32 * 1024 * 1024, ...(timeout ? { timeout } : {}) })).stdout.trim()
+    } catch (error) {
+      if (!isRateLimit(failureText(error))) throw error
+      const allowances = await run('gh', ALLOWANCES, { timeout: 30_000 }).then((r) => toAllowances(r.stdout), () => undefined)
+      const ms = nextWait(args, error, allowances, attempt, waited)
+      await sleep(ms)
+      waited += ms
+    }
+  }
 }
 
-/** For onboarding: gives up after two minutes. */
+/** For onboarding: each try gives up after two minutes. */
 async function tryAsk(args: string[]): Promise<string | undefined> {
   try {
-    return (await run('gh', args, { timeout: 120_000, maxBuffer: 16 * 1024 * 1024 })).stdout.trim()
+    return await ask(args, 120_000)
   } catch {
     return undefined
   }
@@ -230,7 +313,10 @@ async function tryAsk(args: string[]): Promise<string | undefined> {
 
 const ISSUE_TEXT = '"#\\(.number): \\(.title)\\n\\n\\(.body // "")"'
 const LABEL_NAMES = (repo: string) => ['label', 'list', '--repo', repo, '--limit', '200', '--json', 'name', '--jq', '.[].name']
-const PR_COUNT = (repo: string, branch: string, state: string) => ['pr', 'list', '--repo', repo, '--head', branch, '--state', state, '--json', 'number', '--jq', 'length']
+// Pull requests from a branch are read through GitHub's REST interface. `gh pr list` and `gh pr create` use the
+// GraphQL one, whose hourly allowance the board's snapshots already draw on.
+/** `state` is GitHub's own: open, closed (merged ones included) or all. Newest first. */
+const PULLS_FROM = (repo: string, branch: string, state: 'open' | 'closed' | 'all', perPage: number) => `repos/${repo}/pulls?head=${repo.split('/')[0]}:${encodeURIComponent(branch)}&state=${state}&per_page=${perPage}`
 
 const BOARD_QUERY = `query($o:String!,$n:String!){repository(owner:$o,name:$n){
   issues(first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
@@ -268,10 +354,10 @@ const ghCli: GitHub = {
   hasOpenIssueLabelled: (repo, labels) => (tryRun(['api', `repos/${repo}/issues?state=open&labels=${labels.join(',')}&per_page=1`, '--jq', 'length']) ?? '0') !== '0',
 
   hasPullRequest(repo, branch, state) {
-    const count = tryRun(PR_COUNT(repo, branch, state))
+    const count = state === 'open' ? tryRun(['api', PULLS_FROM(repo, branch, 'open', 1), '--jq', 'length']) : tryRun(['api', PULLS_FROM(repo, branch, 'closed', 100), '--jq', '[.[] | select(.merged_at)] | length'])
     return count === undefined ? undefined : count !== '0'
   },
-  openPullRequests: (repo, branch) => JSON.parse(tryRun(['pr', 'list', '--repo', repo, '--head', branch, '--state', 'open', '--json', 'url,isDraft']) ?? '[]') as { url: string; isDraft: boolean }[],
+  openPullRequests: (repo, branch) => JSON.parse(tryRun(['api', PULLS_FROM(repo, branch, 'open', 100), '--jq', '[.[] | {url: .html_url, isDraft: .draft}]']) ?? '[]') as { url: string; isDraft: boolean }[],
   discussedPullRequests: (repo, branch) => JSON.parse(sh(['pr', 'list', '--repo', repo, '--head', branch, '--state', 'open', '--json', 'number,url,body,comments,reviews'])) as DiscussedPr[],
   mergedPullRequests: (repo) => JSON.parse(sh(['pr', 'list', '--repo', repo, '--state', 'merged', '--limit', '200', '--json', 'number,url,headRefName,baseRefName,mergedAt'])) as MergedPr[],
 
@@ -285,9 +371,11 @@ const ghCli: GitHub = {
     sh(['issue', 'close', String(number), '--repo', repo, '--comment', comment])
   },
   createPullRequest(repo, pr) {
+    const rest = ['api', '-X', 'POST', `repos/${repo}/pulls`, '-f', `title=${pr.title}`, '-f', `head=${pr.head}`, '-f', `base=${pr.base}`, '-F', `body=@${pr.bodyFile}`, '--jq', '.html_url']
     const create = ['pr', 'create', '--repo', repo, '--base', pr.base, '--head', pr.head, '--title', pr.title, '--body-file', pr.bodyFile]
-    // Draft pull requests are not available on every GitHub plan.
-    return (pr.draft ? tryRun([...create, '--draft']) : undefined) ?? sh(create)
+    // Draft pull requests are not available on every GitHub plan. And if the REST interface refuses for a reason
+    // of its own, `gh pr create` is still tried, as before.
+    return (pr.draft ? tryRun([...rest, '-F', 'draft=true']) : undefined) || tryRun(rest) || sh(create)
   },
   editPullRequestBody(repo, pr, bodyFile) {
     sh(['pr', 'edit', pr, '--repo', repo, '--body-file', bodyFile])
@@ -299,7 +387,11 @@ const ghCli: GitHub = {
   labels: (repo) => (tryQuick(LABEL_NAMES(repo)) ?? '').split('\n'),
   createLabel: (repo, label) => tryQuick(['label', 'create', label, '--repo', repo]) !== undefined,
   createIssue(repo, issue) {
-    const url = withBody(issue.body, (file) => sh(['issue', 'create', '--repo', repo, '--title', issue.title, '--body-file', file, '--assignee', issue.assignee, ...issue.labels.flatMap((l) => ['--label', l])]))
+    const url = withBody(issue.body, (file) => {
+      const rest = ['api', '-X', 'POST', `repos/${repo}/issues`, '-f', `title=${issue.title}`, '-F', `body=@${file}`, '-f', `assignees[]=${issue.assignee}`, ...issue.labels.flatMap((l) => ['-f', `labels[]=${l}`]), '--jq', '.html_url']
+      // If the REST interface refuses for a reason of its own, `gh issue create` is still tried, as before.
+      return tryRun(rest) || sh(['issue', 'create', '--repo', repo, '--title', issue.title, '--body-file', file, '--assignee', issue.assignee, ...issue.labels.flatMap((l) => ['--label', l])])
+    })
       .split('\n').findLast((line) => /\/issues\/\d+/.test(line)) ?? ''
     const number = Number(/\/issues\/(\d+)/.exec(url)?.[1])
     if (!number) throw new Error(`GitHub created an issue in ${repo} but did not say which: ${url}`)
@@ -332,8 +424,9 @@ const ghCli: GitHub = {
     const data = (JSON.parse(raw) as { data: { repository: { issues: { nodes: GqlIssue[] }; pullRequests: { nodes: GqlPr[] } } } }).data.repository
     return { issues: data.issues.nodes, prs: data.pullRequests.nodes }
   },
-  pullRequestFrom: async (repo, branch) => (JSON.parse(await ask(['pr', 'list', '--repo', repo, '--head', branch, '--state', 'all', '--limit', '1', '--json', 'number,url,state,body'])) as ({ number: number; url: string; state: string; body: string } | null)[])[0] ?? null,
-  openPullRequestUrl: (repo, branch) => tryAsk(['pr', 'list', '--repo', repo, '--head', branch, '--state', 'open', '--json', 'url', '--jq', '.[0].url']),
+  pullRequestFrom: async (repo, branch) =>
+    (JSON.parse(await ask(['api', PULLS_FROM(repo, branch, 'all', 1), '--jq', '[.[] | {number, url: .html_url, state: (if .merged_at then "MERGED" else (.state | ascii_upcase) end), body: (.body // "")}]'])) as { number: number; url: string; state: string; body: string }[])[0] ?? null,
+  openPullRequestUrl: async (repo, branch) => (await tryAsk(['api', PULLS_FROM(repo, branch, 'open', 1), '--jq', '.[0].html_url // empty'])) || undefined,
   createPullRequestLater: (repo, pr) => tryAsk(['pr', 'create', '--repo', repo, '--base', pr.base, '--head', pr.head, '--title', pr.title, '--body', pr.body]),
   defaultBranch: (repo) => tryAsk(['repo', 'view', repo, '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name']),
   labelsLater: async (repo) => ((await tryAsk(LABEL_NAMES(repo))) ?? '').split('\n'),

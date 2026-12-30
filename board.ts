@@ -20,7 +20,7 @@ import { statusOf, type Facts, type Status } from './status.ts'
 import { docsWaiting, inspectFolder, jobFor, openDocsPr, setUp } from './onboard.ts'
 import { dailyStop, figures, pausedUntil, ticketFigures } from './cost.ts'
 import { designHold, featureDesigns, featureDir, featureReview, linkedTickets, versionsIn, DESIGN_FROM_THE_APP } from './studio.ts'
-import { github as gh, type GqlIssue, type GqlPr } from './github.ts'
+import { github as gh, setGitHubPatience, type GqlIssue, type GqlPr } from './github.ts'
 import type { SentImage } from './sessions.ts'
 import { answerFeatureDesign, onFeatureVersion, onUsed, onStudioVersion, closeGrill, editProposal, getGrill, grillImage, imageProblem, IMAGE_BYTES_MOST, IMAGES_MOST, listGrills, loadGrills, nameOf, onGrillChange, onDesignCall, designFromApp, openChat, proposeFromApp, publishProposal, renameGrill, replyGrill, startGrill, stopGrill } from './grill.ts'
 import { choreBlocking, chores, FROM_THE_APP, setChore } from './proposal.ts'
@@ -34,6 +34,8 @@ import { FIRST_LOOK_MS, sinceThen } from './catchup.ts'
 import { decide, freshMemory, MODES, type Memory, type Mode } from './watch.ts'
 
 const PORT = Number(process.env.KILN_BOARD_PORT ?? 4180)
+// The board answers people, so it waits for GitHub's request limit only briefly. The runner waits it out.
+setGitHubPatience(90_000)
 const run = promisify(execFile)
 
 // How long a finished feature stays on the board.
