@@ -1892,7 +1892,11 @@ function todoOf(t, f, history) {
     // Never tried by the team: the manager either left it with you, or has not looked at it yet.
     const kept = history.findLast?.((e) => e.kind === 'assigned')
     if (!last && !pr) return kept ? block(false, managerName + ' left this one with you', kept.detail ?? t.note) : block(true, 'Waiting for ' + managerName + ' to hand it out', 'It was labelled for a person when it was written. On the next run ' + managerName + ' decides whether a team member can do it, and it only stays with you if nobody can.')
-    return block(false, 'The team could not finish this. It needs you.', last?.detail ? inShortText(last.detail) : t.note,
+    // A draft opened for incomplete proof has no hand-back line: the reason is the proof's own, or the last verdict that was not a pass.
+    const proof = history.findLast?.((e) => e.kind === 'proof' && e.detail)
+    const stuck = history.findLast?.((e) => e.kind === 'staged' && e.verdict === 'changes' && e.detail)
+    const why = last?.detail ? inShortText(last.detail) : proof && (!last || proof.ts > last.ts) ? proof.detail + (pr ? ' The pull request has the details under "Unresolved".' : '') : stuck ? (stuck.role ?? 'The team') + ' still wanted changes: ' + inShortText(stuck.detail) : t.note
+    return block(false, 'The team could not finish this. It needs you.', why,
       pr && el('button', { class: 'do', type: 'button', onclick: () => tryAgain(t) }, 'Send it back to the team'), openPr && Object.assign(openPr, { className: 'do alt' }), show)
   }
   if (t.stage === 'stopped') return block(false, 'The run stopped partway', t.note ?? 'The logs below say how far it got.', el('button', { class: 'do', type: 'button', onclick: () => buildFirst(t) }, 'Start it again'))
