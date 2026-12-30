@@ -1,7 +1,7 @@
 // What the factory used, the two limits, and the plan's own limit read as a pause.
 
 import { expect, test } from 'bun:test'
-import { dailyStop, estimate, figures, pausedUntil, planLimit, ticketFigures, ticketStop } from '../cost.ts'
+import { dailyStop, estimate, figures, memberFigures, pausedUntil, planLimit, ticketFigures, ticketStop } from '../cost.ts'
 import type { FactoryEvent } from '../state.ts'
 
 const NOW = new Date(2026, 11, 18, 15, 0, 0)
@@ -70,4 +70,15 @@ test('a pause holds until its time, then is over', () => {
   const events: FactoryEvent[] = [{ ts: at(14), repo: 'app', kind: 'paused', issue: 1, until: at(18) }]
   expect(pausedUntil(events, NOW)).toBe(at(18))
   expect(pausedUntil(events, new Date(2026, 11, 18, 18, 0, 1))).toBeUndefined()
+})
+
+test('each member’s lifetime figures: developers by role, others by stage, the manager, the studio and the chats apart', () => {
+  const f = memberFigures([staged(1, 'build', 'Developer 1', 1), staged(2, 'build', 'Developer 2', 1), staged(1, 'build', 'Developer 1', 2), staged(1, 'review', 'Reviewer', 1), used('manager'), used('prepare'), used('design'), used('chat')], 'sonnet')
+  expect(f.byRole.get('Developer 1')!.sessions).toBe(2)
+  expect(f.byRole.get('Developer 2')!.sessions).toBe(1)
+  expect(f.byStage.get('review')!.sessions).toBe(1)
+  expect(f.manager.sessions).toBe(2)
+  expect(f.studio.sessions).toBe(1)
+  expect(f.chats.sessions).toBe(1)
+  expect(f.byRole.get('Developer 1')!.dollars).toBeCloseTo(2 * f.byRole.get('Developer 2')!.dollars)
 })

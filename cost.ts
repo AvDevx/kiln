@@ -105,6 +105,26 @@ export function figures(events: FactoryEvent[], model: string, now = new Date())
   return out
 }
 
+/**
+ * What each member of the team has used over everything in the log. A developer is found by role ("Developer 2"),
+ * the other roles by their stage. The manager's line is her own questions and the work she prepared ahead; the
+ * design studio and the chats on the board are lines of their own, for the board to give to whoever holds them.
+ */
+export function memberFigures(events: FactoryEvent[], model: string): { byRole: Map<string, Line>; byStage: Map<string, Line>; manager: Line; studio: Line; chats: Line } {
+  const out = { byRole: new Map<string, Line>(), byStage: new Map<string, Line>(), manager: blank(), studio: blank(), chats: blank() }
+  for (const e of events) {
+    const who = whoOf(e)
+    if (!who) continue
+    if (who === 'team') {
+      if (e.role) out.byRole.set(e.role, plus(out.byRole.get(e.role) ?? blank(), e, model))
+      if (e.stage) out.byStage.set(e.stage, plus(out.byStage.get(e.stage) ?? blank(), e, model))
+    } else if (who === 'design') out.studio = plus(out.studio, e, model)
+    else if (who === 'chat') out.chats = plus(out.chats, e, model)
+    else out.manager = plus(out.manager, e, model)
+  }
+  return out
+}
+
 /** What one ticket has used, in all: its stages, with each stage's line. */
 export function ticketFigures(events: FactoryEvent[], repo: string, issue: number, model: string): { all: Line; stages: { stage: string; role: string; round: number; line: Line }[] } {
   let all = blank()

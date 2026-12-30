@@ -18,7 +18,7 @@ import { faceSvg, tileOf } from './faces.ts'
 import { clearOldSteps, masked, designReview, eventsSize, isAlive, lastStep, readEvents, readSteps, record, saveDesignReview, saying, STATE_FILES, type FactoryEvent } from './state.ts'
 import { statusOf, type Facts, type Status } from './status.ts'
 import { docsWaiting, inspectFolder, jobFor, openDocsPr, setUp } from './onboard.ts'
-import { dailyStop, figures, pausedUntil, ticketFigures } from './cost.ts'
+import { dailyStop, figures, memberFigures, pausedUntil, ticketFigures } from './cost.ts'
 import { designHold, featureDesigns, featureDir, featureReview, linkedTickets, versionsIn, DESIGN_FROM_THE_APP } from './studio.ts'
 import { github as gh, setGitHubPatience, type GqlIssue, type GqlPr } from './github.ts'
 import type { SentImage } from './sessions.ts'
@@ -371,6 +371,8 @@ interface Member {
   seat: number
   doing?: string
   ticket?: { number: number; title?: string; url?: string }
+  /** What their sessions have used over everything in the log: the estimate at list price, and the tokens. */
+  cost?: { dollars: number; tokens: number; sessions: number }
   /** While working: the latest step, when the work began, and whether the agent has gone quiet or looks stuck. */
   step?: string
   since?: string
@@ -414,7 +416,17 @@ function roster(events: FactoryEvent[], features: Feature[], live = false): Memb
     else if (running) busy.set(managerTitle(), { doing: 'Running the line' })
     else if (live) busy.set(managerTitle(), { doing: 'Getting the run ready' })
   }
-  return crew().map((m) => ({ ...m, colour: tileOf(m.id, m.kind, m.seat), ...busy.get(m.role) }))
+  // Lifetime cost. The pipeline manager works in the Claude app, so nothing of hers is in the log. The manager also
+  // holds the chats on the board, and the designer the design studio.
+  const used = memberFigures(events, config.model)
+  const designer = (flow.find((f) => f.id === 'ui') ?? flow.find((f) => /design/i.test(f.role) && f.kind !== 'build'))?.id
+  const costOf = (m: Member): Member['cost'] => {
+    if (m.id === 'pipeline') return undefined
+    const lines = m.id === 'manager' ? [used.manager, used.chats] : m.kind === 'build' ? [used.byRole.get(m.role)] : [used.byStage.get(m.id), m.id === designer ? used.studio : undefined]
+    const sum = lines.reduce((a, l) => (l ? { dollars: a.dollars + l.dollars, tokens: a.tokens + l.tokens, sessions: a.sessions + l.sessions } : a), { dollars: 0, tokens: 0, sessions: 0 })
+    return { ...sum, dollars: Math.round(sum.dollars * 100) / 100 }
+  }
+  return crew().map((m) => ({ ...m, colour: tileOf(m.id, m.kind, m.seat), ...busy.get(m.role), ...(costOf(m) ? { cost: costOf(m) } : {}) }))
 }
 
 // ---------------------------------------------------------------------------

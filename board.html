@@ -222,6 +222,8 @@
   .mate.busy .quest { box-shadow: inset 0 0 0 2px var(--go); }
   .mate .nums { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
   .mate .nums span { padding: 6px 8px 5px; border-radius: 8px; background: #1c2936; font-size: 11px; color: #8fa3b5; }
+  .mate .cost { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 8px; background: #1c2936; font-size: 11px; color: #8fa3b5; }
+  .mate .cost b { font: 700 16px/1 var(--sign); color: #fff; font-variant-numeric: tabular-nums; }
   .mate .nums b { display: block; font: 700 20px/1 var(--sign); color: #fff; padding-top: 2px; font-variant-numeric: tabular-nums; }
   .mate .edit { margin-top: auto; display: block; text-align: center; padding: 8px 10px 6px; border-radius: 9px; border: 2px solid #0a1016; background: var(--paint); color: var(--paint-ink); font: 700 17px/1 var(--sign); box-shadow: 0 3px 0 #0a1016; }
   @media (prefers-reduced-motion: reduce) { .mate, .mate.busy .face img, .mate.busy .state::before { animation: none; transition: none; } }
@@ -1042,6 +1044,8 @@ function renderPages(state) {
         el('span', { class: 'quest' }, el('small', {}, s.away ? 'Standing quest' : m.doing ? 'Current quest' : 'No quest'),
           s.away ? 'Grills features with you and runs this board from the Claude app.' : m.doing ?? 'Waiting for the next ticket.', m.ticket?.title && el('em', {}, m.ticket.title)),
         el('span', { class: 'nums' }, s.nums.map(([big, label]) => el('span', {}, el('b', {}, big), label))),
+        m.cost && el('span', { class: 'cost', title: 'An estimate at list price over everything in the log, not a bill. ' + m.cost.tokens.toLocaleString('en-US') + ' tokens in ' + m.cost.sessions + (m.cost.sessions === 1 ? ' session.' : ' sessions.') },
+          el('span', {}, 'Lifetime cost'), el('b', {}, '$' + m.cost.dollars.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))),
         s.rate && el('span', { class: 'xp' }, el('span', {}, el('span', {}, s.rate[0]), el('span', {}, s.rate[1] + ' of ' + s.rate[2])),
           el('span', { class: 'bar rate' }, el('i', { style: 'width:' + (100 * s.rate[1]) / s.rate[2] + '%' }))),
         el('span', { class: 'edit', 'aria-hidden': 'true' }, s.away ? 'How to reach her' : m.id === 'manager' ? 'Edit rules' : 'Edit prompt'))))
