@@ -510,3 +510,47 @@ test('Claude’s own limit is a pause with the time it lifts: not a failure, and
   expect(factory.agents().runs.some((r) => r.branch === 'agent/issue-2')).toBe(false)
   expect(run.output).toContain("leave #2: Claude's own limit was reached")
 })
+
+test('work that passed but got no pull request is opened by the next run, and nothing is built again', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: everyonePasses() })
+  const githubFile = join(factory.dir, 'github.json')
+  writeFileSync(githubFile, JSON.stringify({ ...factory.github(), refusePullRequests: 1 }))
+
+  const first = factory.run()
+
+  expect(first.code).toBe(1)
+  expect(factory.repo().pulls).toHaveLength(0)
+  expect(factory.pushedBranches()).toContain('agent/issue-1')
+  expect(factory.events().filter((e) => e.issue === 1).at(-1)).toMatchObject({ kind: 'failed' })
+  const sessions = factory.agents().runs.length
+
+  const second = factory.run()
+
+  expect(second.output).toContain('opening it now, building nothing again')
+  expect(second.code).toBe(0)
+  const { pulls } = factory.repo()
+  expect(pulls).toHaveLength(1)
+  expect(pulls[0]).toMatchObject({ head: 'agent/issue-1', base: BASE, draft: false, state: 'open' })
+  expect(pulls[0]!.body).toContain('Closes #1')
+  expect(factory.events().filter((e) => e.issue === 1).at(-1)).toMatchObject({ kind: 'pr', detail: pulls[0]!.url })
+  expect(factory.agents().runs.length).toBe(sessions)
+
+  // And once it is open, a third run leaves the ticket alone.
+  expect(factory.run().output).not.toContain('opening it now')
+  expect(factory.repo().pulls).toHaveLength(1)
+})
+
+test('a note about unopened work is not used once the branch has moved on from what the team passed', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: everyonePasses() })
+  writeFileSync(join(factory.dir, 'github.json'), JSON.stringify({ ...factory.github(), refusePullRequests: 1 }))
+  factory.run()
+  // Somebody commits on the branch after the team passed it.
+  const git = (...a: string[]) => execFileSync('git', a, { cwd: factory!.repoPath, stdio: 'pipe' })
+  git('update-ref', 'refs/heads/agent/issue-1', `${execFileSync('git', ['commit-tree', 'agent/issue-1^{tree}', '-p', 'agent/issue-1', '-m', 'by hand'], { cwd: factory.repoPath, encoding: 'utf8' }).trim()}`)
+
+  const run = factory.run()
+
+  expect(run.output).not.toContain('opening it now')
+  expect(run.output).toContain('already exists and has work on it')
+  expect(factory.repo().pulls).toHaveLength(0)
+})

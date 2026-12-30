@@ -41,6 +41,8 @@ export interface FakeGitHubState {
   repos: Record<string, { issues: FakeIssue[]; pulls: FakePull[] }>
   /** Every change that was asked for, in order, in a few words. */
   writes: string[]
+  /** How many more times opening a pull request is refused for the request limit. */
+  refusePullRequests?: number
 }
 
 const missing = (name: string) => (): never => {
@@ -160,6 +162,11 @@ export function fakeGitHub(file: string): GitHub {
     createPullRequest(repo, pr) {
       const all = repoOf(repo)
       if (!all) throw new Error(`The stand-in GitHub has no repo ${repo}`)
+      if (state.refusePullRequests) {
+        state.refusePullRequests--
+        changed(`refused a pull request for ${pr.head}: the request limit`)
+        throw new Error('Command failed: gh pr create\nGraphQL: API rate limit already exceeded for user ID 1.')
+      }
       if (pullsFrom(repo, pr.head, 'open').length) throw new Error(`a pull request for branch "${pr.head}" into branch "${pr.base}" already exists`)
       // Issues and pull requests share one run of numbers, as on GitHub.
       const number = Math.max(0, ...all.issues.map((i) => i.number), ...all.pulls.map((p) => p.number)) + 1

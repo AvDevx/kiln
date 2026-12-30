@@ -204,6 +204,56 @@ function rest(repo: RepoConfig, branch: string, resting: boolean): void {
   if (note) keep(repo, branch, { ...note, resting })
 }
 
+// A ticket whose work passed and was pushed, but whose pull request GitHub did not open, keeps here everything
+// the pull request needs. The next run for that ticket opens it from this, and builds nothing again.
+interface Unshipped {
+  base: string
+  /** The commit the team passed. The note is good only while the branch, here and on GitHub, is still at it. */
+  sha: string
+  title: string
+  body: string
+  /** Why it is not ready to merge, when it is not. It is then opened as a draft and handed to a person. */
+  unresolved?: string
+  teamLine: string
+  sendBacks: number
+  at: string
+}
+const unshippedFile = (repoKey: string, issue: number) => join(KILN_HOME, 'state', 'unshipped', repoKey, `${issue}.json`)
+/** What is waiting to be opened as a pull request for this ticket, if the branch is still as the team left it. */
+function unshipped(repoKey: string, repo: RepoConfig, issue: number): Unshipped | undefined {
+  let note: Unshipped
+  try {
+    note = JSON.parse(readFileSync(unshippedFile(repoKey, issue), 'utf8')) as Unshipped
+  } catch {
+    return undefined
+  }
+  const branch = branchFor(issue)
+  const here = tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path)
+  const there = tryRun('git', ['ls-remote', '--exit-code', '--heads', 'origin', branch], repo.path)?.split(/\s/)[0]
+  return here === note.sha && there === note.sha ? note : undefined
+}
+
+/** Open the pull request for work the team has passed, and tell the ticket and the tracker. The note is kept until it is open. */
+function ship(repoKey: string, repo: RepoConfig, issue: Issue, note: Unshipped): string {
+  const branch = branchFor(issue.number)
+  mkdirSync(dirname(unshippedFile(repoKey, issue.number)), { recursive: true })
+  writeFileSync(unshippedFile(repoKey, issue.number), JSON.stringify(note))
+  const bodyFile = join(tmpdir(), `kiln-pr-${process.pid}-${issue.number}.md`)
+  writeFileSync(bodyFile, note.body)
+  // An earlier try may have opened it and failed just after: never open a second one.
+  const url = gh.openPullRequests(repo.github, branch)[0]?.url ?? gh.createPullRequest(repo.github, { base: note.base, head: branch, title: note.title, bodyFile, draft: Boolean(note.unresolved) })
+  record({ repo: repoKey, kind: 'pr', issue: issue.number, role: 'Manager', detail: url })
+  rmSync(unshippedFile(repoKey, issue.number), { force: true })
+  rmSync(bodyFile, { force: true })
+  if (note.unresolved) {
+    gh.swapLabel(repo.github, issue.number, READY_LABEL, HANDBACK_LABEL)
+    track(issue.card, 'comment', [`The Kiln team opened a pull request for GitHub ticket #${issue.number} "${issue.title}" that is NOT ready to merge: ${url}`, note.unresolved.split('\n')[0]!, `The ticket was moved to ${HANDBACK_LABEL} and needs a person.`])
+    return `${url} (not ready: needs a person)`
+  }
+  track(issue.card, 'comment', [`Pull request opened for GitHub ticket #${issue.number} "${issue.title}": ${url}`, `Team: ${note.teamLine}. Sent back ${note.sendBacks} time(s).`, 'It was built and checked by agents and has not been checked by a person.', `It is waiting for a person to review and merge it into ${repo.baseBranch}.`])
+  return url
+}
+
 /** The manager's plan for a ticket, made ahead of the click. Good only while the ticket reads the same. */
 const planFile = (repoKey: string, issue: number) => join(KILN_HOME, 'state', 'plans', repoKey, `${issue}.json`)
 const ticketMark = (title: string, body: string) => createHash('sha1').update(`${title}\n${body}`).digest('hex')
@@ -475,6 +525,8 @@ function skipReason(repo: RepoConfig, me: string, issue: ApiIssue, body: string,
 
   const branch = branchFor(issue.number)
   if (tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path) !== undefined) {
+    // Passed and pushed, and only the pull request is missing: the run opens it.
+    if (key && unshipped(key, repo, issue.number)) return undefined
     if (!isLeftover(repo, branch, from)) return `local branch ${branch} already exists and has work on it`
     // Prepared ahead, or waiting on a design answer: the empty branch is there on purpose.
     if (kept(repo, branch)?.resting) return undefined
@@ -842,6 +894,12 @@ interface Again {
 }
 
 async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agentEnv: Record<string, string>, worker: number, again?: Again): Promise<string> {
+  const toOpen = again ? undefined : unshipped(repoKey, repo, issue.number)
+  if (toOpen) {
+    console.log(`  [#${issue.number}] the team passed this on an earlier run and GitHub did not open its pull request: opening it now, building nothing again`)
+    record({ repo: repoKey, kind: 'shipping', issue: issue.number, role: 'Manager' })
+    return ship(repoKey, repo, issue, toOpen)
+  }
   const branch = branchFor(issue.number)
   const on = ahead.get(issue.number)
   const baseRef = on?.stackOn ? `origin/${on.stackOn.branch}` : `origin/${baseOf(repo, issue.body)}`
@@ -1287,16 +1345,16 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     track(issue.card, 'comment', [`The Kiln team tried GitHub ticket #${issue.number} "${issue.title}" again and passed it: ${again.pr.url}`, 'It was built and checked by agents and has not been checked by a person.'])
     return `${again.pr.url} (second try: passed)`
   }
-  // Draft pull requests are not available on every GitHub plan.
-  const url = gh.createPullRequest(repo.github, { base: on?.stackOn?.branch ?? baseOf(repo, issue.body), head: branch, title: issue.title, bodyFile, draft: Boolean(unresolved) })
-  record({ repo: repoKey, kind: 'pr', issue: issue.number, role: 'Manager', detail: url })
-  if (unresolved) {
-    gh.swapLabel(repo.github, issue.number, READY_LABEL, HANDBACK_LABEL)
-    track(issue.card, 'comment', [`The Kiln team opened a pull request for GitHub ticket #${issue.number} "${issue.title}" that is NOT ready to merge: ${url}`, unresolved.split('\n')[0]!, `The ticket was moved to ${HANDBACK_LABEL} and needs a person.`])
-    return `${url} (not ready: needs a person)`
-  }
-  track(issue.card, 'comment', [`Pull request opened for GitHub ticket #${issue.number} "${issue.title}": ${url}`, `Team: ${teamLine}. Sent back ${sendBacks.length} time(s).`, 'It was built and checked by agents and has not been checked by a person.', `It is waiting for a person to review and merge it into ${repo.baseBranch}.`])
-  return url
+  return ship(repoKey, repo, issue, {
+    base: on?.stackOn?.branch ?? baseOf(repo, issue.body),
+    sha: sh('git', ['rev-parse', '--verify', `refs/heads/${branch}`], repo.path),
+    title: issue.title,
+    body,
+    ...(unresolved ? { unresolved } : {}),
+    teamLine,
+    sendBacks: sendBacks.length,
+    at: new Date().toISOString()
+  })
 }
 
 // ---------------------------------------------------------------------------
