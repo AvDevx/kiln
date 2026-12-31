@@ -30,6 +30,12 @@ A stretch of time in which a ticket or a run makes no progress and the reason is
 
 Where a ticket or an agent stands, as a state and a reason. The states are working, waiting, stopped and done.
 
+## Stop
+
+A ticket that has come to rest and waits for the person. It has a kind (the work, something not checked, the environment, a decision, the factory itself, a limit, a design, a report, a pull request to review), who stopped it, the reason in one sentence, and the one thing to do next. Worked out from the ticket's events, so the board, the manager's reminders and the pipeline manager all say the same thing.
+
+_Avoid_: "needs you" with no reason.
+
 ## Quiet
 
 An agent that has taken no step for a short time. A warning, not a failure.

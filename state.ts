@@ -38,6 +38,9 @@ export type EventKind =
   | 'fallback' // something failed and the factory carried on another way; detail is what failed, did is what it did instead
   | 'action' // a person, the manager or the pipeline manager did something on the board; detail says what
   | 'skipped' // a run looked at a ticket and left it; detail is why
+  | 'health' // a check fails on a repo's base branch, before any ticket's change; detail says which
+  | 'closed' // the runner closed a ticket that needed nothing more: a check that found nothing
+  | 'resumed' // a run carried on from the commits an earlier run left on the ticket's branch
 
 export interface FactoryEvent {
   ts: string
@@ -55,6 +58,8 @@ export interface FactoryEvent {
   act?: boolean
   /** For 'failed' and 'fallback': the error in full. */
   error?: string
+  /** For 'planned': which try of the ticket this is. 1 the first time. */
+  try?: number
   /** For 'paused': when the plan's limit lifts. */
   until?: string
   /** For 'staged' and 'used': the model that ran, when it is known. */
