@@ -18,6 +18,8 @@ import { faceSvg, tileOf } from './faces.ts'
 import { clearOldSteps, masked, designReview, eventsSize, isAlive, lastStep, readEvents, readSteps, record, saveDesignReview, saying, STATE_FILES, type FactoryEvent } from './state.ts'
 import { statusOf, type Facts, type Status } from './status.ts'
 import { noteOf, stopOf, waitLine, type Stop } from './stop.ts'
+import { GROUP_TITLES, inboxOf, type InboxItem } from './inbox.ts'
+import { readHealth } from './health.ts'
 import { docsWaiting, inspectFolder, jobFor, openDocsPr, setUp } from './onboard.ts'
 import { dailyStop, figures, memberFigures, pausedUntil, ticketFigures } from './cost.ts'
 import { featureReviews, findingText, type FeatureReview } from './whole.ts'
@@ -208,6 +210,19 @@ function whyHere(all: FactoryEvent[]): string[] {
   return out
 }
 
+/**
+ * A ticket that rests with the person says why, from the one rule in stop.ts. The fixed sentences written where its
+ * stage was set stand only where the log has nothing to go on.
+ */
+function giveStop(ticket: Ticket, mine: FactoryEvent[]): void {
+  if (ticket.stop || (ticket.stage !== 'needs-you' && ticket.stage !== 'stopped' && ticket.stage !== 'pr-open')) return
+  const stop = stopOf(mine)
+  // What GitHub shows wins over the log: a pull request that is open and not a draft is one to review.
+  if (!stop || (ticket.stage === 'pr-open' && stop.kind !== 'review')) return
+  ticket.stop = stop
+  if (ticket.stage !== 'pr-open') ticket.note = noteOf(stop)
+}
+
 function ticketOf(repo: RepoConfig, issue: GqlIssue, pr: GqlPr | undefined, event: FactoryEvent | undefined, plan: FactoryEvent | undefined, me: string, all: FactoryEvent[] = []): Ticket {
   const labels = issue.labels.nodes.map((l) => l.name)
   const ticket: Ticket = { number: issue.number, title: issue.title, url: issue.url, stage: 'queued' }
@@ -263,14 +278,7 @@ function ticketOf(repo: RepoConfig, issue: GqlIssue, pr: GqlPr | undefined, even
   }
   // A ticket that rests with the person says why, from the one rule in stop.ts. The fixed sentences above stand
   // only where the log has nothing to go on.
-  if (ticket.stage === 'needs-you' || ticket.stage === 'stopped' || ticket.stage === 'pr-open') {
-    const stop = stopOf(all)
-    // What GitHub shows wins over the log: a pull request that is open and not a draft is one to review.
-    if (stop && !(ticket.stage === 'pr-open' && stop.kind !== 'review')) {
-      ticket.stop = stop
-      if (ticket.stage !== 'pr-open') ticket.note = noteOf(stop)
-    }
-  }
+  giveStop(ticket, all)
   return ticket
 }
 
@@ -946,6 +954,8 @@ function forget(): void {
 
 /** Records the older parts of the board do not know. They read the log without them. */
 const LIVE_ONLY = new Set(['run', 'ran', 'wait', 'waited', 'quiet', 'stuck', 'fallback', 'action', 'skipped'])
+/** What a ticket's own page leaves out of its history: the start of each stage and the runner's own waits. Everything that decided something stays. */
+const NOT_HISTORY = new Set(['stage', 'shipping', 'run', 'ran', 'wait', 'waited', 'quiet', 'used'])
 /** Left out of the log the managers read: lines that only say time passed or tokens were used. Actions and fallbacks stay in. */
 const LOG_NOISE = new Set(['wait', 'waited', 'quiet', 'used'])
 /** Kinds that mean a run has the ticket in hand. */
@@ -1164,6 +1174,26 @@ function nextSteps(features: Feature[], running: number): NextStep[] {
   return [{ text: 'Nothing is in progress and nothing is waiting for you. Start a new feature when you have one.', act: 'newfeature', label: 'New feature' }]
 }
 
+/** Everything that waits for the person, from what the board has just read. */
+function inboxNow(features: Feature[], all: FactoryEvent[]): InboxItem[] {
+  const tickets = features.flatMap((f) => f.tickets.map((t) => ({ repo: t.repo ?? f.repo, github: repos[t.repo ?? f.repo]?.github ?? '', number: t.number, title: t.title, stage: t.stage, stop: t.stop, pr: t.pr && !t.pr.merged ? { number: t.pr.number, url: t.pr.url } : undefined, waits: t.waits, stuck: t.status?.stuck, since: t.status?.since })))
+  const grills = listGrills().flatMap((g) => {
+    if (g.status === 'done' || g.about || g.status === 'working') return []
+    const asks = g.turns.at(-1)?.questions?.length ?? 0
+    const state = g.status === 'failed' ? ('failed' as const) : asks ? ('questions' as const) : g.proposal && !g.published ? ('proposal' as const) : undefined
+    return state ? [{ id: g.id, title: nameOf(g), state, since: g.updated, ...(g.error ? { error: g.error } : {}) }] : []
+  })
+  const designs = featureDesigns().filter((d) => d.review.state === 'waiting').map((d) => ({ id: d.id, title: d.review.title, since: d.review.at, screens: linkedTickets(d.id).filter((l) => l.screen).map((l) => l.number) }))
+  const health = Object.keys(repos).flatMap((key) => readHealth(key) ?? [])
+  const reviews = features.flatMap((f) => {
+    if (f.review?.verdict !== 'gaps' || f.tickets.every((t) => t.stage === 'merged' || t.stage === 'closed')) return []
+    const first = f.review.findings.find((x) => x.issue !== undefined && x.repo) ?? f.review.tickets[0]
+    const at = first && 'issue' in first && first.issue !== undefined ? { repo: first.repo!, number: first.issue } : f.review.tickets[0]
+    return at ? [{ id: f.review.id, title: f.title, at: f.review.at, findings: f.review.findings.length, repo: at.repo, issue: at.number }] : []
+  })
+  return inboxOf({ tickets, grills, designs, reviews, chores: chores().filter((c) => !c.done), held: heldOpen().map((h) => ({ id: h.id, says: h.says, at: h.at })), health, hold: holdNow(all) || undefined, needs: remembered().needs })
+}
+
 async function snapshot(): Promise<string> {
   // The picture is kept for a second, so several pages asking at once cost one reading. A new event drops it.
   if (cache && (Date.now() - cache.at < 1_000 || Date.now() < quietUntil)) return cache.body
@@ -1266,6 +1296,8 @@ async function snapshot(): Promise<string> {
     if (f) f.review = { id: r.id, title: r.title, at: r.at, verdict: r.verdict, summary: r.summary, tickets: r.tickets, findings: r.findings.map((x) => ({ ...x, say: findingText(x) })) }
   }
   features.sort((a, b) => b.updated.localeCompare(a.updated))
+  // A ticket's stage can be set after it was first read (a design that waits, a blocker that was built): it still says why it stopped.
+  for (const f of features) for (const t of f.tickets) giveStop(t, events.filter((e) => e.repo === (t.repo ?? f.repo) && e.issue === t.number))
   const busyNow = features.flatMap((f) => f.tickets).filter((t) => ['starting', 'working', 'waiting', 'shipping'].includes(t.stage)).length
   giveStatuses(all, features)
   const team = roster(events, features, runsNow().length > 0)
@@ -1275,7 +1307,8 @@ async function snapshot(): Promise<string> {
     const used = ticketFigures(all, t.repo ?? f.repo, t.number, config.model).all
     if (used.sessions) t.used = { tokens: used.tokens, dollars: Math.round(used.dollars * 100) / 100 }
   }
-  const body = JSON.stringify({ usage: { ...figures(all, config.model), limits: config.limits ?? {}, hold: holdNow(all), paused: pausedUntil(all) }, manager: managerNow(all), held: heldOpen(), happening: happening(all, team), lastEvent: all.length, next: nextSteps(features, busyNow), runsNow: runsNow(), ticketsPerRun: config.team.ticketsPerRun, generatedAt: new Date().toISOString(), me, forYou: chores(), queue: queued().map((q) => ({ id: q.id, what: q.what, at: q.at })), repos: Object.keys(repos), features, team, managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
+  const inbox = inboxNow(features, all)
+  const body = JSON.stringify({ inbox, inboxGroups: GROUP_TITLES, usage: { ...figures(all, config.model), limits: config.limits ?? {}, hold: holdNow(all), paused: pausedUntil(all) }, manager: managerNow(all), held: heldOpen(), happening: happening(all, team), lastEvent: all.length, next: nextSteps(features, busyNow), runsNow: runsNow(), ticketsPerRun: config.team.ticketsPerRun, generatedAt: new Date().toISOString(), me, forYou: chores(), queue: queued().map((q) => ({ id: q.id, what: q.what, at: q.at })), repos: Object.keys(repos), features, team, managerTitle: managerTitle(), runs: runs(events), flow: flow.map((f) => ({ id: f.id, station: f.station, role: f.role, kind: f.kind, optional: Boolean(f.optional) })), stations: STATIONS, method: pack.title, errors })
   // Turned away for asking too often: keep what was last read on screen and leave GitHub alone for a minute.
   if (errors.some((e) => /limiting requests/.test(e))) {
     quietUntil = Date.now() + 60_000
@@ -1512,11 +1545,13 @@ const stageOf = (role: string) => flow.find((f) => f.role.toLowerCase() === role
 /** What her tools reach: the same actions the page has, done in her name. */
 const pipelineBoard: Board = {
   async overview() {
-    const state = JSON.parse(await snapshot()) as { features: Feature[]; forYou?: unknown }
+    const state = JSON.parse(await snapshot()) as { features: Feature[]; forYou?: unknown; inbox: InboxItem[] }
     return {
       runs: runsNow().map((r) => ({ pid: r.pid, what: r.what, since: r.at })),
       queue: queued().map((q) => ({ id: q.id, what: q.what, since: q.at })),
-      waitsForYou: state.forYou,
+      // Everything that waits for the user, grouped by what they have to do, the oldest first, each with why.
+      waitsForYou: state.inbox.map((i) => ({ todo: GROUP_TITLES[i.group], what: i.title, why: i.why, since: i.since || undefined, repo: i.repo, issue: i.issue, mergeOrder: i.order, timesStopped: i.times })),
+      onlyYouCanDo: state.forYou,
       // Every pull request of a feature read together. Findings go back to the team only when the user says so.
       featureReviews: state.features.filter((f) => f.review).map((f) => ({ feature: f.title, at: f.review!.at, verdict: f.review!.verdict, summary: f.review!.summary, findings: f.review!.findings.map((x) => ({ repo: x.repo, issue: x.issue, title: x.title, what: x.what, whatTheUserLoses: x.lost })) })),
       tickets: state.features.flatMap((f) => f.tickets.map((t) => ({ repo: t.repo ?? f.repo, issue: t.number, title: t.title, feature: f.title, card: f.card, stage: t.stage, with: t.role, at: t.label, status: t.status, prepared: t.prepared, pr: t.pr?.number, design: t.designReview?.state, stop: t.stop, note: t.note })))
@@ -1629,7 +1664,7 @@ const desk: Desk = {
   async catchUp(keep) {
     const now = new Date().toISOString()
     const since = lastTold() ?? new Date(Date.now() - FIRST_LOOK_MS).toISOString()
-    const board = (await pipelineBoard.overview()) as { waitsForYou?: unknown[]; tickets: { repo: string; issue: number; title: string; stage: string; at?: string; note?: string; design?: string; pr?: number }[] }
+    const board = (await pipelineBoard.overview()) as { onlyYouCanDo?: unknown[]; tickets: { repo: string; issue: number; title: string; stage: string; at?: string; note?: string; design?: string; pr?: number }[] }
     const at = (hash: string) => `http://localhost:${PORT}/#${hash}`
     const grills = listGrills()
     const waits = {
@@ -1642,7 +1677,7 @@ const desk: Desk = {
       ],
       pullRequestsToReview: board.tickets.filter((t) => t.stage === 'pr-open' && t.pr).map((t) => ({ repo: t.repo, issue: t.issue, title: t.title, pullRequest: t.pr })),
       handedBack: board.tickets.filter((t) => t.stage === 'needs-you').map((t) => ({ repo: t.repo, issue: t.issue, title: t.title, why: t.note ?? t.at })),
-      onlyYouCanDo: board.waitsForYou ?? []
+      onlyYouCanDo: board.onlyYouCanDo ?? []
     }
     const happened = sinceThen(readEvents(), since)
     if (keep) record({ repo: '*', kind: 'action', by: 'pipeline', detail: 'looked at the board on a schedule' })
@@ -1891,7 +1926,7 @@ createServer(async (req, res) => {
       const repo = repos[key]
       if (!own(req) || !repo || !Number.isInteger(number) || number < 1) return void res.writeHead(404, { 'content-type': 'application/json' }).end('{"error":"No such ticket."}')
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-      res.end(JSON.stringify({ pr: await prText(repo.github, number), history: readEvents().filter((e) => e.repo === key && e.issue === number && e.kind !== 'stage' && e.kind !== 'shipping' && !LIVE_ONLY.has(e.kind)).map((e) => ({ ts: e.ts, kind: e.kind, role: e.role, round: e.round, verdict: e.verdict, why: e.why, detail: e.detail, ms: e.ms, ...(e.proof ? { proof: e.proof } : {}), ...(e.points ? { points: e.points } : {}) })), used: ticketFigures(readEvents(), key, number, config.model) }))
+      res.end(JSON.stringify({ pr: await prText(repo.github, number), history: readEvents().filter((e) => e.repo === key && e.issue === number && !NOT_HISTORY.has(e.kind)).map((e) => ({ ts: e.ts, kind: e.kind, by: e.by, log: e.log, try: e.try, did: e.did, unasked: e.unasked, role: e.role, round: e.round, verdict: e.verdict, why: e.why, detail: e.detail, ms: e.ms, ...(e.proof ? { proof: e.proof } : {}), ...(e.points ? { points: e.points } : {}) })), used: ticketFigures(readEvents(), key, number, config.model) }))
     } else if (url.pathname === '/api/sendback' && req.method === 'GET') {
       // What the team would be given if this ticket were sent back now: what was left open, and each comment on its pull request.
       const key = url.searchParams.get('repo') ?? ''
@@ -2176,6 +2211,18 @@ createServer(async (req, res) => {
         out = q && dequeue(q.id) ? { removed: true } : { error: 'That is not in the queue any more.' }
         if (q && 'removed' in out) record({ repo: q.repo || '*', kind: 'action', by: 'person', detail: `took a run out of the queue (${q.what})` })
         forget()
+      } else if (body.restart === true) {
+        // The agent on a ticket has taken no step for a long time: stop the run it is in and start the ticket again.
+        const [repo, issue] = [String(body.repo ?? ''), Number(body.issue)]
+        const pid = readEvents().findLast((e) => e.repo === repo && e.issue === issue && e.kind === 'stage')?.pid
+        const going = runsNow().find((r) => r.pid === pid)
+        if (!repos[repo] || !Number.isInteger(issue)) out = { error: 'Name the ticket to restart.' }
+        else {
+          if (going) stopRun(going.pid)
+          record({ repo, kind: 'action', by: 'person', issue, detail: `restarted the agent on #${issue}${going ? '' : ': its run had already ended'}` })
+          out = startRun({ repo, issue, retry: true })
+          forget()
+        }
       } else out = startRun(body)
       res.writeHead('error' in out ? 400 : 200, { 'content-type': 'application/json' })
       res.end(JSON.stringify(out))

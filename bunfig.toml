@@ -1,0 +1,3 @@
+[test]
+# Names a throwaway home before any test file loads, so no test can touch the real state folder.
+preload = ["./test/harness/safe-home.ts"]

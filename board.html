@@ -369,6 +369,33 @@
   .next li .do { all: unset; cursor: pointer; flex: none; font: 700 12.5px var(--body); padding: 6px 11px; border-radius: 5px; white-space: nowrap; color: #e9eff5; box-shadow: inset 0 0 0 1.5px #8fa3b5; }
   .next li .do.first { background: var(--paint); color: var(--paint-ink); box-shadow: none; }
   .next li .do:hover { filter: brightness(1.15); text-decoration: none; } .next li .do:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  /* Everything that waits for you, grouped by what you have to do. No row is cut. */
+  .next .inbox { grid-column: 1 / -1; margin: 10px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 4px 28px; align-items: start; }
+  .next .inbox section { min-width: 0; }
+  .next .inbox h3 { margin: 10px 0 2px; font: 700 12px var(--body); letter-spacing: .06em; text-transform: uppercase; color: var(--paint); display: flex; gap: 8px; align-items: baseline; }
+  .next .inbox h3 span { font-weight: 600; color: #a9bac9; letter-spacing: 0; text-transform: none; }
+  .next .inbox ol { display: block; margin: 0; }
+  .next .inbox li { align-items: flex-start; padding: 8px 0; }
+  .next .inbox .n { padding-top: 2px; }
+  .next .inbox .t { white-space: normal; overflow: visible; }
+  .next .inbox .t b { display: block; font-weight: 600; color: #fff; overflow-wrap: anywhere; }
+  .next .inbox .t .ib-why { display: block; margin-top: 2px; font-size: 13px; line-height: 1.4; color: #c5d2de; overflow-wrap: anywhere; }
+  .next .inbox .t .meta { display: block; margin-top: 3px; font-size: 12px; color: #a9bac9; }
+  .next .inbox .t .meta .again { color: var(--paint); font-weight: 600; }
+  .next .idle { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; margin: 8px 0 0; font-size: 13.5px; color: #dbe4ec; }
+  .next .idle .do { all: unset; cursor: pointer; flex: none; font: 700 12.5px var(--body); padding: 6px 11px; border-radius: 5px; color: #e9eff5; box-shadow: inset 0 0 0 1.5px #8fa3b5; }
+  /* Why a ticket stopped: the kind, who stopped it, the reason and what to do next. */
+  .stopbox { margin: 18px 0 0; padding: 14px 18px; border-radius: 6px; background: #223242; border-left: 5px solid var(--paint); }
+  .stopbox[data-kind="environment"], .stopbox[data-kind="kiln"], .stopbox[data-kind="limit"] { border-left-color: #ff8a65; }
+  .stopbox .kind { margin: 0; font: 700 12px var(--body); letter-spacing: .06em; text-transform: uppercase; color: var(--paint); }
+  .stopbox .reason { margin: 4px 0 0; font-size: 17px; line-height: 1.4; font-weight: 600; color: #fff; max-width: 80ch; overflow-wrap: anywhere; }
+  .stopbox dl { display: flex; flex-wrap: wrap; gap: 6px 26px; margin: 10px 0 0; }
+  .stopbox dt { font-size: 12px; color: #a9bac9; } .stopbox dd { margin: 1px 0 0; font-size: 14px; font-weight: 600; color: #e9eff5; }
+  .stopbox dd.again { color: var(--paint); }
+  .stopbox .nextdo { margin: 10px 0 0; font-size: 14.5px; line-height: 1.45; color: #dbe4ec; max-width: 80ch; }
+  .stopbox details { margin-top: 8px; font-size: 13.5px; color: #c5d2de; } .stopbox details div { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 6px; }
+  .facts dd .because { display: block; font-size: 12.5px; font-weight: 400; color: #c5d2de; max-width: 46ch; }
+  .tk-log .by { font-weight: 400; color: #a9bac9; font-size: 12.5px; }
   @media (max-width: 700px) { .next { grid-template-columns: auto minmax(0, 1fr); } .next .fold-list { grid-column: 1 / -1; justify-self: start; margin-top: 8px; } }
   .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
   .controls .going { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-right: 8px; color: #a9bac9; font-size: 13px; }
@@ -1639,7 +1666,7 @@ const WHEN = (ts) => new Date(ts).toLocaleString([], { day: 'numeric', month: 's
 const VERDICTS = { pass: 'passed it', changes: 'asked for changes', unchecked: 'passed it, with part not checked', none: 'gave no verdict', done: 'finished', blocked: 'could not finish' }
 function decisionOf(e) {
   const who = e.role === 'Manager' ? managerName : (e.role ?? 'The team')
-  if (e.kind === 'planned') return [who + ' planned the work', [e.detail, e.why].filter(Boolean).join(' ')]
+  if (e.kind === 'planned') return [who + ' planned the work' + (e.try > 1 ? ', try ' + e.try : ''), [e.detail, e.why].filter(Boolean).join(' ')]
   if (e.kind === 'staged') return [who + (e.round > 1 ? ' (round ' + e.round + ') ' : ' ') + (VERDICTS[e.verdict] ?? e.verdict ?? 'finished') + (e.ms ? ', after ' + span(e.ms) : ''), e.why ?? '']
   if (e.kind === 'pr') return ['Pull request opened', '']
   if (e.kind === 'assigned') return [who + (e.verdict === 'team' ? ' gave this to the team' : ' left this with you'), e.detail ?? '']
@@ -1650,6 +1677,16 @@ function decisionOf(e) {
   if (e.kind === 'failed') return ['The run failed', e.detail ?? '']
   if (e.kind === 'points') return ['What came of what you sent back', e.detail ?? '']
   if (e.kind === 'feature-review') return [who + ' read the whole feature together', e.detail ?? '']
+  // What was done about the ticket between the stages: by you, the manager, the pipeline manager or the runner itself.
+  const actor = e.by === 'person' ? 'You' : e.by === 'manager' ? managerName : e.by === 'pipeline' ? 'The pipeline manager' : 'The runner'
+  if (e.kind === 'action') return [actor + (e.unasked ? ', unasked' : ''), e.detail ?? '']
+  if (e.kind === 'fallback') return ['The runner did something else instead', [e.detail, e.did].filter(Boolean).join(' ')]
+  if (e.kind === 'skipped') return ['Skipped by the runner', e.detail ?? '']
+  if (e.kind === 'stuck') return [who + ' looked stuck', e.detail ?? '']
+  if (e.kind === 'resumed') return ['Carried on from an earlier run', e.detail ?? '']
+  if (e.kind === 'proof') return [e.proof?.missing?.length ? 'The proof is not complete' : 'The proof is complete', e.proof?.missing?.join(' ') ?? '']
+  if (e.kind === 'paused') return ['Paused for a limit', e.detail ?? '']
+  if (e.kind === 'closed') return ['Checked and closed', e.detail ?? '']
   return [e.kind, e.detail ?? '']
 }
 // ---- The design studio: the designer's chat on the left, the design on the right ----
@@ -1909,6 +1946,24 @@ function viewer(repo, t, kind = 'shots') {
   show(Math.min(pos[kind], shots.length - 1))
   return box
 }
+const STOP_KINDS = { work: 'The work is not finished', unchecked: 'Part of it could not be checked', environment: 'The machine or the repo, not the work', decision: 'A decision that is yours', kiln: 'Kiln itself failed', limit: 'A limit was reached', design: 'A design to approve', report: 'A report to read', review: 'Yours to review' }
+/** Why this ticket stopped: the kind of stop, who stopped it, the reason, how often, and what to do next. */
+function stopBox(t, repo) {
+  const s = t.stop
+  if (!s || !['needs-you', 'stopped'].includes(t.stage)) return null
+  const item = (label, value, cls) => el('div', {}, el('dt', {}, label), el('dd', cls ? { class: cls } : {}, value))
+  return el('div', { class: 'stopbox', 'data-kind': s.kind, role: 'status' },
+    el('p', { class: 'kind' }, 'Why it stopped: ' + (STOP_KINDS[s.kind] ?? s.kind)),
+    el('p', { class: 'reason' }, s.reason),
+    el('dl', {},
+      item('Stopped by', s.by === 'Manager' ? managerName : s.by),
+      s.round > 1 && item('Round', String(s.round)),
+      item('Since', WHEN(s.since) + (AGO(s.since) ? ' (' + AGO(s.since) + ' ago)' : '')),
+      s.times > 1 && item('For this reason', s.times + ' times in a row', 'again')),
+    el('p', { class: 'nextdo' }, el('b', {}, 'What to do: '), s.next.text),
+    s.detail && s.detail.trim() !== s.reason.trim() && el('details', {}, el('summary', {}, 'All of what was said'), el('div', {}, s.detail)),
+    s.log && el('p', { style: 'margin:8px 0 0' }, el('button', { class: 'link', type: 'button', onclick: () => showLog(s.log, '#' + t.number + ' where it stopped') }, 'Read the log of where it stopped')))
+}
 /** The one thing this ticket needs from you now, with the button that does it. */
 function todoOf(t, f, history) {
   const pr = t.pr
@@ -1918,6 +1973,9 @@ function todoOf(t, f, history) {
   const block = (quiet, lead, more, ...buttons) => el('div', { class: 'todo' + (quiet ? ' quiet' : '') }, el('p', { class: 'lead' }, lead), more && el('p', { class: 'more' }, more), buttons.some(Boolean) && el('div', { class: 'row' }, ...buttons))
   const built = (w) => f.tickets.find((x) => w.endsWith('#' + x.number) && x.pr)
   const under = (t.waits ?? []).map(built).filter(Boolean)
+  // An agent that has taken no step for a long time: the one thing to do is restart it.
+  if (t.status?.stuck) return block(false, 'The agent looks stuck', (t.status.reason ?? 'No step for a long time.') + ' Restarting stops the run it is in and starts this ticket again.',
+    el('button', { class: 'do', type: 'button', onclick: () => restartAgent(t) }, 'Restart the agent'), openPr && Object.assign(openPr, { className: 'do alt' }))
   if (t.stage === 'pr-open') return block(false, 'Yours to review and merge',
     [under.length ? 'It is built on ' + under.map((x) => 'PR #' + x.pr.number).join(' and ') + ', so review that first.' : '', CHECKS[pr?.checks] ? 'Its ' + CHECKS[pr.checks] + '.' : '', t.shots ? '' : t.showable ? 'Nobody has photographed it yet.' : ''].filter(Boolean).join(' '),
     openPr, copy, pr && el('button', { class: 'do alt', type: 'button', onclick: () => tryAgain(t) }, 'Send back to the team'), show)
@@ -1956,12 +2014,13 @@ function todoOf(t, f, history) {
       clash.map((p) => 'Point ' + p.n + ', from ' + p.from + ': "' + inShortText(p.text) + '" Against the ticket: ' + inShortText((p.answer === 'conflict' ? p.say : p.checkSay) ?? p.say ?? p.checkSay ?? 'the team did not say where.')).join(' ') + ' Nothing was built for ' + (clash.length === 1 ? 'it' : 'them') + ', either way. Change the ticket or withdraw the point, then send it back.',
       el('a', { class: 'do', href: t.url, target: '_blank', rel: 'noopener' }, 'Open the ticket on GitHub'), pr && el('button', { class: 'do alt', type: 'button', onclick: () => tryAgain(t) }, 'Send it back to the team'), openPr && Object.assign(openPr, { className: 'do alt' }))
     const why = last?.detail ? inShortText(last.detail) : proof && (!last || proof.ts > last.ts) ? proof.detail + (pr ? ' The pull request has the details under "Unresolved".' : '') : stuck ? (stuck.role ?? 'The team') + ' still wanted changes: ' + inShortText(stuck.detail) : t.note
-    return block(false, 'The team could not finish this. It needs you.', why,
+    // The box above says why it stopped. This says what can be pressed.
+    return block(false, t.stop ? 'What you can do' : 'The team could not finish this. It needs you.', t.stop ? '' : why,
       pr && el('button', { class: 'do', type: 'button', onclick: () => tryAgain(t) }, 'Send it back to the team'), openPr && Object.assign(openPr, { className: 'do alt' }), show)
   }
-  if (t.stage === 'stopped') return block(false, 'The run stopped partway', t.note ?? 'The logs below say how far it got.', el('button', { class: 'do', type: 'button', onclick: () => buildFirst(t) }, 'Start it again'))
+  if (t.stage === 'stopped') return block(false, 'The run stopped partway', t.stop ? t.stop.next.text : (t.note ?? 'The logs below say how far it got.'), el('button', { class: 'do', type: 'button', onclick: () => buildFirst(t) }, 'Start it again'))
   if (t.stage === 'queued') return block(false, 'Ready to build', t.note, el('button', { class: 'do', type: 'button', onclick: () => buildFirst(t) }, 'Build this now'))
-  if (RUNNING.includes(t.stage)) return block(true, t.role ? 'With ' + t.role + (t.round > 1 ? ', round ' + t.round : '') + ' now' : 'The team is on it', 'Nothing for you to do until it reaches your review.', openPr && Object.assign(openPr, { className: 'do alt' }))
+  if (RUNNING.includes(t.stage)) return block(true, t.role ? 'With ' + t.role + (t.round > 1 ? ', round ' + t.round : '') + ' now' : 'The team is on it', (t.status?.quiet ? t.status.reason + ' ' : '') + 'Nothing for you to do until it reaches your review.', openPr && Object.assign(openPr, { className: 'do alt' }))
   if (t.stage === 'merged') return block(true, 'Shipped', 'Merged' + (pr?.merged ? ' on ' + WHEN(pr.merged) : '') + '.', openPr && Object.assign(openPr, { className: 'do alt' }), show)
   if (t.stage === 'blocked') return block(true, 'Waiting', t.note ?? (t.waits?.length ? 'Waits on ' + t.waits.join(', ') + '.' : ''))
   return block(true, (STAGES[t.stage] ?? [t.stage])[0], t.note, openPr && Object.assign(openPr, { className: 'do alt' }))
@@ -2033,8 +2092,11 @@ function renderTicket() {
       fact('PR', t.pr ? [link(t.pr.url, '#' + t.pr.number), ' ', copyButton(t.pr.url, 'PR #' + t.pr.number)] : 'None yet'),
       fact('Radar', f.card ?? 'None'),
       t.pr?.checks && fact('Checks', ((c) => c[0].toUpperCase() + c.slice(1))((CHECKS[t.pr.checks] ?? t.pr.checks.toLowerCase()).replace('checks ', ''))),
-      fact('Now', el('span', { class: 'stamp ' + tone }, t.stage === 'working' && t.label ? t.label : name))),
+      fact('Now', [el('span', { class: 'stamp ' + tone }, t.stage === 'working' && t.label ? t.label : name),
+        // Why it is where it is, and for how long.
+        t.status?.reason && el('span', { class: 'because' }, (t.stop && ['needs-you', 'stopped'].includes(t.stage) ? STOP_KINDS[t.stop.kind] ?? t.status.reason : t.status.reason).replace(/[.\s]+$/, '') + (AGO(t.status.since) ? ', for ' + AGO(t.status.since) : ''))])),
     el('h1', {}, t.title),
+    stopBox(t, repo),
     todoOf(t, f, history),
     ...must.map((p) => {
       const long = p.text.length > 600
@@ -2061,6 +2123,8 @@ function renderTicket() {
 
     proofPart(part, history.findLast((e) => e.kind === 'proof')),
     pointsPart(part, history.findLast((e) => e.kind === 'points')),
+    // Every earlier time it was sent back, newest first, so no round's answers are lost.
+    ...history.filter((e) => e.kind === 'points' && e.points?.length).slice(0, -1).reverse().map((e) => el('details', { class: 'tk-part' }, el('summary', {}, 'An earlier send-back, from the run that ended on ' + WHEN(e.ts)), pointsPart((_, ...kids) => el('div', {}, ...kids.filter(Boolean)), e))),
     reviewPart(part, f, t, repo),
     usedPart(part, ticketMore?.used, lastState?.usage?.limits.ticket),
 
@@ -2088,7 +2152,7 @@ function renderTicket() {
     part('Step by step', ...(stepsPart(t, repo) || [])),
     part('How the team got here',
       t.plan && el('p', {}, el('strong', {}, managerName + "'s plan: "), t.plan),
-      history.length > 0 && el('ol', { class: 'tk-log' }, history.map((e) => { const [what, why] = decisionOf(e); return el('li', {}, el('time', {}, WHEN(e.ts)), el('div', {}, el('strong', {}, what), why && (why.length > 320 ? el('details', {}, el('summary', {}, why.slice(0, 160).replace(/\s+\S*$/, '') + '… (read all)'), el('div', { class: 'md' }, markdown(why))) : el('p', {}, inline(why))))) })),
+      history.length > 0 && el('ol', { class: 'tk-log' }, history.map((e) => { const [what, why] = decisionOf(e); return el('li', {}, el('time', {}, WHEN(e.ts)), el('div', {}, el('strong', {}, what), e.log && [' ', el('button', { class: 'link', type: 'button', onclick: () => showLog(e.log, '#' + t.number + ' ' + what.toLowerCase()) }, 'log')], why && (why.length > 320 ? el('details', {}, el('summary', {}, why.slice(0, 160).replace(/\s+\S*$/, '') + '… (read all)'), el('div', { class: 'md' }, markdown(why))) : el('p', {}, inline(why))))) })),
       !t.plan && !history.length && el('p', { class: 'note' }, !ticketMore ? 'Loading…' : ticketMore.failed ? COULD_NOT_READ : 'The team has not started on this ticket on this machine.'),
       (t.plan || history.length > 0) && ticketMore?.failed && el('p', { class: 'note' }, COULD_NOT_READ)),
 
@@ -2199,38 +2263,63 @@ function renderHeld(state) {
   }))
 }
 
+/** How long ago, in a few words: "12 min", "5 h", "3 days". */
+const AGO = (ts) => { const m = Math.round((Date.now() - new Date(ts)) / 60000); return !ts || !(m >= 0) ? '' : m < 60 ? Math.max(1, m) + ' min' : m < 48 * 60 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' days' }
+/** The one button of a row in the list of what waits for you. */
+function inboxButton(i, first) {
+  const cls = 'do' + (first ? ' first' : '')
+  const press = (onclick) => el('button', { type: 'button', class: cls, onclick }, i.action)
+  if (i.id.startsWith('chore:')) return press(async () => { if (!confirm('Done? The tickets that waited for this can be built from the next run.')) return; const [ok, out] = await send('/api/chore', { id: i.id.slice(6), done: true }); if (!ok) alert(out.error); refresh() })
+  if (i.id.startsWith('stuck:')) return press(() => restartAgent({ repo: i.repo, number: i.issue }))
+  if (i.id.startsWith('held:')) return press(() => $('heldbox').scrollIntoView({ behavior: 'smooth', block: 'center' }))
+  return el('a', { class: cls, href: i.href }, i.action)
+}
+async function restartAgent(t) {
+  if (!confirm('Restart the agent on #' + t.number + ' in ' + t.repo + '? The run it is in is stopped and the ticket is started again.')) return
+  const [ok, out] = await send('/api/run', { restart: true, repo: t.repo, issue: t.number })
+  if (!ok) alert(out.error)
+  refresh()
+}
 function renderNext(steps, state) {
   renderHeld(state)
   renderManager(state)
   renderUsage(state)
   const [now] = steps ?? []
-  if (!now) return $('next').replaceChildren()
+  const items = state.inbox ?? []
+  if (!now && !items.length) return $('next').replaceChildren()
   const tickets = state.features.flatMap((f) => f.tickets)
-  // Everything that waits on the person: the manager's steps, then the other pull requests open for review.
-  const named = new Set((steps ?? []).map((st) => st.href))
-  const rows = (steps ?? []).filter((st) => st.label).concat(tickets.filter((t) => t.stage === 'pr-open' && t.pr && !named.has(t.pr.url)).sort((a, b) => a.pr.number - b.pr.number)
-    .map((t) => ({ text: 'Review and merge PR #' + t.pr.number + ', "' + t.title + '".', href: t.pr.url, label: 'Open PR #' + t.pr.number })))
   const busy = tickets.filter((t) => RUNNING.includes(t.stage)).length
   const fresh = tickets.filter((t) => t.pr?.merged && Date.now() - new Date(t.pr.merged) < 86_400_000).length
-  const report = !now.label ? now.text : [
-    rows.length === 1 ? 'One thing is waiting on you.' : rows.length + ' things are waiting on you.',
-    'First: ' + now.text,
+  // Something the person could start, which is not a thing that waits for them: ready tickets with nothing running.
+  const idle = (steps ?? []).find((st) => st.act)
+  const report = !items.length ? now.text : [
+    items.length === 1 ? 'One thing is waiting on you.' : items.length + ' things are waiting on you.',
+    'First: ' + items[0].title + '. ' + items[0].why,
     busy ? 'The team is working on ' + busy + ' ticket' + (busy === 1 ? '' : 's') + '.' : 'Nothing is running.',
     fresh ? fresh + ' pull request' + (fresh === 1 ? ' was' : 's were') + ' merged in the last day.' : ''
   ].filter(Boolean).join(' ')
   const open = localStorage.getItem('kiln.reportList') !== 'closed'
-  const button = (st, first) => st.chore
-    ? el('button', { type: 'button', class: 'do' + (first ? ' first' : ''), onclick: async () => { if (!confirm('Done? The tickets that waited for this can be built from the next run.')) return; const [ok, out] = await send('/api/chore', { id: st.chore, done: true }); if (!ok) alert(out.error); refresh() } }, st.label)
-    : st.act
-    ? el('button', { type: 'button', class: 'do' + (first ? ' first' : ''), onclick: () => $(st.act).click() }, st.label)
-    : el('a', { class: 'do' + (first ? ' first' : ''), href: st.href, ...(st.href.startsWith('#') ? {} : { target: '_blank', rel: 'noopener' }) }, st.label)
+  const manyRepos = state.repos.length > 1
+  const row = (i, first) => el('li', {},
+    el('span', { class: 'n', 'aria-hidden': 'true' }, i.order ? String(i.order) : ''),
+    el('span', { class: 't' },
+      el('b', {}, i.title),
+      el('span', { class: 'ib-why' }, i.why),
+      el('span', { class: 'meta' }, [manyRepos && i.repo, AGO(i.since) && 'waiting ' + AGO(i.since)].filter(Boolean).join(' · '),
+        i.times > 1 && el('span', { class: 'again' }, ' · stopped ' + i.times + ' times for this'))),
+    inboxButton(i, first))
+  const groups = Object.entries(state.inboxGroups ?? {}).map(([id, title]) => {
+    const mine = items.filter((i) => i.group === id)
+    return mine.length > 0 && el('section', {}, el('h3', {}, title, el('span', {}, String(mine.length))), el('ol', {}, mine.map((i) => row(i, i === items[0]))))
+  }).filter(Boolean)
   $('next').replaceChildren(...[
     el('img', { src: '/api/face?style=notionists&i=' + managerFace + '&awake=1', alt: '' }),
     el('div', {}, el('p', { class: 'from' }, managerName + "'s report"), el('p', { class: 'now' }, report)),
-    rows.length > 0 && el('button', { type: 'button', class: 'fold-list', 'aria-expanded': String(open), onclick: () => { localStorage.setItem('kiln.reportList', open ? 'closed' : 'open'); renderNext(steps, state) } }, open ? 'Hide the list' : 'Show the ' + rows.length + ' for you'),
-    // The list stays short: the first six, and a line for the rest, which are all on the board below.
-    open && rows.length > 0 && el('ol', {}, rows.slice(0, MOST).map((st, i) => el('li', {}, el('span', { class: 'n', 'aria-hidden': 'true' }, String(i + 1)), el('span', { class: 't', title: st.text }, st.text), button(st, i === 0)))),
-    open && rows.length > MOST && el('p', { class: 'rest' }, 'And ' + (rows.length - MOST) + ' more, in the same order. Each has a You tag on its card below.')
+    items.length > 0 ? el('button', { type: 'button', class: 'fold-list', 'aria-expanded': String(open), onclick: () => { localStorage.setItem('kiln.reportList', open ? 'closed' : 'open'); renderNext(steps, state) } }, open ? 'Hide the list' : 'Show the ' + items.length + ' for you')
+      : now.act ? el('button', { type: 'button', class: 'fold-list', onclick: () => $(now.act).click() }, now.label) : null,
+    // Every one of them, grouped by what you have to do, the oldest first. Nothing is cut.
+    open && items.length > 0 && el('div', { class: 'inbox' }, groups),
+    items.length > 0 && idle && el('p', { class: 'idle' }, el('span', {}, idle.text), el('button', { type: 'button', class: 'do', onclick: () => $(idle.act).click() }, idle.label))
   ].filter(Boolean))
 }
 
