@@ -17,13 +17,14 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
-import { HERE, live, type RepoConfig } from './config.ts'
+import { live, type RepoConfig } from './config.ts'
+import { KILN_HOME } from './home.ts'
 
 const LOGIN_KEYS = ['KILN_LIVE_USER', 'KILN_LIVE_PASSWORD']
 
 /** The sign-in for the tester, from .env. Never printed, never written anywhere else. */
 export function liveLogin(): Record<string, string> | undefined {
-  const file = join(HERE, '.env')
+  const file = join(KILN_HOME, '.env')
   const env: Record<string, string> = {}
   if (existsSync(file)) {
     for (const line of readFileSync(file, 'utf8').split('\n')) {
@@ -40,7 +41,7 @@ export function liveLogin(): Record<string, string> | undefined {
  * Returns a refusal, or undefined when done. Other lines of .env are left as they are.
  */
 export function saveLogin(user: string, password: string): string | undefined {
-  const file = join(HERE, '.env')
+  const file = join(KILN_HOME, '.env')
   if (/[\r\n]/.test(user + password)) return 'A sign-in cannot contain a line break.'
   const old = liveLogin()
   const next: Record<string, string> = user ? { KILN_LIVE_USER: user, KILN_LIVE_PASSWORD: password || old?.KILN_LIVE_PASSWORD || '' } : {}
@@ -259,7 +260,7 @@ export function borrow(wants: Want[]): Promise<{ lines: string[]; release: () =>
  * too; a file left by a process that has died does not count.
  */
 export async function holdAddress(url: string): Promise<() => void> {
-  const dir = join(HERE, 'state', 'locks')
+  const dir = join(KILN_HOME, 'state', 'locks')
   mkdirSync(dir, { recursive: true })
   const file = join(dir, `${url.replace(/[^a-z0-9]+/gi, '-')}.lock`)
   const mine = `${process.pid}:${Math.random().toString(36).slice(2)}`

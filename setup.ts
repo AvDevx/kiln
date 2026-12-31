@@ -9,9 +9,12 @@
 // It never writes credentials. Those you fill in yourself.
 
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { github as gh } from './github.ts'
 import { allRepos, tracker, config, flow, flowProblems, HERE, pack, packDir, packSkills, pluginDir, repos, skillFile, unplaced } from './config.ts'
+import { KILN_HOME } from './home.ts'
 
 const FIX = process.argv.includes('--fix')
 let failed = 0
@@ -55,11 +58,11 @@ if (existsSync(join(HERE, 'node_modules', '@ai-hero', 'sandcastle'))) ok('Kiln d
 else bad('Kiln dependencies', `Run: cd ${HERE} && bun install`, () => tryRun('bun', ['install'], HERE) !== undefined)
 
 head('Logins')
-const me = tryRun('gh', ['api', 'user', '--jq', '.login'])
+const me = gh.loginOrUndefined()
 if (me) ok(`GitHub, as ${me}`)
 else bad('GitHub login', 'Run: gh auth login')
 
-const envFile = join(HERE, '.env')
+const envFile = join(KILN_HOME, '.env')
 const hasKey = existsSync(envFile) && /^(CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY)=\S+/m.test(readFileSync(envFile, 'utf8'))
 if (hasKey) ok('agent credential in .env')
 else {
@@ -84,7 +87,7 @@ if (pluginDir()) {
 }
 const broken = flowProblems(flow, packDir)
 if (broken.length === 0) ok(`flow: ${flow.map((s) => s.station + (s.optional ? '?' : '')).join(' -> ')}`)
-else for (const b of broken) bad('flow', `${b}\nFix it in ${join(HERE, 'kiln.config.json')}`)
+else for (const b of broken) bad('flow', `${b}\nFix it in ${join(KILN_HOME, 'kiln.config.json')}`)
 
 head('Tracker (optional)')
 const chosen = tracker()
@@ -95,8 +98,36 @@ else {
   else bad(`${chosen.name} connector`, `"${chosen.connector}" is not connected on your Claude account. Connect it (claude.ai > Settings > Connectors) and check with: claude mcp list\nOr choose another tracker, or none, on the board's Settings page. Without it the factory still builds, but cannot update ${chosen.name} cards.`)
 }
 
+// The pipeline manager works from the Claude app. Two things put her there: her skill, so "/ava" is understood in
+// any conversation, and the connector, so that conversation can reach the board. Both point back at this folder.
+head(`The Claude app: ${config.names?.pipeline?.[0] ?? 'the pipeline manager'}`)
+const skillFrom = join(HERE, 'skills', 'ava')
+const skillAt = join(homedir(), '.claude', 'skills', 'ava')
+const linked = () => {
+  try {
+    return realpathSync(skillAt) === realpathSync(skillFrom)
+  } catch {
+    return false
+  }
+}
+if (linked()) ok('the ava skill: type /ava in the Claude app')
+else if (existsSync(skillAt)) bad('the ava skill', `${skillAt} exists and is not Kiln's. Move it away, then run this again.`)
+else
+  bad('the ava skill', `Run: ln -s ${skillFrom} ${skillAt}`, () => {
+    mkdirSync(join(homedir(), '.claude', 'skills'), { recursive: true })
+    symlinkSync(skillFrom, skillAt)
+    return linked()
+  })
+const bun = tryRun('sh', ['-c', 'command -v bun']) ?? 'bun'
+// The connector must find the same config and board as this run did.
+const carried = (['KILN_HOME', 'KILN_BOARD_PORT'] as const).flatMap((k) => (process.env[k] ? ['-e', `${k}=${process.env[k]}`] : []))
+const addConnector = ['mcp', 'add', '--scope', 'user', 'kiln', ...carried, '--', bun, join(HERE, 'ava.ts')]
+const connected = () => (tryRun('claude', ['mcp', 'get', 'kiln']) ?? '').includes(join(HERE, 'ava.ts'))
+if (connected()) ok('the kiln connector: the Claude app can reach the board')
+else bad('the kiln connector', `Run: claude ${addConnector.join(' ')}\nThen start a new conversation in the Claude app.`, () => tryRun('claude', addConnector) !== undefined && connected())
+
 head('Repos')
-const localFile = join(HERE, 'kiln.local.json')
+const localFile = join(KILN_HOME, 'kiln.local.json')
 if (unplaced.length) {
   bad(`incomplete repos: ${unplaced.join(', ')}`, `Each repo needs at least "github" (owner/name) and "path" (its checkout on this machine) in ${localFile}. See kiln.local.example.json.`)
 }
@@ -123,10 +154,10 @@ for (const [key, repo] of Object.entries(repos)) {
     ok(`${key}: browser testing on${hasPlaywright ? '' : ' (the repo has no Playwright yet; the first ticket that needs a browser adds it)'}`)
   }
   if (me) {
-    const have = (tryRun('gh', ['label', 'list', '--repo', repo.github, '--limit', '200', '--json', 'name', '--jq', '.[].name']) ?? '').split('\n')
+    const have = gh.labels(repo.github)
     for (const label of Object.values(config.labels)) {
       if (have.includes(label)) ok(`${key}: label ${label}`)
-      else bad(`${key}: label ${label}`, `Run: gh label create ${label} --repo ${repo.github}`, () => tryRun('gh', ['label', 'create', label, '--repo', repo.github]) !== undefined)
+      else bad(`${key}: label ${label}`, `Run: gh label create ${label} --repo ${repo.github}`, () => gh.createLabel(repo.github, label))
     }
   }
   // Agents work from the base branch, so that is where the docs must be.

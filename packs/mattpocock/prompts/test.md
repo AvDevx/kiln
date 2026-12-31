@@ -75,7 +75,7 @@ Run the full set and record the result:
 
 {{BROWSER}}
 
-**The design, if there is one.** If the environment variable `KILN_DESIGN` is set, the folder it names holds the UI designer's drawing of this ticket, one picture per frame (`.png`). Look at them before you check the screen. Where what was built differs from the drawing in a way a person would notice (layout, wording, a missing state), say so in your findings; a difference the designer's note allows is not a finding. Change nothing in that folder.
+**The design, if there is one.** If the environment variable `KILN_DESIGN` is set, the folder it names holds the UI designer's design of this ticket: the clickable design as numbered pages (`v1.html`, `v2.html`: the highest number is the one the person approved, and it decides where it differs from the pictures), and, when the designer photographed it, one picture per frame (`.png`). When your notes say one design covers the whole feature, check only the part this ticket builds. Look at them before you check the screen. Where what was built differs from the drawing in a way a person would notice (layout, wording, a missing state), say so in your findings; a difference the designer's note allows is not a finding. Change nothing in that folder.
 
 **Pictures of what you saw.** When you check a screen in the browser, save a screenshot of each acceptance criterion at the moment you see it met, or see it fail. Save them as PNG files in the folder in the environment variable `KILN_SHOTS`, named in the order to look at them (`01-short-name.png`), from a window about 1440 wide. The person who reviews this work sees them on the ticket's card. A picture must show the real app running this branch: never draw or edit one, and never let a password, a token or the sign-in account appear in one. If the replies behind a picture were stubbed, say so in its caption. If you took any, add this block to your reply, one line per picture:
 
@@ -97,6 +97,8 @@ Do not push, open a pull request, or comment on the issue.
 - `pass`: every acceptance criterion has executed evidence and the checks show no failure that this change caused.
 - `changes`: any criterion fails, an edge the ticket implies is broken, or a check fails because of this change. Use it only when there is something the developer can fix.
 - `unchecked`: nothing you ran failed, but one or more criteria could not be run here at all, for example they need a real device or a service you cannot reach. The work goes on to a person with your list. Do not use it for something you could have run and did not.
+
+A criterion that only asks for the repo's own check commands to pass ("`npm run lint` and `npm test` pass") is marked by the runner, which runs those commands itself on this branch and, where one fails, on the base branch too. Give that criterion no result line; say what you saw in your note.
 
 A check can already be failing on the base branch, in code this ticket does not touch. That is not this ticket's failure. Show it: the failing files or lines are outside `git diff {{BASE_REF}}...HEAD`, and where you can, the same command on the base version of the file (`git show {{BASE_REF}}:<file>`) fails the same way. Check the developer's evidence for it yourself. If it holds, it does not count against the ticket, even where the ticket says the checks must pass: list it in your note under "Already failing on the base" so a person can deal with it apart from this ticket. If you cannot show it, treat the failure as this change's.
 
@@ -120,6 +122,16 @@ With `unchecked`, open your findings with the list of what a person must check, 
 **Checks:** each command and its result.
 </findings>
 
+After your findings, one more block, which the factory reads line by line to mark each criterion on the pull request. The ticket's acceptance criteria, numbered by the factory:
+
+{{CRITERIA}}
+
+One line for each, by its number: the result (`met`, `not met` or `not checked`), then how you checked it: the test and the command, or the picture. For `not checked`, say why you could not. A criterion you leave out is shown to the person as having no result, and the pull request is then not opened as ready.
+
+<criteria>
+1 | met | test/basket.test.ts "adds delivery", `bun test`
+2 | not checked | needs a real card reader
+</criteria>
 Then output:
 
 <promise>COMPLETE</promise>

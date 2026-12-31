@@ -12,6 +12,9 @@
     "ticketsPerRun": 3
   },
   "names": {
+    "pipeline": [
+      "Ava"
+    ],
     "manager": [
       "Natasha"
     ],
@@ -35,6 +38,7 @@
     ]
   },
   "titles": {
+    "pipeline": "Pipeline manager",
     "manager": "Assistant to the manager"
   },
   "flow": [
@@ -46,10 +50,11 @@
       "station": "Architecture",
       "about": "The architect works out how to build it",
       "empty": "Drawing board is clear",
-      "desk": 1,
+      "desk": 2,
       "optional": true,
       "useWhen": "the ticket touches several files or features, adds a new concept or data shape, or leaves real choices about how to build it",
       "skipWhen": "it is a contained change where the ticket already says what to change and where",
+      "critical": true,
       "prSections": {
         "note": "Architecture note"
       }
@@ -62,7 +67,7 @@
       "station": "UI design",
       "about": "The UI designer works out how it looks",
       "empty": "Sketchpad is clear",
-      "desk": 1,
+      "desk": 2,
       "optional": true,
       "useWhen": "the ticket adds or changes something a person sees or touches: a screen, a sheet, a form, a list, a state or the wording on it",
       "skipWhen": "nothing visible changes, or the ticket already gives the exact layout and wording",
@@ -90,7 +95,7 @@
       "station": "Code review",
       "about": "The reviewer reads the change",
       "empty": "Nothing to inspect",
-      "desk": 1,
+      "desk": 2,
       "prSections": {
         "findings": "Review",
         "merge-danger": "Merge Danger"
@@ -104,10 +109,11 @@
       "station": "Testing",
       "about": "The tester tries to break it",
       "empty": "Nothing on the rig",
-      "desk": 1,
+      "desk": 2,
       "optional": true,
       "useWhen": "the ticket changes behaviour a user or another part of the system depends on: logic, state, data, a flow",
       "skipWhen": "there is no behaviour to verify, such as wording, a constant, a comment or documentation",
+      "critical": true,
       "prSections": {
         "findings": "Evidence"
       }

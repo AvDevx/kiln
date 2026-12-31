@@ -7,16 +7,20 @@
     "feature": "tsx feature.ts",
     "board": "tsx board.ts",
     "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "practice": "bun test/harness/demo.ts",
     "setup": "tsx setup.ts"
   },
   "devDependencies": {
-    "@ai-hero/sandcastle": "^0.19.0",
+    "@ai-hero/sandcastle": "0.20.0",
     "@types/node": "^26.6.12",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.352",
     "@dicebear/core": "11.2.0",
-    "@dicebear/styles": "11.2.0"
+    "@dicebear/styles": "11.2.0",
+    "zod": "4.6.7"
   }
 }

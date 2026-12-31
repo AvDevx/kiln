@@ -170,7 +170,7 @@
 
   /* ---- The line: belt on top, stations hanging under it ---- */
   .scroller { overflow-x: auto; padding: 0 28px 40px; }
-  .line { min-width: calc(var(--stations, 8) * 230px); }
+  .line { min-width: calc(var(--stations, 8) * 300px); }
   .belt {
     height: 26px; border-radius: 13px; border: 2px solid var(--rivet); position: relative;
     background: repeating-linear-gradient(115deg, #2c3b4a 0 22px, #25323f 22px 44px);
@@ -222,6 +222,8 @@
   .mate.busy .quest { box-shadow: inset 0 0 0 2px var(--go); }
   .mate .nums { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
   .mate .nums span { padding: 6px 8px 5px; border-radius: 8px; background: #1c2936; font-size: 11px; color: #8fa3b5; }
+  .mate .cost { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 8px; background: #1c2936; font-size: 11px; color: #8fa3b5; }
+  .mate .cost b { font: 700 16px/1 var(--sign); color: #fff; font-variant-numeric: tabular-nums; }
   .mate .nums b { display: block; font: 700 20px/1 var(--sign); color: #fff; padding-top: 2px; font-variant-numeric: tabular-nums; }
   .mate .edit { margin-top: auto; display: block; text-align: center; padding: 8px 10px 6px; border-radius: 9px; border: 2px solid #0a1016; background: var(--paint); color: var(--paint-ink); font: 700 17px/1 var(--sign); box-shadow: 0 3px 0 #0a1016; }
   @media (prefers-reduced-motion: reduce) { .mate, .mate.busy .face img, .mate.busy .state::before { animation: none; transition: none; } }
@@ -233,6 +235,8 @@
   #rolebody { padding: 14px 16px; max-height: 68vh; overflow: auto; }
   #rolebody p { margin: 0 0 10px; font-size: 13px; color: #a9bac9; max-width: 78ch; }
   #rolebody label { display: block; margin: 12px 0 4px; font-weight: 600; font-size: 13px; }
+  #rolebody h3 { margin: 14px 0 4px; font-size: 13px; font-weight: 600; }
+  #rolebody ul { margin: 0 0 6px; padding-left: 18px; font-size: 13px; color: #a9bac9; max-width: 78ch; }
   #rolebody textarea { display: block; width: 100%; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--steel); background: #0a1016; color: #e3ecf4; resize: vertical;
     font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
   #rolebody textarea.prompt { height: 52vh; }
@@ -337,6 +341,21 @@
   .btn:focus-visible, .choice:focus-within, .ask textarea:focus-visible, .say textarea:focus-visible { outline: 2px solid var(--paint); outline-offset: 2px; }
   .next { margin: 0 28px 14px; padding: 12px 16px; background: var(--rivet); border: 1px solid var(--steel); border-radius: 10px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 14px; align-items: start; }
   .next:empty { display: none; }
+  .mgr { margin: 0 28px 14px; font-size: 13.5px; } .mgr:empty { display: none; }
+  .mgr-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+  .mgr-label { color: #a9bac9; }
+  .mgr-modes { display: inline-flex; border: 1px solid var(--steel); border-radius: 6px; overflow: hidden; }
+  .mgr-modes button { padding: 5px 11px; border: 0; border-right: 1px solid var(--steel); background: none; color: inherit; font: inherit; cursor: pointer; } .mgr-modes button:last-child { border-right: 0; }
+  .mgr-modes button[aria-checked="true"] { background: var(--paint); color: #1a1405; font-weight: 700; }
+  .mgr-modes button:focus-visible, .mgr-did:focus-visible { outline: 2px solid var(--paint); outline-offset: 2px; }
+  .mgr-limit input { width: 56px; padding: 3px 6px; border: 1px solid var(--steel); border-radius: 4px; background: #0e151c; color: inherit; font: inherit; }
+  .mgr-did { margin-left: auto; padding: 5px 11px; border: 1px solid var(--steel); border-radius: 6px; background: none; color: #9cc7ff; font: inherit; cursor: pointer; } .mgr-did:disabled { color: #6f8294; cursor: default; }
+  .mgr-what { margin: 6px 0 0; color: #8fa3b5; max-width: 110ch; }
+  .mgr-away { margin: 8px 0 0; padding: 8px 12px; border-left: 3px solid var(--paint); background: var(--rivet); color: #fff; }
+  .mgr-list { list-style: none; margin: 10px 0 0; padding: 0; border: 1px solid var(--steel); border-radius: 8px; max-height: 300px; overflow: auto; }
+  .mgr-list li { display: flex; gap: 12px; align-items: baseline; padding: 8px 12px; border-bottom: 1px solid var(--steel); } .mgr-list li:last-child { border-bottom: 0; }
+  .mgr-list li.new { background: #17212b; } .mgr-list li.you span { color: var(--paint); }
+  .mgr-list time { flex: none; color: #8fa3b5; font-size: 12.5px; } .mgr-list span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .mgr-list a { flex: none; color: #9cc7ff; }
   .next > img { width: 44px; height: 44px; border-radius: 50%; background: var(--paint); }
   .next .from { margin: 0; font-size: 12.5px; font-weight: 600; color: #a9bac9; }
   .next .now { margin: 2px 0 0; font-size: 15.5px; line-height: 1.45; color: #fff; max-width: 105ch; }
@@ -350,10 +369,49 @@
   .next li .do { all: unset; cursor: pointer; flex: none; font: 700 12.5px var(--body); padding: 6px 11px; border-radius: 5px; white-space: nowrap; color: #e9eff5; box-shadow: inset 0 0 0 1.5px #8fa3b5; }
   .next li .do.first { background: var(--paint); color: var(--paint-ink); box-shadow: none; }
   .next li .do:hover { filter: brightness(1.15); text-decoration: none; } .next li .do:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  /* Everything that waits for you, grouped by what you have to do. No row is cut. */
+  .next .inbox { grid-column: 1 / -1; margin: 10px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 4px 28px; align-items: start; }
+  .next .inbox section { min-width: 0; }
+  .next .inbox h3 { margin: 10px 0 2px; font: 700 12px var(--body); letter-spacing: .06em; text-transform: uppercase; color: var(--paint); display: flex; gap: 8px; align-items: baseline; }
+  .next .inbox h3 span { font-weight: 600; color: #a9bac9; letter-spacing: 0; text-transform: none; }
+  .next .inbox ol { display: block; margin: 0; }
+  .next .inbox li { align-items: flex-start; padding: 8px 0; }
+  .next .inbox .n { padding-top: 2px; }
+  .next .inbox .t { white-space: normal; overflow: visible; }
+  .next .inbox .t b { display: block; font-weight: 600; color: #fff; overflow-wrap: anywhere; }
+  .next .inbox .t .ib-why { display: block; margin-top: 2px; font-size: 13px; line-height: 1.4; color: #c5d2de; overflow-wrap: anywhere; }
+  .next .inbox .t .meta { display: block; margin-top: 3px; font-size: 12px; color: #a9bac9; }
+  .next .inbox .t .meta .again { color: var(--paint); font-weight: 600; }
+  .next .idle { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; margin: 8px 0 0; font-size: 13.5px; color: #dbe4ec; }
+  .next .idle .do { all: unset; cursor: pointer; flex: none; font: 700 12.5px var(--body); padding: 6px 11px; border-radius: 5px; color: #e9eff5; box-shadow: inset 0 0 0 1.5px #8fa3b5; }
+  /* Why a ticket stopped: the kind, who stopped it, the reason and what to do next. */
+  .stopbox { margin: 18px 0 0; padding: 14px 18px; border-radius: 6px; background: #223242; border-left: 5px solid var(--paint); }
+  .stopbox[data-kind="environment"], .stopbox[data-kind="kiln"], .stopbox[data-kind="limit"] { border-left-color: #ff8a65; }
+  .stopbox .kind { margin: 0; font: 700 12px var(--body); letter-spacing: .06em; text-transform: uppercase; color: var(--paint); }
+  .stopbox .reason { margin: 4px 0 0; font-size: 17px; line-height: 1.4; font-weight: 600; color: #fff; max-width: 80ch; overflow-wrap: anywhere; }
+  .stopbox dl { display: flex; flex-wrap: wrap; gap: 6px 26px; margin: 10px 0 0; }
+  .stopbox dt { font-size: 12px; color: #a9bac9; } .stopbox dd { margin: 1px 0 0; font-size: 14px; font-weight: 600; color: #e9eff5; }
+  .stopbox dd.again { color: var(--paint); }
+  .stopbox .nextdo { margin: 10px 0 0; font-size: 14.5px; line-height: 1.45; color: #dbe4ec; max-width: 80ch; }
+  .stopbox details { margin-top: 8px; font-size: 13.5px; color: #c5d2de; } .stopbox details div { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 6px; }
+  .facts dd .because { display: block; font-size: 12.5px; font-weight: 400; color: #c5d2de; max-width: 46ch; }
+  .tk-log .by { font-weight: 400; color: #a9bac9; font-size: 12.5px; }
   @media (max-width: 700px) { .next { grid-template-columns: auto minmax(0, 1fr); } .next .fold-list { grid-column: 1 / -1; justify-self: start; margin-top: 8px; } }
   .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
   .controls .going { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-right: 8px; color: #a9bac9; font-size: 13px; }
-  .going .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--off); }
+  /* The top bar stays on one line whenever it can: what is running is cut short with "…" (the whole of it shows on
+     hover) before anything wraps. It wraps only when even the short form does not fit. */
+  header.top .controls { flex: 1000 1 0; margin-left: auto; min-width: min-content; flex-wrap: nowrap; justify-content: flex-end; }
+  .controls .going { flex: 1 1 0; min-width: min-content; flex-wrap: nowrap; justify-content: flex-end; }
+  /* The words take no room of their own when the bar is measured, so they never force a second line; the script gives each its longest and shortest width. */
+  .going .what { flex: 1 1 0; }
+  .going button.what { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; } .going button.what:hover span { text-decoration: underline; color: #fff; } .going button.what:focus-visible { outline: 2px solid var(--paint); outline-offset: 3px; border-radius: 3px; }
+  .btn.icon { padding: 6px 10px; font-size: 16px; line-height: 1.1; } .btn.icon.turning { opacity: .5; }
+  .row.run-all { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--steel); } .row.run-all small { color: #8fa3b5; }
+  .going .what > span { display: block; width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .controls .btn, header.top h1, nav.pages { flex: none; white-space: nowrap; }
+  header.top .find { flex: 1 1 130px; max-width: 300px; }
+  .going .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--off); }
   .going .dot.on { background: var(--go); box-shadow: 0 0 8px 1px var(--go); }
   .small-form { padding: 16px; display: grid; gap: 14px; }
   .small-form label { display: block; font-size: 13px; font-weight: 600; }
@@ -363,6 +421,15 @@
   .small-form .row { display: flex; gap: 10px; justify-content: flex-end; align-items: center; }
   .small-form .row small { margin-right: auto; color: #ff9c93; }
   dialog.small { width: min(520px, 92vw); }
+  #backbox { width: min(680px, 94vw); } #backbox .small-form { max-height: 82vh; overflow: auto; }
+  .back-points { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .back-points li { border: 1px solid var(--steel); border-radius: 6px; padding: 8px 10px; background: #0a1016; }
+  .back-points b { display: block; font-size: 12.5px; color: #8fa3b5; font-weight: 600; margin-bottom: 3px; }
+  .back-points p { margin: 0; font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 132px; overflow: auto; }
+  .points-table td:first-child { width: 36%; } .points-table td:nth-child(2) { white-space: normal; }
+  .review-find { border: 1px solid var(--steel); border-radius: 6px; padding: 10px 12px; margin: 0 0 10px; }
+  .review-find.here { border-color: #ffd479; }
+  .review-find h3 { margin: 0 0 4px; font-size: 15px; } .review-find p { margin: 4px 0 0; } .review-find .row { display: flex; gap: 10px; margin-top: 8px; align-items: center; }
   .job .act { all: unset; cursor: pointer; font: 600 12px var(--body); color: var(--ink); border: 1.5px solid var(--ink); border-radius: 4px; padding: 3px 8px; margin-top: 8px; display: inline-block; }
   .job .acts { display: flex; flex-wrap: wrap; gap: 0 8px; }
   .job .act:hover { background: var(--ink); color: var(--paper); } .job .act:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -383,6 +450,23 @@
   .job .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 9px; font-size: 12px; }
   .job .foot .act { margin-top: 0; }
   /* Green while the pull request is open, purple once it is merged, as GitHub colours them. */
+  /* Live: who has the ticket, for how long, and the step they are on. */
+  .job { border-left: 3px solid var(--edge, #3a4b5d); }
+  .job[data-tone="quiet"] { --edge: var(--paint); }
+  :is(.job, .desk-main) .stamp.quiet { color: #ffdf7a; }
+  .job .clock { flex: none; font-size: 12px; color: #a9bac9; font-variant-numeric: tabular-nums; }
+  .job .agent { display: flex; align-items: center; gap: 9px; margin: 10px 0 0; font-size: 12px; line-height: 1.3; color: #a9bac9; }
+  .job .agent img { flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--floor); box-shadow: 0 0 0 2px var(--go); }
+  .job .agent img.quiet { box-shadow: 0 0 0 2px var(--paint); } .job .agent img.stuck { box-shadow: 0 0 0 2px var(--halt); }
+  .job .agent b { display: block; font: 700 16px/1.1 var(--sign); color: #fff; }
+  .job .livestep { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 0; padding: 6px 8px; border-radius: 4px; background: #17212b; font: 13px/1.4 var(--body); color: #cfe0ee; overflow-wrap: anywhere; }
+  .job .livestep span { min-width: 0; }
+  .job .livestep i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--go); translate: 0 -1px; animation: blink 1.2s ease-in-out infinite; }
+  .job .livestep.still { color: #8fa3b5; } .job .livestep.still i { background: var(--off); animation: none; }
+  .strip a.quiet .pic i { background: var(--paint); box-shadow: none; animation: none; } .strip a.stuck .pic i { background: var(--halt); box-shadow: 0 0 8px 1px var(--halt); animation: none; }
+  .strip a.stuck .doing { color: #ff9a91; } .strip a.quiet .doing { color: #ffdf7a; }
+  .strip .used { display: block; font-size: 11px; color: #70849a; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (prefers-reduced-motion: reduce) { .job .livestep i { animation: none; } }
   .job .pr { font-weight: 700; color: #a6ecc6; background: #173a29; padding: 2px 8px; border-radius: 3px; } .job .pr:hover { background: #1f4f38; text-decoration: none; }
   .job .pr.merged { color: #d9ccff; background: #33285c; } .job .pr.merged:hover { background: #43367a; }
   .job .nopr { color: #a9bac9; }
@@ -454,6 +538,32 @@
   .check .more-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
   .check .md:not(.cut), .check.all .md, .tk-part .md { max-height: none; padding: 0; color: var(--ink); font-size: 14.5px; line-height: 1.5; }
   /* The pictures: one large on a dark stage, the rest as a strip to pick from. */
+  .studio { display: grid; grid-template-columns: minmax(320px, 420px) minmax(0, 1fr); height: calc(100vh - 122px); }
+  .studio-chat { overflow: auto; padding: 18px 18px 0; border-right: 1px solid var(--steel); background: var(--floor); }
+  .studio-chat .seat { margin: 0; max-width: none; } .studio-chat .seat-head h1 { font-size: 22px; flex-basis: 160px; } .studio-chat .turn.you { margin-left: 8%; }
+  .studio-chat .say { position: sticky; bottom: 0; margin: 0 -18px; padding: 12px 18px 16px; background: var(--floor); border-top: 1px solid var(--steel); } .studio-chat .say textarea { min-height: 72px; }
+  .studio-view { overflow: auto; padding: 16px 22px 22px; display: flex; flex-direction: column; }
+  .studio-head { display: flex; align-items: flex-end; gap: 16px; } .studio-head > div { flex: 1; min-width: 0; } .studio-head h1 { margin: 0; font: 700 26px/1.1 var(--sign); color: #fff; overflow-wrap: anywhere; }
+  .studio-crumb { margin: 0 0 4px; font-size: 13px; } .studio-crumb a { color: #9cc7ff; }
+  .studio-view .design-live { flex: 1; display: flex; flex-direction: column; min-height: 0; } .studio-view .design-frame { flex: 1; height: auto; min-height: 360px; }
+  @media (max-width: 900px) { .studio { grid-template-columns: 1fr; height: auto; } .studio-chat { border-right: 0; border-bottom: 1px solid var(--steel); max-height: 50vh; } .studio-view .design-frame { min-height: 70vh; } }
+  .proof-sum { margin: 0 0 10px; font-weight: 700; } .proof-sum.met { color: #7ee0a1; } .proof-sum.bad { color: #ffb4a8; } .proof-sum .note { font-weight: 400; }
+  .proof-missing { margin: 0 0 12px; padding-left: 20px; color: #ffb4a8; }
+  .proof-table { width: 100%; border-collapse: collapse; margin: 0 0 6px; } .proof-table th { text-align: left; font-size: 13px; font-weight: 600; color: var(--dim, #9aa7b6); padding: 6px 10px 6px 0; border-bottom: 1px solid var(--steel); }
+  .proof-table td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--steel); vertical-align: top; overflow-wrap: anywhere; } .proof-table td:nth-child(2) { white-space: nowrap; }
+  .proof-mark { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 13px; font-weight: 600; border: 1px solid currentColor; } .proof-mark.met { color: #7ee0a1; } .proof-mark.bad { color: #ffb4a8; } .proof-mark.warn { color: #ffd479; } .proof-mark.none { color: #b9c2cc; }
+  .tk-part h3 { margin: 16px 0 8px; font-size: 15px; } .proof-checks, .proof-first { margin: 0; padding-left: 0; list-style: none; } .proof-checks li, .proof-first li { margin: 0 0 6px; } .proof-checks pre { margin: 6px 0 0; padding: 8px 10px; background: #0b1016; border-radius: 6px; overflow: auto; font-size: 12px; max-height: 220px; }
+  #usage { margin: -4px 28px 14px; } #usage:empty { display: none; }
+  .usage-line { margin: 0; font-size: 13.5px; color: #b9c6d4; } .usage-line b { color: #fff; } .usage-line a, .usage-hold a { color: #9cc7ff; }
+  .usage-hold { margin: 0 0 8px; padding: 10px 12px; border: 1px solid #ffd479; border-radius: 8px; color: #ffe2a6; background: rgba(255, 212, 121, .08); }
+  .panel h3 { margin: 18px 0 8px; font-size: 15px; } td.num, th.num { text-align: right; }
+  .design-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--steel); border-radius: 8px; background: rgba(255,255,255,.03); } .design-strip > span:first-of-type { flex: 1 1 320px; } .design-strip .row { margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+  .design-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 10px 0 8px; } .design-bar b { color: #fff; } .design-grow { flex: 1; }
+  .design-versions { display: inline-flex; gap: 4px; } .design-versions button { padding: 4px 9px; border: 1px solid var(--steel); border-radius: 5px; background: none; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+  .design-versions button[aria-pressed="true"] { background: var(--steel); color: #fff; font-weight: 600; } .design-versions button:focus-visible { outline: 2px solid var(--paint); outline-offset: 2px; }
+  .design-frame { display: block; width: 100%; height: min(72vh, 760px); border: 1px solid var(--steel); border-radius: 8px; background: #fff; }
+  .design-old { display: block; margin-top: 6px; color: var(--paint); font-size: 13.5px; } .design-old:empty { display: none; }
+  .design-h { margin: 18px 0 0; font-size: 14px; color: #a9bac9; font-weight: 600; }
   .viewer { margin: 10px 0 0; background: var(--rivet); border-radius: 8px; padding: 14px; }
   .viewer .stage { display: flex; align-items: center; justify-content: center; min-height: 320px; max-height: 68vh; }
   .viewer .stage img { max-width: 100%; max-height: 66vh; border-radius: 4px; cursor: zoom-in; box-shadow: 0 8px 24px rgba(0, 0, 0, .5); }
@@ -477,6 +587,15 @@
   .tk-log time { color: var(--faded); font-size: 12.5px; padding-top: 2px; font-variant-numeric: tabular-nums; }
   .tk-log p { margin: 2px 0 0; color: #c5d2de; font-size: 13.5px; }
   .tk-part details summary { cursor: pointer; font-weight: 600; }
+  .tk-steps { padding: 7px 0; border-top: 1px solid var(--steel); } .tk-steps:first-of-type { border-top: 0; }
+  .tk-steps summary .note { font-weight: 400; }
+  .tk-steps.now summary::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--go); animation: blink 1.2s ease-in-out infinite; }
+  .tk-steps ol { list-style: none; margin: 8px 0 4px; padding: 0; max-height: 320px; overflow: auto; }
+  .tk-steps li { display: flex; gap: 12px; padding: 3px 0; font-size: 13px; }
+  .tk-steps time { flex: none; color: #8fa3b5; font-variant-numeric: tabular-nums; }
+  .tk-steps code { min-width: 0; overflow-wrap: anywhere; font: 12.5px/1.45 ui-monospace, "SF Mono", Menlo, monospace; color: #cfe0ee; }
+  .tk-steps .saying pre { margin: 0; padding: 10px 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; border-radius: 4px; background: #17212b; font: 12.5px/1.5 var(--body); color: #dbe4ec; }
+  @media (prefers-reduced-motion: reduce) { .tk-steps.now summary::before { animation: none; } }
   .tk-part .tk-log details summary { font-weight: 400; color: #c5d2de; font-size: 13.5px; } .tk-log .md { font-size: 13.5px; }
 
   .desk-chat { background: var(--floor); border-left: 1px solid var(--steel); padding: 16px 16px 0; }
@@ -510,12 +629,30 @@
   .seat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-bottom: 18px; }
   .seat-head h1 { margin: 0; font: 700 30px/1.05 var(--sign); color: #fff; flex: 1 1 320px; overflow-wrap: anywhere; padding-top: 4px; }
   .seat-head .back { color: #9cc7ff; font-size: 13px; flex-basis: 100%; }
+  .held { margin: 0 0 18px; padding: 14px 16px; border: 1px solid #5a4a1c; border-left: 4px solid var(--paint); border-radius: 6px; background: #1d1a10; }
+  .held h3 { margin: 0 0 4px; font: 700 14px/1.3 var(--body, inherit); color: var(--paint); }
+  .held-why { margin: 0 0 10px; color: #fff; }
+  .held-one { margin: 0 0 8px; border: 1px solid var(--steel); border-radius: 5px; background: var(--floor); }
+  .held-one summary { padding: 8px 10px; cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+  .held-text { padding: 8px 10px; border-top: 1px solid var(--steel); font-size: 13.5px; max-height: 220px; overflow: auto; }
+  .held-text b { display: block; margin-bottom: 4px; font-size: 12px; color: #8fa3b5; } .held-text.after b { color: var(--go); }
+  .held .row { display: flex; gap: 8px; margin-top: 10px; }
   .turn { margin: 0 0 18px; }
+  /* Pictures: the ones waiting to be sent under a message box, and the ones sent, in the conversation. */
+  .pics { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .pics:empty { display: none; } .say .pics { margin-top: 8px; }
+  .wait-pic { position: relative; display: block; } .wait-pic img { display: block; width: 64px; height: 64px; object-fit: cover; border-radius: 6px; border: 1px solid var(--steel); background: #0a1016; }
+  .wait-pic button { position: absolute; top: -7px; right: -7px; width: 22px; height: 22px; padding: 0; border: 1px solid var(--steel); border-radius: 50%; background: #0a1016; color: #e3ecf4; font: 700 14px/1 var(--body); cursor: pointer; }
+  .wait-pic button:hover { background: var(--halt); color: #fff; } .wait-pic button:focus-visible, .add-pic:focus-visible { outline: 2px solid var(--paint); outline-offset: 2px; }
+  .pics-note { flex-basis: 100%; margin: 0; color: #ffcbc5; font-size: 13px; }
+  .sent-pics { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .sent-pics:first-child { margin-top: 0; }
+  .sent-pics img { display: block; max-width: 160px; max-height: 120px; border-radius: 6px; border: 1px solid #0006; background: #0a1016; }
+  textarea.over { outline: 2px dashed var(--paint); outline-offset: 2px; }
   .turn.you { margin-left: 15%; background: var(--steel); border-radius: 10px 10px 2px 10px; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .turn.you::before { content: "You"; display: block; font: 700 13px/1 var(--sign); color: #c9d6e2; margin-bottom: 5px; }
   .turn.team .md { padding: 0; max-height: none; font-size: 14.5px; line-height: 1.6; }
   .turn.team .md p { max-width: 72ch; }
   .did { margin: 0 0 10px; font-size: 12.5px; color: #8fa3b5; }
+  .did.asked { margin: -8px 0 18px; font-size: 13px; } .did.asked p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #c5d2de; }
   .did summary { cursor: pointer; } .did ol { margin: 6px 0 0; padding-left: 20px; }
   .busy-line { display: flex; align-items: center; gap: 10px; color: var(--paint); font-size: 14px; margin: 4px 0 18px; }
   .busy-line::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--paint); animation: beat 1s ease-in-out infinite; }
@@ -528,6 +665,9 @@
   .ask .why { margin: 0 0 12px; color: #3a4552; font-size: 14px; line-height: 1.5; max-width: 70ch; }
   .choice { display: grid; grid-template-columns: 20px 1fr; gap: 2px 10px; align-items: start; padding: 10px 12px; margin: 0 0 6px; border: 1.5px solid var(--rule); border-radius: 6px; cursor: pointer; background: #fbf8ef; }
   .choice:hover { border-color: #9a927e; }
+  .round { margin: 18px 0 0; font: 700 12px var(--body); letter-spacing: .06em; text-transform: uppercase; color: var(--paint); }
+  .turn.you .answers { margin: 0; display: grid; gap: 8px; } .turn.you .answers dt { font-size: 12.5px; opacity: .75; } .turn.you .answers dd { margin: 1px 0 0; font-weight: 600; }
+  .prop-look { margin: 12px 0 0; padding: 10px 14px; border-left: 4px solid #c98a1b; background: rgba(201, 138, 27, .12); border-radius: 4px; font-size: 14px; color: #f3dfae; } .prop-look ul { margin: 6px 0 0; padding-left: 18px; } .prop-look li + li { margin-top: 4px; }
   .choice:has(input:checked) { border-color: var(--ink); background: #fff; box-shadow: inset 4px 0 0 var(--paint); }
   .choice input { margin: 3px 0 0; accent-color: var(--ink); width: 16px; height: 16px; }
   .choice b { font-size: 14.5px; font-weight: 700; }
@@ -545,6 +685,28 @@
   .seat .stop-note { border-left: 3px solid var(--halt); padding: 6px 12px; color: #ffcbc5; margin: 0 0 16px; }
   .seat .done-note { border-left: 3px solid var(--go); padding: 8px 12px; margin: 0 0 16px; }
   .seat .done-note .row { display: flex; gap: 10px; margin-top: 10px; }
+  .seat .done-note ul { margin: 8px 0 0; padding-left: 18px; } .seat .done-note li { margin: 3px 0; } .seat .done-note a { color: #9fd0ff; }
+  .prop-head { margin: 22px 0 12px; } .prop-head h2 { margin: 0 0 4px; font: 700 26px/1.1 var(--sign); color: #fff; }
+  .prop-head p { margin: 0; color: #a9bac9; font-size: 14px; max-width: 70ch; }
+  .prop .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+  .prop .tag { font: 700 12.5px/1 var(--sign); border-radius: 3px; padding: 4px 7px 2px; background: var(--paper-2); color: var(--ink); }
+  .prop .tag.new { background: #d6efdf; color: #12512f; } .prop .tag.change { background: #ffe3bd; color: #6a3a00; } .prop .tag.first { background: var(--paint); color: var(--paint-ink); }
+  .prop dl { margin: 0 0 10px; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 14px; line-height: 1.45; }
+  .prop dt { color: var(--faded); } .prop dd { margin: 0; max-width: 68ch; }
+  .prop details { margin: 0 0 12px; } .prop summary { cursor: pointer; font-size: 13.5px; color: #3a4552; text-decoration: underline; text-underline-offset: 2px; }
+  .prop .md { padding: 10px 0 0; max-height: none; color: var(--ink); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+  .prop .acts { display: flex; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--rule); padding-top: 10px; }
+  .prop .acts button, .prop .small { font: 600 12.5px var(--body); padding: 5px 10px; border-radius: 5px; cursor: pointer; border: 1.5px solid var(--rule); background: #fbf8ef; color: var(--ink); }
+  .prop .acts button:hover, .prop .small:hover { border-color: #9a927e; } .prop .acts button:disabled { opacity: 0.4; cursor: default; }
+  .prop .acts .drop { color: #a3261c; margin-left: auto; } .prop .acts .keep { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .prop button:focus-visible, .prop input:focus-visible, .prop textarea:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .prop label { display: block; font-size: 13px; color: var(--faded); margin: 10px 0 4px; }
+  .prop input[type=text], .prop textarea { display: block; width: 100%; border: 1.5px solid var(--rule); border-radius: 6px; background: #fff; color: var(--ink); font: 14px/1.45 var(--body); padding: 7px 9px; }
+  .prop textarea { height: 260px; resize: vertical; font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+  .prop .tick { display: flex; gap: 8px; align-items: baseline; font-size: 14px; color: var(--ink); margin: 4px 0; } .prop .tick input { accent-color: var(--ink); }
+  .prop ul.yours { list-style: none; margin: 0 0 10px; padding: 0; } .prop ul.yours li { display: flex; gap: 10px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--rule); font-size: 14.5px; }
+  .prop ul.yours li span { flex: 1; } .prop .add { display: flex; gap: 8px; }
+  .prop-stop { border-left: 3px solid var(--halt); padding: 6px 12px; color: #ffcbc5; margin: 0 0 12px; } .prop-stop ul { margin: 4px 0 0; padding-left: 18px; }
 
   dialog { width: min(920px, 92vw); border: 1px solid var(--steel); border-radius: 8px; background: #0f161d; color: #d5e0ea; padding: 0; }
   dialog::backdrop { background: rgb(8 12 16 / 0.6); }
@@ -581,14 +743,17 @@
   <div class="controls">
     <div class="going" id="going" role="status"></div>
     <button type="button" class="btn" id="newrun">Start a run</button>
-    <button type="button" class="btn" id="runall">Run everything</button>
+    <button type="button" class="btn icon" id="fresh" aria-label="Refresh" title="Read GitHub again now. The board does this by itself once a minute.">↻</button>
     <button type="button" class="btn main" id="newfeature">New feature</button>
   </div>
 </header>
 <div id="errors" role="alert"></div>
 
 <section class="page" id="page-floor">
+  <section id="heldbox" aria-live="polite"></section>
   <section class="next" id="next" aria-live="polite"></section>
+      <div class="mgr" id="mgr"></div>
+      <div id="usage"></div>
   <div class="scroller">
     <div class="line">
       <div class="belt" aria-hidden="true"></div>
@@ -607,6 +772,12 @@
   </div>
 </section>
 
+<section class="page" id="page-design" hidden>
+  <div class="studio">
+    <div class="studio-chat"><div class="seat" id="studioseat"></div></div>
+    <div class="studio-view" id="studioview"></div>
+  </div>
+</section>
 <section class="page" id="page-grill" hidden>
   <div class="chat-desk" id="chatdesk">
     <aside class="mate-side" id="mateside" aria-label="The team member you are talking to" hidden></aside>
@@ -656,6 +827,16 @@
     <div class="row"><small id="featureerr" role="alert"></small><button type="submit" class="btn main">Start grilling</button></div>
   </form>
 </dialog>
+<dialog id="backbox">
+  <header><h2 id="backtitle">Send back to the team</h2><button class="link" type="button" data-close>Close</button></header>
+  <form class="small-form" id="backform">
+    <p class="note" id="backlead" style="margin:0"></p>
+    <div id="backpoints"></div>
+    <label>What do you want this time?<small>In your own words. It goes to the team as the first point. Leave it empty to send only what is listed above.</small><textarea id="backsay"></textarea></label>
+    <label>Who gets it first?<small>The developer changes the work and every check runs again. A later role only checks the work as it stands.</small><select id="backto"></select></label>
+    <div class="row"><small id="backerr" role="alert"></small><button type="submit" class="btn main" id="backsend">Send it back</button></div>
+  </form>
+</dialog>
 <dialog id="runbox" class="small">
   <header><h2>Start a run</h2><button class="link" type="button" data-close>Close</button></header>
   <form class="small-form" id="runform">
@@ -663,6 +844,7 @@
     <label>How many tickets at most?<small>Per repo. Tickets with the priority label go first.</small><input type="number" id="runmax" min="1" max="50" step="1"></label>
     <label style="font-weight:400"><input type="checkbox" id="runretry"> Also start again on tickets a stopped run left empty</label>
     <div class="row"><small id="runerr" role="alert"></small><button type="submit" class="btn main">Start the run</button></div>
+    <div class="row run-all"><small>Or let the team work through every repo until nothing is left.</small><button type="button" class="btn" id="runall">Run everything</button></div>
   </form>
 </dialog>
 <dialog id="outbox">
@@ -815,9 +997,11 @@ function showPage() {
   // "#grill/<id>" is one feature's grilling; it has no tab of its own.
   const grill = location.hash.startsWith('#grill/')
   const ticket = location.hash.startsWith('#ticket/')
-  const page = grill ? 'grill' : ticket ? 'ticket' : PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'floor'
-  for (const p of [...PAGES, 'grill', 'ticket']) document.getElementById('page-' + p).hidden = p !== page
-  if (grill || ticket) { document.title = grill ? 'Kiln: Grilling' : 'Kiln: Ticket'; for (const a of document.querySelectorAll('.pages a')) a.removeAttribute('aria-current'); return }
+  const studio = location.hash.startsWith('#design/')
+  document.body.classList.toggle('in-studio', studio)
+  const page = studio ? 'design' : grill ? 'grill' : ticket ? 'ticket' : PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'floor'
+  for (const p of [...PAGES, 'grill', 'ticket', 'design']) document.getElementById('page-' + p).hidden = p !== page
+  if (grill || ticket || studio) { document.title = studio ? 'Kiln: Design' : grill ? 'Kiln: Grilling' : 'Kiln: Ticket'; for (const a of document.querySelectorAll('.pages a')) a.removeAttribute('aria-current'); return }
   for (const a of document.querySelectorAll('.pages a')) a.getAttribute('href') === '#' + page ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')
   document.title = 'Kiln: ' + page[0].toUpperCase() + page.slice(1)
 }
@@ -840,7 +1024,7 @@ const reviewWait = (run) => (run.opened && run.outcome !== 'closed' ? (run.merge
 const pickupWait = (run) => (run.created ? Date.parse(run.started) - Date.parse(run.created) : undefined)
 // One colour per stage, in flow order. The first four are checked for colour-blind separation on this background.
 const STAGE_COLOURS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#9887ef']
-const PILLS = { design: ['Design to approve', 'review'], closed: ['Closed unmerged', 'quiet'], merged: ['Merged', 'merged'], review: ['Waiting for you', 'review'], running: ['Running', 'running'], stopped: ['Stopped', 'bad'], 'handed-back': ['Handed back', 'bad'], failed: ['Failed', 'bad'] }
+const PILLS = { design: ['Design to approve', 'review'], checked: ['Checked, report ready', 'review'], closed: ['Closed unmerged', 'quiet'], merged: ['Merged', 'merged'], review: ['Waiting for you', 'review'], running: ['Running', 'running'], stopped: ['Stopped', 'bad'], 'handed-back': ['Handed back', 'bad'], failed: ['Failed', 'bad'] }
 const pill = (run) => el('span', { class: 'pill ' + PILLS[run.outcome][1] }, PILLS[run.outcome][0])
 
 let lastPages = ''
@@ -854,15 +1038,19 @@ function renderPages(state) {
 
   // Floor: a thin strip.
   document.getElementById('strip').replaceChildren(...team.map((m, i) =>
-    el('li', {}, el('a', { href: '#team', class: m.doing ? 'busy' : '', title: 'Chat with ' + (m.name ?? 'the ' + m.role.toLowerCase()) + '. ' + (m.doing ?? 'Idle') + '.', onclick: (e) => { e.preventDefault(); openChat({ role: m.id }) } },
+    el('li', {}, el('a', { href: '#team', class: m.stuck ? 'busy stuck' : m.quiet ? 'busy quiet' : m.doing ? 'busy' : '', title: m.id === 'pipeline' ? (m.name ?? 'The ' + m.role.toLowerCase()) + ' works from the Claude app. See how to reach her.' : m.id === 'manager' ? (m.name ?? 'The ' + m.role.toLowerCase()) + ' works inside the runs. See her rules. ' + (m.doing ?? 'Idle') + '.' : 'Chat with ' + (m.name ?? 'the ' + m.role.toLowerCase()) + '. ' + (m.doing ?? 'Idle') + '.', onclick: (e) => { e.preventDefault(); if (m.id === 'pipeline' || m.id === 'manager') { location.hash = '#team'; openRole(m, i) } else openChat({ role: m.id }) } },
       el('span', { class: 'pic' }, el('img', { src: '/api/face?style=notionists&i=' + i + '&awake=' + (m.doing ? 1 : 0), alt: '' }), el('i', { 'aria-hidden': 'true' })),
-      el('span', { class: 'txt' }, el('b', {}, m.name ?? m.role), el('span', { class: 'doing' }, m.doing ?? 'Idle')),
-      el('span', { class: 'say' }, 'Chat')))))
+      el('span', { class: 'txt' }, el('b', {}, m.name ?? m.role),
+        el('span', { class: 'doing' }, m.id === 'pipeline' ? 'In the Claude app' : m.stuck ? 'Stuck on #' + m.ticket?.number : m.quiet ? 'Quiet on #' + m.ticket?.number : m.step ?? m.doing ?? 'Idle'),
+        m.since && el('span', { class: 'used' }, m.ticket?.number ? '#' + m.ticket.number + ', ' : '', since(m.since, ''))),
+      el('span', { class: 'say' }, m.id === 'pipeline' ? '/ava' : 'Chat')))))
   managerFace = Math.max(0, team.findIndex((m) => m.id === 'manager'))
 
   // Team: a party of character cards. Every number is from the real run history.
   const PER_LEVEL = 3
   const sheet = (m) => {
+    // She works from the Claude app, so the run history has no numbers of hers.
+    if (m.id === 'pipeline') return { xp: 0, nums: [['/ava', 'in the Claude app']], rate: null, away: true }
     if (m.id === 'manager') {
       const planned = runs.filter((r) => r.plan)
       const nums = flow.filter((f) => f.optional).map((f) => [planned.length ? planned.filter((r) => r.skipped.includes(f.id)).length + ' of ' + planned.length : '0', 'skipped the ' + f.role.toLowerCase()])
@@ -894,20 +1082,22 @@ function renderPages(state) {
   document.getElementById('crew').replaceChildren(...team.map((m, i) => {
     const s = sheets[i], lv = level(s.xp), into = s.xp % PER_LEVEL
     return el('li', {}, el('button', { class: 'mate' + (m.doing ? ' busy' : ''), type: 'button', style: '--c:' + (m.colour ?? '#a8d8ff'),
-        'aria-label': (m.name ? m.name + ', ' : '') + m.role + ', level ' + lv + ', ' + (m.doing ?? 'idle') + '. Edit this role', onclick: () => openRole(m, i) },
+        'aria-label': (m.name ? m.name + ', ' : '') + m.role + ', level ' + lv + ', ' + (m.doing ?? 'idle') + '. ' + (s.away ? 'See how to reach her' : 'Edit this role'), onclick: () => openRole(m, i) },
       el('span', { class: 'stage' }, face(m, i, Boolean(m.doing), true),
         el('span', { class: 'lvl', title: 'One level for every ' + PER_LEVEL + ' tickets' }, el('span', {}, el('small', {}, 'LV'), el('b', {}, String(lv)))),
-        el('span', { class: 'state' }, m.doing ? 'On a ticket' : 'At camp')),
+        el('span', { class: 'state' }, s.away ? 'In the Claude app' : m.doing ? 'On a ticket' : 'At camp')),
       el('span', { class: 'body' },
         el('span', { class: 'name' }, el('b', {}, m.name ?? m.role), m.name && el('i', {}, m.role)),
         el('span', { class: 'xp' }, el('span', {}, el('span', {}, 'Experience'), el('span', {}, into + ' of ' + PER_LEVEL + ' tickets to level ' + (lv + 1))),
           el('span', { class: 'bar' }, el('i', { style: 'width:' + (100 * into) / PER_LEVEL + '%' }))),
-        el('span', { class: 'quest' }, el('small', {}, m.doing ? 'Current quest' : 'No quest'),
-          m.doing ?? 'Waiting for the next ticket.', m.ticket?.title && el('em', {}, m.ticket.title)),
+        el('span', { class: 'quest' }, el('small', {}, s.away ? 'Standing quest' : m.doing ? 'Current quest' : 'No quest'),
+          s.away ? 'Grills features with you and runs this board from the Claude app.' : m.doing ?? 'Waiting for the next ticket.', m.ticket?.title && el('em', {}, m.ticket.title)),
         el('span', { class: 'nums' }, s.nums.map(([big, label]) => el('span', {}, el('b', {}, big), label))),
+        m.cost && el('span', { class: 'cost', title: 'An estimate at list price over everything in the log, not a bill. ' + m.cost.tokens.toLocaleString('en-US') + ' tokens in ' + m.cost.sessions + (m.cost.sessions === 1 ? ' session.' : ' sessions.') },
+          el('span', {}, 'Lifetime cost'), el('b', {}, '$' + m.cost.dollars.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))),
         s.rate && el('span', { class: 'xp' }, el('span', {}, el('span', {}, s.rate[0]), el('span', {}, s.rate[1] + ' of ' + s.rate[2])),
           el('span', { class: 'bar rate' }, el('i', { style: 'width:' + (100 * s.rate[1]) / s.rate[2] + '%' }))),
-        el('span', { class: 'edit', 'aria-hidden': 'true' }, m.id === 'manager' ? 'Edit rules' : 'Edit prompt'))))
+        el('span', { class: 'edit', 'aria-hidden': 'true' }, s.away ? 'How to reach her' : m.id === 'manager' ? 'Edit rules' : 'Edit prompt'))))
   }))
 
   renderInsights(runs, flow, nameOf, colour)
@@ -989,7 +1179,7 @@ function renderInsights(runs, flow, nameOf, colour) {
     el('p', {}, 'Tickets the team could not finish. The reason is usually in how the ticket was written.'),
     trouble.length ? el('ul', { class: 'plain' }, trouble.map((r) => el('li', {}, pill(r), ' ', el('a', { href: '#runs' }, '#' + r.issue), ' ', r.title ?? '', el('br'), el('small', {}, r.note ?? 'No reason recorded.')))) : el('p', {}, 'None so far.'))
 
-  box.replaceChildren(tiles, time, sendBacks, calls, bad)
+  box.replaceChildren(tiles, usagePanel(lastState?.usage), time, sendBacks, calls, bad)
 }
 
 function renderRuns(runs, nameOf) {
@@ -1038,6 +1228,15 @@ async function loadRepoPage(list) {
       field('readOnlyFromCheckout', 'Readable from your checkout', 'One path per line.', r.readOnlyFromCheckout.join('\n'), { area: true }),
       el('label', { class: 'wide' }, 'Browser testing', el('small', {}, 'Gives the developer and tester a headless browser (Playwright) to reproduce and test what a user sees. Server replies are stubbed: agents never sign in or reach a real backend.'),
         el('select', { name: 'browser' }, el('option', { value: '' }, 'Off'), el('option', r.browser ? { value: 'on', selected: '' } : { value: 'on' }, 'On: agents may use a browser'))),
+      !isNew && r.kept?.count > 0 && el('p', { class: 'wide', style: 'margin:0;font-size:13.5px' },
+        r.kept.count + ' kept workspace' + (r.kept.count === 1 ? '' : 's') + (r.kept.mb === undefined ? ', size being measured' : ', about ' + (r.kept.mb >= 1024 ? (r.kept.mb / 1024).toFixed(1) + ' GB' : r.kept.mb + ' MB')) + ' on disk. A ticket keeps its workspace until it is merged or closed, so a second try does not install again. ',
+        el('button', { type: 'button', onclick: async () => {
+          if (!confirm('Clear the kept workspaces of ' + r.key + '? Branches and pull requests stay. The next run of each ticket installs its packages again.')) return
+          const res = await fetch('/api/workspaces/clear', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ repo: r.key }) })
+          const out = await res.json()
+          if (!res.ok) return say(out.error, 'err')
+          loadRepoPage()
+        } }, 'Clear them')),
       el('div', { class: 'acts' }, status,
         isNew ? el('button', { type: 'button', onclick: () => { repoDraft = false; loadRepoPage() } }, 'Cancel')
           : r.removable ? el('button', { type: 'button', class: 'danger', onclick: async () => {
@@ -1179,9 +1378,16 @@ async function loadSettings(data) {
     input('developers', 'Developers', 'How many tickets are built at once. 1 to 4.', data.team.developers, { number: true, min: 1, max: 4 }),
     input('sendBacks', 'Send-backs allowed', 'Times a check may send work back before the ticket is handed to you.', data.team.sendBacks, { number: true, min: 0, max: 5 }),
     input('ticketsPerRun', 'Tickets per run', 'The most tickets one run picks up.', data.team.ticketsPerRun, { number: true, min: 1, max: 20 }),
+    input('limitDaily', 'Limit for a day, in dollars', 'At list price, across the team, the manager and chats. When reached, nothing new starts and work in hand finishes its stage. Empty means no limit.', data.limits?.daily ?? '', { placeholder: 'None' }),
+    input('limitTicket', 'Limit for one ticket, in dollars', 'At list price. A ticket that passes it stops and is handed to you with what it used. Empty means no limit.', data.limits?.ticket ?? '', { placeholder: 'None' }),
     input('model', 'Model', 'Used by every agent, for example sonnet or opus.', data.model),
     input('ready', 'Label: ready for an agent', 'Tickets with this label are picked up.', data.labels.ready),
     input('handBack', 'Label: handed back to you', 'Put on tickets the team could not finish.', data.labels.handBack),
+    el('h3', {}, 'Where the team goes on without you'),
+    el('label', {}, 'A check that found nothing', el('small', {}, 'A ticket that only asked for existing work to be checked, where everything held and nothing was left unchecked. The report is on the ticket either way.'),
+      Object.assign(el('select', { name: 'closeClean' }, option('yes', 'The runner closes the ticket'), option('no', 'It waits for you to read the report')), { value: data.policy?.closeCleanReports === false ? 'no' : 'yes' })),
+    el('label', {}, 'A design the designer drew', el('small', {}, 'A ticket rated routine can be built to its design at once. You can still open the design and send the ticket back. Careful and critical tickets always wait.'),
+      Object.assign(el('select', { name: 'designApproval' }, option('always', 'Always waits for you to approve it'), option('careful', 'Waits, unless the ticket is rated routine')), { value: data.policy?.designApproval ?? 'always' })),
     el('h3', {}, 'Tracker'),
     el('label', { class: 'wide' }, 'Work tracker', el('small', {}, 'Optional. The factory needs only GitHub. If you plan work in a tracker, choose its connector and a feature started from one of its cards is kept in step: a comment when the team starts, when a pull request opens, and a move to review once everything is merged. Saved for this machine only.'),
       trackerPicker,
@@ -1200,7 +1406,7 @@ async function loadSettings(data) {
     }
     say('Saving…')
     const res = await fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
-      team: { developers: f.developers, sendBacks: f.sendBacks, ticketsPerRun: f.ticketsPerRun }, model: f.model, labels: { ready: f.ready, handBack: f.handBack }, managerTitle: f.managerTitle, tracker: f.tracker, names }) })
+      team: { developers: f.developers, sendBacks: f.sendBacks, ticketsPerRun: f.ticketsPerRun }, limits: { daily: f.limitDaily, ticket: f.limitTicket }, policy: { closeCleanReports: f.closeClean !== 'no', designApproval: f.designApproval }, model: f.model, labels: { ready: f.ready, handBack: f.handBack }, managerTitle: f.managerTitle, tracker: f.tracker, names }) })
     const out = await res.json()
     if (!res.ok) return say(out.error, 'bad')
     await loadSettings(out)
@@ -1281,7 +1487,18 @@ function roleStatus(text, tone) { const p = $('rolestatus'); p.textContent = tex
 function showRole(info) {
   role = info
   $('rolename').textContent = roleTitle || info.role
-  if (info.rules) {
+  $('rolesave').hidden = Boolean(info.away)
+  if (info.away) {
+    // The pipeline manager: nothing to edit here. How to reach her, what she can do, and what stays yours.
+    const listOf = (title, items) => [el('h3', {}, title), el('ul', {}, ...items.map((t) => el('li', {}, t)))]
+    $('rolemeta').textContent = 'Works from the Claude app'
+    $('rolebody').replaceChildren(el('p', {}, info.about),
+      ...listOf('How to reach her', info.reach),
+      ...listOf('She can look at', [info.looks.join(', ')]),
+      ...listOf('She does at once, then tells you', [info.does.join(', ')]),
+      ...listOf('She asks, and you answer on the floor', [info.asks.join(', ')]),
+      ...listOf('Yours alone, pressed on this page', info.yours))
+  } else if (info.rules) {
     $('rolemeta').textContent = 'Decides which optional roles each ticket gets'
     $('rolebody').replaceChildren(el('p', {}, info.about),
       ...(info.rules.length ? info.rules.flatMap((r) => [
@@ -1310,6 +1527,7 @@ async function openRole(member, index) {
   role = null
   roleMember = member
   $('rolechat').textContent = 'Chat with ' + (member.name ?? 'the ' + member.role.toLowerCase())
+  $('rolechat').hidden = member.id === 'pipeline' || member.id === 'manager'
   $('roleface').replaceChildren(...face(member, index, true).childNodes)
   $('rolename').textContent = member.name ? member.name + ', ' + member.role.toLowerCase() : member.role
   roleTitle = $('rolename').textContent
@@ -1383,28 +1601,51 @@ function cardsOf(features) {
     : [{ id: f.id, station: columnOf(f.station), f }])
 }
 
+// How long something has lasted, counted up on the page between two looks at the board.
+const clock = (since) => {
+  const s = Math.max(0, Math.round((Date.now() - Date.parse(since)) / 1000))
+  if (s < 3600) return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
+  return s < 86400 ? Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm' : Math.floor(s / 86400) + 'd ' + Math.floor((s % 86400) / 3600) + 'h'
+}
+const since = (ts, cls = 'clock') => ts ? el('span', { class: cls, 'data-since': ts, title: 'Since ' + new Date(ts).toLocaleString() }, clock(ts)) : false
+setInterval(() => { for (const n of document.querySelectorAll('[data-since]')) n.textContent = (n.dataset.before ?? '') + clock(n.dataset.since) }, 1000)
+/** The team member a status names, with their place in the team for their face. */
+const memberOf = (role) => { const team = lastState?.team ?? []; const i = team.findIndex((m) => m.role === role || (role === 'Manager' && m.id === 'manager')); return i < 0 ? null : { m: team[i], i } }
+
 function jobTicket(c, manyRepos, moved) {
   const { f, t } = c
-  const tone = toneOf(c)
+  const live = t?.status?.live ? t.status : null
+  const tone = live?.stuck ? 'halt' : live?.quiet ? 'quiet' : toneOf(c)
   // Every card names its repo, its issue, its tracker card and its pull request, in the same places.
   const refs = el('div', { class: 'refs' },
     el('span', { class: 'where' }, t?.repo ?? f.repo, t && ' ', t && el('a', { href: t.url, target: '_blank', rel: 'noopener', title: 'Open the issue on GitHub' }, '#' + t.number)),
     t?.priority && el('span', { class: 'first' }, 'Priority'),
-    f.card && el('span', { class: 'radar' }, f.card))
+    t?.prepared && el('span', { class: 'radar', title: 'Its workspace is installed and the plan is made, so an agent starts within seconds of Build this now.' }, 'Prepared'),
+    f.card && el('span', { class: 'radar' }, f.card),
+    t?.status && t.status.state !== 'done' && since(t.status.since))
   const yours = (tone === 'you' || tone === 'halt') && el('span', { class: 'mine' }, 'You')
   if (!t) return el('article', { class: 'job' + (moved ? ' arrive' : ''), 'data-tone': tone },
     refs, el('h3', {}, f.grill ? el('a', { href: '#grill/' + f.grill }, f.title) : f.url ? link(f.url, f.title) : f.title), f.note && el('p', { class: 'note' }, f.note),
-    el('div', { class: 'foot' }, f.grill ? el('a', { class: 'act', href: '#grill/' + f.grill }, f.note?.startsWith('Your move') ? 'Answer' : 'Open') : el('span', { class: 'nopr' }, 'No tickets yet'), f.note?.startsWith('Your move') && yours))
+    el('div', { class: 'foot' }, f.grill ? el('a', { class: 'act', href: '#grill/' + f.grill }, f.note?.startsWith('Your move: tickets') ? 'Look them over' : f.note?.startsWith('Your move') ? 'Answer' : 'Open') : el('span', { class: 'nopr' }, 'No tickets yet'), f.note?.startsWith('Your move') && yours))
   const [name, stampTone] = STAGES[t.stage] ?? [t.stage, 'idle']
-  const label = t.stage === 'working' && t.label ? t.label : name
+  const label = live?.stuck ? 'Stuck' : live?.quiet ? 'Quiet' : t.stage === 'working' && t.label ? t.label : name
+  const who = live?.role && (live.state === 'working' || live.stuck) ? memberOf(live.role) : null
+  const doing = live?.stage ? (t.label ?? 'Working').toLowerCase() : (live?.reason ?? '').toLowerCase()
   const open = '#ticket/' + encodeURIComponent(t.repo ?? f.repo) + '/' + t.number
   const card = el('article', { class: 'job open' + (moved ? ' arrive' : ''), 'data-tone': tone },
     refs,
     el('h3', {}, el('a', { href: open }, t.title)),
     el('div', { class: 't-row' },
-      el('span', { class: 'stamp ' + stampTone }, RUNNING.includes(t.stage) && el('span', { class: 'gear', 'aria-hidden': 'true' }, '⚙'), label),
-      t.role && el('span', { class: 'note', style: 'margin:0' }, 'With ' + t.role + (t.round > 1 ? ', round ' + t.round : '')),
+      el('span', { class: 'stamp ' + (live?.stuck ? 'halt' : live?.quiet ? 'quiet' : stampTone) }, RUNNING.includes(t.stage) && !live?.stuck && !live?.quiet && el('span', { class: 'gear', 'aria-hidden': 'true' }, '⚙'), label),
+      !who && t.role && el('span', { class: 'note', style: 'margin:0' }, 'With ' + t.role + (t.round > 1 ? ', round ' + t.round : '')),
       t.pr && t.stage === 'pr-open' && t.pr.checks && el('span', { class: 'note', style: 'margin:0' }, CHECKS[t.pr.checks] ?? t.pr.checks.toLowerCase())),
+    who && el('p', { class: 'agent' },
+      el('img', { class: live.stuck ? 'stuck' : live.quiet ? 'quiet' : '', src: '/api/face?style=notionists&i=' + who.i + '&awake=1', alt: '' }),
+      el('span', {}, el('b', {}, who.m.name ?? who.m.role), doing + (live.round > 1 ? ', round ' + live.round : ''))),
+    // What a run is doing with the ticket when no agent has it: planning, setting up, waiting for a desk.
+    live && !who && live.reason && el('p', { class: 'note' }, live.reason),
+    live && who && live.reason && live.stage && el('p', { class: 'note' }, live.reason),
+    live?.step && el('p', { class: 'livestep' + (live.quiet || live.stuck ? ' still' : '') }, el('i', { 'aria-hidden': 'true' }), el('span', {}, live.step)),
     t.note && el('p', { class: 'note' }, t.note),
     el('div', { class: 'foot' },
       t.pr ? el('a', { class: 'pr' + (t.pr.merged ? ' merged' : ''), href: t.pr.url, target: '_blank', rel: 'noopener' }, 'PR #' + t.pr.number) : el('span', { class: 'nopr' }, 'No PR yet'),
@@ -1433,15 +1674,113 @@ const WHEN = (ts) => new Date(ts).toLocaleString([], { day: 'numeric', month: 's
 const VERDICTS = { pass: 'passed it', changes: 'asked for changes', unchecked: 'passed it, with part not checked', none: 'gave no verdict', done: 'finished', blocked: 'could not finish' }
 function decisionOf(e) {
   const who = e.role === 'Manager' ? managerName : (e.role ?? 'The team')
-  if (e.kind === 'planned') return [who + ' planned the work', [e.detail, e.why].filter(Boolean).join(' ')]
+  if (e.kind === 'planned') return [who + ' planned the work' + (e.try > 1 ? ', try ' + e.try : ''), [e.detail, e.why].filter(Boolean).join(' ')]
   if (e.kind === 'staged') return [who + (e.round > 1 ? ' (round ' + e.round + ') ' : ' ') + (VERDICTS[e.verdict] ?? e.verdict ?? 'finished') + (e.ms ? ', after ' + span(e.ms) : ''), e.why ?? '']
   if (e.kind === 'pr') return ['Pull request opened', '']
+  if (e.kind === 'assigned') return [who + (e.verdict === 'team' ? ' gave this to the team' : ' left this with you'), e.detail ?? '']
+  if (e.kind === 'report') return [who + ' checked it and changed no code', (e.detail ?? '').split('\n')[0]]
   if (e.kind === 'design') return ['The design is ready for you', e.detail ?? '']
   if (e.kind === 'handback') return ['Handed to you', e.detail ?? '']
   if (e.kind === 'merged') return ['Merged', '']
   if (e.kind === 'failed') return ['The run failed', e.detail ?? '']
+  if (e.kind === 'points') return ['What came of what you sent back', e.detail ?? '']
+  if (e.kind === 'feature-review') return [who + ' read the whole feature together', e.detail ?? '']
+  // What was done about the ticket between the stages: by you, the manager, the pipeline manager or the runner itself.
+  const actor = e.by === 'person' ? 'You' : e.by === 'manager' ? managerName : e.by === 'pipeline' ? 'The pipeline manager' : 'The runner'
+  if (e.kind === 'action') return [actor + (e.unasked ? ', unasked' : ''), e.detail ?? '']
+  if (e.kind === 'fallback') return ['The runner did something else instead', [e.detail, e.did].filter(Boolean).join(' ')]
+  if (e.kind === 'skipped') return ['Skipped by the runner', e.detail ?? '']
+  if (e.kind === 'stuck') return [who + ' looked stuck', e.detail ?? '']
+  if (e.kind === 'resumed') return ['Carried on from an earlier run', e.detail ?? '']
+  if (e.kind === 'proof') return [e.proof?.missing?.length ? 'The proof is not complete' : 'The proof is complete', e.proof?.missing?.join(' ') ?? '']
+  if (e.kind === 'paused') return ['Paused for a limit', e.detail ?? '']
+  if (e.kind === 'closed') return ['Checked and closed', e.detail ?? '']
   return [e.kind, e.detail ?? '']
 }
+// ---- The design studio: the designer's chat on the left, the design on the right ----
+const onDesign = () => /^#design\/([^/]+)\/([\w-]+)$/.exec(location.hash)
+let studioChat = '', studioFor = '', studioShown = '', studioLatest = 0
+async function answerFeature(id, action, title) {
+  if (action === 'approve' && !confirm('Approve the design for "' + title + '"? The tickets that build a screen are built to it from the next run.')) return false
+  if (action === 'skip' && !confirm('Build "' + title + '" with no design? Nothing will wait for one.')) return false
+  const [ok, out] = await send('/api/feature-design', { id, action })
+  if (!ok) { alert(out.error); return false }
+  if (action === 'approve') alert(out.waiting.length ? 'Approved. ' + out.waiting.map((n) => '#' + n).join(', ') + (out.waiting.length === 1 ? ' is' : ' are') + ' free to be built: start a run when you are ready.' : 'Approved. When you publish the tickets, the ones that build a screen are built to it.')
+  studioShown = ''
+  refresh()
+  return true
+}
+/** Where a feature's design stands, with what the person can do about it. `d` is the feature's design, or nothing. */
+function designStrip(d, grill, title, fromApp) {
+  const open = d && el('a', { class: 'btn' + (d.state === 'waiting' ? ' main' : ''), href: '#design/_features/' + d.id }, d.state === 'drawing' ? 'Watch the designer' : d.state === 'waiting' ? 'Open the design' : 'See the design')
+  const ask = (label) => el('button', { type: 'button', class: 'btn', onclick: async () => { if (await answerFeature(d?.id ?? grill, 'ask', title)) location.hash = '#design/_features/' + (d?.id ?? grill) } }, label)
+  const skip = d && el('button', { type: 'button', class: 'btn', onclick: () => answerFeature(d.id, 'skip', title) }, 'Build without a design')
+  const waits = d?.screens.length ? ' ' + d.screens.map((n) => '#' + n).join(', ') + (d.screens.length === 1 ? ' waits' : ' wait') + ' for it.' : ' The tickets that build a screen wait for it.'
+  const text = !d && fromApp ? 'No design yet. Make one in the Claude app (type /ava), or ask the designer here. If there is none when you publish, the manager decides whether the designer draws one, and the tickets that build a screen wait for her answer.'
+    : !d ? 'No ticket here is marked as building a screen, so the designer has not been asked.'
+    : d.state === 'deciding' ? 'The manager is deciding whether this feature needs a design.' + waits.replace('for it.', 'for her answer.')
+    : d.state === 'drawing' ? 'The designer is drawing this feature now, one clickable design for all of it.' + waits
+    : d.state === 'waiting' ? 'The design is drawn: version ' + d.versions.at(-1) + '. Click through it, change it with the designer, and approve it.' + waits
+    : d.state === 'approved' ? 'You approved version ' + (d.version ?? d.versions.at(-1)) + '. The tickets that build a screen are built to it.'
+    : d.why ? 'The manager judged that this needs no design: ' + d.why + ' Nothing waits for one.'
+    : 'You chose to build this with no design. Nothing waits for one.'
+  return el('div', { class: 'design-strip' }, el('b', {}, 'Design'), el('span', {}, text),
+    el('span', { class: 'row' }, d && d.state !== 'skipped' && (d.versions.length > 0 || d.state === 'drawing') && open, (!d || d.state === 'skipped') && ask('Ask for a design'), d && (d.state === 'deciding' || d.state === 'drawing' || d.state === 'waiting') && skip))
+}
+/** Keep every strip on the page in step with the board. */
+function drawStrips() {
+  for (const box of document.querySelectorAll('[data-design-strip]')) {
+    const f = lastState?.features.find((x) => x.grill === box.dataset.designStrip || x.design?.id === box.dataset.designStrip)
+    const mark = JSON.stringify(f?.design ?? null)
+    if (box.dataset.shown === mark) continue
+    box.dataset.shown = mark
+    box.replaceChildren(designStrip(f?.design, box.dataset.designStrip, box.dataset.title, box.dataset.app === '1'))
+  }
+}
+function loadStudio(force) {
+  const m = onDesign()
+  if (!m || !lastState) return
+  const repo = decodeURIComponent(m[1]), whole = repo === '_features', id = repo + '#' + m[2]
+  const number = whole ? m[2] : Number(m[2])
+  const f = whole && lastState.features.find((x) => x.design?.id === m[2])
+  const hit = !whole && lastState.features.flatMap((x) => x.tickets.map((t) => ({ f: x, t }))).find(({ f, t }) => (t.repo ?? f.repo) === repo && t.number === number)
+  // Either way, what is drawn on the right is "a ticket with a design".
+  const t = whole ? f && { number, label: '"' + f.title + '"', title: f.title, design: f.design.versions.length ? { design: { versions: f.design.versions, checked: false } } : undefined } : hit && { ...hit.t, repo }
+  const back = whole ? (f?.grill ? '#grill/' + f.grill : '#floor') : '#ticket/' + encodeURIComponent(repo) + '/' + number
+  const backTo = whole ? (f?.grill ? 'Back to the tickets' : 'Back to the floor') : 'Back to the ticket'
+  if (studioFor !== id) {
+    studioFor = id; studioChat = ''; studioShown = ''; seatShown = ''; studioLatest = 0
+    $('studioseat').replaceChildren()
+    send('/api/grill/open', whole ? { feature: m[2] } : { design: true, repo, number }).then(([ok, out]) => {
+      if (studioFor !== id) return
+      if (ok) { studioChat = out.id; loadSeat(true) }
+      else $('studioseat').replaceChildren(el('p', { class: 'lede', style: 'margin:0' }, out.error + ' ', el('a', { href: back }, backTo)))
+    })
+  }
+  const design = t?.design?.design
+  const state = whole ? f?.design.state : t?.designReview?.state
+  const mark = JSON.stringify([id, design, state])
+  if (!force && mark === studioShown) return
+  studioShown = mark
+  // A version just made is the one to look at.
+  const latest = design?.versions.at(-1) ?? 0
+  if (latest !== studioLatest) { designAt[id] = latest; studioLatest = latest }
+  const waiting = state === 'waiting' && latest > 0
+  const approve = async () => {
+    if (whole) { if (await answerFeature(m[2], 'approve', f.title)) location.hash = back }
+    else { await answerDesign(t, 'approve', ''); location.hash = back }
+  }
+  $('studioview').replaceChildren(...[
+    el('div', { class: 'studio-head' },
+      el('div', {}, el('p', { class: 'studio-crumb' }, whole ? el('a', { href: back }, 'The whole feature' + (f?.design.screens.length ? ': ' + f.design.screens.map((n) => '#' + n).join(', ') + (f.design.screens.length === 1 ? ' waits' : ' wait') + ' for this design' : '')) : el('a', { href: back }, repo + ' #' + number)), el('h1', {}, t?.title ?? (whole ? 'This feature is not on the board any more' : 'This ticket is not on the board any more'))),
+      whole && (state === 'drawing' || state === 'waiting') && el('button', { type: 'button', class: 'btn', onclick: async () => { if (await answerFeature(m[2], 'skip', f.title)) location.hash = back } }, 'Build without a design'),
+      waiting && el('button', { type: 'button', class: 'btn main', onclick: approve }, 'Approve version ' + latest)),
+    !waiting && t && state !== 'drawing' && el('p', { class: 'note' }, state === 'approved' ? 'You approved this design. The team builds from version ' + (whole ? f.design.version ?? latest : latest) + '.' : state === 'skipped' ? (f?.design?.why ? 'The manager judged that this feature needs no design: ' + f.design.why : 'You chose to build this feature with no design.') : 'This design is not waiting for your answer right now.'),
+    design ? clickable(repo, t) : el('p', { class: 'lede' }, state === 'drawing' ? 'The designer is reading the app and drawing the first version. It appears here when the reply on the left ends. You can leave this page: it carries on.' : whole ? 'There is no design for this feature yet. Ask the designer on the left to draw it.' : 'There is no clickable design for this ticket yet. Ask the designer on the left to make one.')
+  ].filter(Boolean))
+}
+addEventListener('hashchange', () => { studioShown = ''; loadStudio(true) })
+
 async function loadTicket() {
   clearTimeout(ticketTimer)
   const m = onTicket()
@@ -1456,7 +1795,40 @@ async function loadTicket() {
   renderTicket()
   const res = await fetch('/api/ticket?repo=' + encodeURIComponent(repo) + '&number=' + number).catch(() => null)
   if (ticketFor === id && (res?.ok || !ticketMore)) { ticketMore = res?.ok ? await res.json() : { pr: null, history: [], failed: true }; renderTicket() }
+  loadSteps()
   ticketTimer = setTimeout(loadTicket, 30000)
+}
+/** The steps the agents took on the open ticket, and what one is writing now. Asked for again each time the board says something changed. */
+let ticketSteps = null, stepsFor = ''
+async function loadSteps() {
+  const m = onTicket()
+  if (!m) return
+  const id = decodeURIComponent(m[1]) + '/' + m[2]
+  const res = await fetch('/api/steps?repo=' + m[1] + '&number=' + m[2]).catch(() => null)
+  if (!res?.ok || onTicket()?.[0] !== m[0]) return
+  ticketSteps = await res.json()
+  stepsFor = id
+  renderTicket()
+}
+/** Stages whose step list you opened or closed yourself, kept while the page redraws. */
+const stepsOpen = new Map()
+function stepsPart(t, repo) {
+  const stages = stepsFor === repo + '/' + t.number ? (ticketSteps?.stages ?? []) : []
+  if (!stages.length) return false
+  const live = t.status?.live && t.status.stage ? t.status : null
+  return stages.map((st, i) => {
+    const key = repo + '/' + t.number + '/' + st.start
+    const now = live && i === stages.length - 1 && st.stage === live.stage
+    const who = memberOf(st.role)
+    const box = el('details', { class: 'tk-steps' + (now ? ' now' : '') },
+      el('summary', {}, (who?.m.name ?? st.role ?? 'Agent') + ', ' + st.station.toLowerCase() + (st.round > 1 ? ', round ' + st.round : '') + ': ',
+        el('span', { class: 'note' }, st.steps.length + (st.steps.length === 1 ? ' step' : ' steps') + (now ? ', working now' : '') + ', started ' + WHEN(st.start))),
+      st.steps.length ? el('ol', {}, st.steps.map((s) => el('li', {}, el('time', {}, new Date(s.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })), el('span', { class: 'step-words', title: s.raw ?? '' }, s.text)))) : el('p', { class: 'note' }, now ? 'No step yet.' : 'No steps were kept for this stage.'),
+      now && ticketSteps.saying && el('div', { class: 'saying' }, el('p', { class: 'note' }, 'Writing now. This is shown while it happens and not kept.'), el('pre', {}, ticketSteps.saying)))
+    box.open = stepsOpen.get(key) ?? Boolean(now)
+    box.addEventListener('toggle', () => stepsOpen.set(key, box.open))
+    return box
+  })
 }
 /** The pull request's text cut at its "## " headings, in order. */
 function prParts(body) {
@@ -1473,6 +1845,89 @@ const MUST_READ = /^(unresolved|for you to check|merge danger)/i
 /** Which picture the viewer shows, and which long lists you opened, kept while the page redraws. */
 const pos = { shots: 0, designs: 0 }
 const folded = new Set()
+// The clickable design. An agent wrote the page, so the frame gives it its own scripts and nothing of the board.
+let designAt = {}
+/** What came of each point the person sent back: the developer's answer, and the reviewer's check of it. */
+function pointsPart(part, e) {
+  const points = e?.points
+  if (!points?.length) return null
+  const answer = (p) => (p.answer === 'done' ? ['met', 'Done'] : p.answer === 'disagreed' ? ['warn', 'Disagreed'] : p.answer === 'conflict' ? ['bad', 'Contradicts the ticket'] : ['none', 'No answer'])
+  const check = (p) => (p.check === 'confirmed' ? ['met', 'Confirmed'] : p.check === 'not done' ? ['bad', 'Not found in the work'] : p.check === 'conflict' ? ['bad', 'Contradicts the ticket'] : ['none', 'Not checked'])
+  return part('What you sent back, and what came of it',
+    el('p', { class: 'note', style: 'margin:0 0 10px' }, 'From the run that ended on ' + WHEN(e.ts) + '. Every point gets an answer from the developer, and the reviewer checks each answer against the work.'),
+    el('table', { class: 'proof-table points-table' },
+      el('thead', {}, el('tr', {}, el('th', {}, 'Point'), el('th', {}, 'What the developer did'), el('th', {}, 'Checked by the reviewer'))),
+      el('tbody', {}, points.map((p) => el('tr', {},
+        el('td', {}, el('span', { class: 'note' }, p.n + '. From ' + p.from + (p.at ? ', on ' + p.at : '')), el('div', { style: 'white-space:pre-wrap' }, p.text.length > 400 ? p.text.slice(0, 380).replace(/\s+\S*$/, '') + '…' : p.text)),
+        el('td', { style: 'white-space:normal' }, el('span', { class: 'proof-mark ' + answer(p)[0] }, answer(p)[1]), p.say && el('div', {}, p.say)),
+        el('td', {}, el('span', { class: 'proof-mark ' + check(p)[0] }, check(p)[1]), p.checkSay && el('div', {}, p.checkSay)))))))
+}
+/** Every pull request of the feature read together: what was found, and for this ticket's findings a way to send them back. */
+function reviewPart(part, f, t, repo) {
+  const r = f?.review
+  if (!r) return null
+  const mine = (x) => x.repo === repo && x.issue === t.number
+  const order = [...r.findings].sort((a, b) => Number(mine(b)) - Number(mine(a)))
+  return part('Review of the whole feature',
+    el('p', { class: 'proof-sum ' + (r.verdict === 'gaps' ? 'bad' : r.verdict === 'whole' ? 'met' : '') }, r.verdict === 'gaps' ? r.findings.length + (r.findings.length === 1 ? ' thing' : ' things') + ' found when every pull request of this feature was read together.' : r.verdict === 'whole' ? 'Every pull request of this feature was read together, and the parts add up.' : 'The feature could not be reviewed as a whole.', el('span', { class: 'note' }, ' Read on ' + WHEN(r.at) + ' by the reviewer. Nothing here was sent to the team: that is yours to decide.')),
+    r.summary && el('p', { style: 'white-space:pre-wrap;margin:0 0 12px' }, r.summary),
+    ...order.map((x) => el('div', { class: 'review-find' + (mine(x) ? ' here' : '') },
+      el('h3', {}, x.title),
+      el('p', {}, x.what),
+      x.lost && el('p', {}, el('b', {}, 'What the user loses: '), x.lost),
+      el('div', { class: 'row' },
+        mine(x) ? (t.pr && !t.pr.merged ? el('button', { class: 'btn', type: 'button', onclick: () => tryAgain(t, x.say) }, 'Send this back to the team') : el('span', { class: 'note' }, 'This ticket has no open pull request to send it back on.'))
+          : x.issue !== undefined ? el('a', { href: '#ticket/' + encodeURIComponent(x.repo) + '/' + x.issue }, 'It belongs to ' + x.repo + ' #' + x.issue + ': open that ticket to send it back')
+          : el('span', { class: 'note' }, 'No single ticket can fix this one. It is yours to decide.')))))
+}
+/** The proof the pull request carries: a result for each criterion, the checks as the runner ran them, and where to look first. */
+function proofPart(part, e) {
+  const p = e?.proof
+  if (!p) return null
+  const mark = (c) => (c.result === 'met' ? ['met', 'Met'] : c.result === 'not met' ? ['bad', 'Not met'] : c.result === 'not checked' ? ['warn', 'Not checked'] : ['none', 'No result'])
+  const added = p.changed.reduce((n, c) => n + c.added, 0), removed = p.changed.reduce((n, c) => n + c.removed, 0)
+  return part('The proof',
+    el('p', { class: 'proof-sum ' + (p.missing.length ? 'bad' : 'met') }, p.missing.length ? 'Not complete, so the pull request is a draft.' : 'Complete: a result for every criterion' + (p.checks ? ', and the checks pass.' : '. This repo has no checks set up.'), el('span', { class: 'note' }, ' Worked out by the runner on ' + WHEN(e.ts) + '.')),
+    p.missing.length > 0 && el('ul', { class: 'proof-missing' }, p.missing.map((m) => el('li', {}, m))),
+    p.criteria.length > 0 ? el('table', { class: 'proof-table' },
+      el('thead', {}, el('tr', {}, el('th', {}, 'What the ticket asks'), el('th', {}, 'Result'), el('th', {}, 'How it was checked'))),
+      el('tbody', {}, p.criteria.map((c) => el('tr', {}, el('td', {}, c.text), el('td', {}, el('span', { class: 'proof-mark ' + mark(c)[0] }, mark(c)[1])), el('td', {}, c.how ?? (c.result ? '' : 'Nobody on the team gave a result for this one.'), c.by && el('span', { class: 'note' }, ' (' + c.by.toLowerCase() + ')'))))))
+      : el('p', { class: 'note' }, 'The ticket lists no acceptance criteria as a checklist, so none could be marked.'),
+    el('h3', {}, 'Checks, run by the runner itself after the last commit'),
+    p.checks ? el('ul', { class: 'proof-checks' }, p.checks.map((c) => el('li', {}, el('span', { class: 'proof-mark ' + (c.ok ? 'met' : 'bad') }, c.ok ? 'Passed' : 'Failed'), ' ', el('code', {}, c.command), !c.ok && c.tail && el('pre', {}, c.tail))))
+      : el('p', { class: 'note' }, 'This repo has no checks set up, so none were run. Add them on the Repos page.'),
+    el('h3', {}, 'Look at this first'),
+    el('ul', { class: 'proof-first' },
+      el('li', {}, el('b', {}, 'What changed: '), p.changed.length + (p.changed.length === 1 ? ' file, ' : ' files, ') + added + ' added and ' + removed + ' removed.'),
+      el('li', {}, el('b', {}, 'Riskiest part: '), p.riskiest ?? 'The reviewer named none.'),
+      el('li', {}, el('b', {}, 'Outside the ticket\'s area: '), p.outside === undefined ? 'The ticket names no file or folder, so this could not be worked out.' : p.outside.length ? p.outside.join(', ') : 'Nothing. Every changed file is one the ticket names, beside one, or a test.')))
+}
+const featureOf = (repo, t) => lastState?.features.find((f) => f.tickets.some((x) => (x.repo ?? f.repo) === repo && x.number === t.number))
+function clickable(repo, t) {
+  const { versions, checked } = t.design.design
+  const key = repo + '#' + t.number
+  const latest = versions.at(-1)
+  if (!versions.includes(designAt[key])) designAt[key] = latest
+  const src = (v) => '/design/' + encodeURIComponent(repo) + '/' + t.number + '/v' + v + '.html'
+  const frame = el('iframe', { class: 'design-frame', sandbox: 'allow-scripts', referrerpolicy: 'no-referrer', title: 'The design for ' + (t.label ?? 'ticket ' + t.number) + ', version ' + designAt[key], src: src(designAt[key]) })
+  const full = el('a', { class: 'btn', href: src(designAt[key]), target: '_blank', rel: 'noopener noreferrer' }, 'Open in a full tab')
+  const save = el('a', { class: 'btn', href: src(designAt[key]) + '?download', download: '' }, 'Download')
+  const old = el('span', { class: 'design-old' })
+  const show = (v) => {
+    designAt[key] = v
+    frame.src = full.href = src(v); save.href = src(v) + '?download'
+    frame.title = 'The design for ' + (t.label ?? 'ticket ' + t.number) + ', version ' + v
+    old.textContent = v === latest ? '' : 'This is an earlier version. Your answer below is about version ' + latest + '.'
+    for (const b of pick.querySelectorAll('button')) b.setAttribute('aria-pressed', String(Number(b.dataset.v) === v))
+  }
+  const pick = el('span', { class: 'design-versions', role: 'group', 'aria-label': 'Version' }, versions.length > 1 && versions.map((v) => el('button', { type: 'button', 'data-v': String(v), onclick: () => show(v) }, v === latest ? 'Version ' + v + ' (latest)' : 'Version ' + v)))
+  const box = el('div', { class: 'design-live' },
+    el('div', { class: 'design-bar' }, el('b', {}, 'Click through it'), pick, el('span', { class: 'design-grow' }), !checked && el('span', { class: 'tag', title: 'This repo has no browser set up, so the designer could not open the page to check it or take pictures of it.' }, 'Not checked in a browser'), full, save),
+    frame, old,
+    el('p', { class: 'note', style: 'margin:8px 0 0' }, 'It runs here with made-up data. It is locked: it cannot reach the board, your machine or the internet. The download is one file you can send to someone.'))
+  show(designAt[key])
+  return box
+}
 function viewer(repo, t, kind = 'shots') {
   const design = kind === 'designs'
   const shots = (design ? t.design : t.shots).shots
@@ -1499,6 +1954,24 @@ function viewer(repo, t, kind = 'shots') {
   show(Math.min(pos[kind], shots.length - 1))
   return box
 }
+const STOP_KINDS = { work: 'The work is not finished', unchecked: 'Part of it could not be checked', environment: 'The machine or the repo, not the work', decision: 'A decision that is yours', kiln: 'Kiln itself failed', limit: 'A limit was reached', design: 'A design to approve', report: 'A report to read', review: 'Yours to review' }
+/** Why this ticket stopped: the kind of stop, who stopped it, the reason, how often, and what to do next. */
+function stopBox(t, repo) {
+  const s = t.stop
+  if (!s || !['needs-you', 'stopped'].includes(t.stage)) return null
+  const item = (label, value, cls) => el('div', {}, el('dt', {}, label), el('dd', cls ? { class: cls } : {}, value))
+  return el('div', { class: 'stopbox', 'data-kind': s.kind, role: 'status' },
+    el('p', { class: 'kind' }, 'Why it stopped: ' + (STOP_KINDS[s.kind] ?? s.kind)),
+    el('p', { class: 'reason' }, s.reason),
+    el('dl', {},
+      item('Stopped by', s.by === 'Manager' ? managerName : s.by),
+      s.round > 1 && item('Round', String(s.round)),
+      item('Since', WHEN(s.since) + (AGO(s.since) ? ' (' + AGO(s.since) + ' ago)' : '')),
+      s.times > 1 && item('For this reason', s.times + ' times in a row', 'again')),
+    el('p', { class: 'nextdo' }, el('b', {}, 'What to do: '), s.next.text),
+    s.detail && s.detail.trim() !== s.reason.trim() && el('details', {}, el('summary', {}, 'All of what was said'), el('div', {}, s.detail)),
+    s.log && el('p', { style: 'margin:8px 0 0' }, el('button', { class: 'link', type: 'button', onclick: () => showLog(s.log, '#' + t.number + ' where it stopped') }, 'Read the log of where it stopped')))
+}
 /** The one thing this ticket needs from you now, with the button that does it. */
 function todoOf(t, f, history) {
   const pr = t.pr
@@ -1508,6 +1981,9 @@ function todoOf(t, f, history) {
   const block = (quiet, lead, more, ...buttons) => el('div', { class: 'todo' + (quiet ? ' quiet' : '') }, el('p', { class: 'lead' }, lead), more && el('p', { class: 'more' }, more), buttons.some(Boolean) && el('div', { class: 'row' }, ...buttons))
   const built = (w) => f.tickets.find((x) => w.endsWith('#' + x.number) && x.pr)
   const under = (t.waits ?? []).map(built).filter(Boolean)
+  // An agent that has taken no step for a long time: the one thing to do is restart it.
+  if (t.status?.stuck) return block(false, 'The agent looks stuck', (t.status.reason ?? 'No step for a long time.') + ' Restarting stops the run it is in and starts this ticket again.',
+    el('button', { class: 'do', type: 'button', onclick: () => restartAgent(t) }, 'Restart the agent'), openPr && Object.assign(openPr, { className: 'do alt' }))
   if (t.stage === 'pr-open') return block(false, 'Yours to review and merge',
     [under.length ? 'It is built on ' + under.map((x) => 'PR #' + x.pr.number).join(' and ') + ', so review that first.' : '', CHECKS[pr?.checks] ? 'Its ' + CHECKS[pr.checks] + '.' : '', t.shots ? '' : t.showable ? 'Nobody has photographed it yet.' : ''].filter(Boolean).join(' '),
     openPr, copy, pr && el('button', { class: 'do alt', type: 'button', onclick: () => tryAgain(t) }, 'Send back to the team'), show)
@@ -1519,23 +1995,40 @@ function todoOf(t, f, history) {
         el('button', { class: 'do', type: 'button', onclick: () => answerDesign(t, 'changes', box.value) }, 'Send to the designer'),
         el('button', { class: 'do alt', type: 'button', onclick: () => { ask.hidden = true } }, 'Cancel')))
     const out = block(false, 'The design is yours to approve',
-      (t.designReview.round > 1 ? 'The designer redrew it with the changes you asked for. ' : '') + 'Look at the frames under "The design" below. Nothing is built until you approve it.',
+      (t.designReview.round > 1 ? 'The designer redrew it with the changes you asked for. ' : '') + 'Click through it under "The design" below. Nothing is built until you approve it.',
       el('button', { class: 'do', type: 'button', onclick: () => answerDesign(t, 'approve', '') }, 'Approve the design'),
       el('button', { class: 'do alt', type: 'button', onclick: () => { ask.hidden = false; box.focus() } }, 'Ask for changes'))
     out.append(ask)
     return out
   }
-  if (t.designReview && t.designReview.state !== 'waiting' && t.stage === 'queued') return block(true, t.designReview.state === 'approved' ? 'You approved the design' : 'You asked the designer for changes',
+  if (t.designReview && t.designReview.state !== 'waiting' && t.stage === 'queued') return block(true, t.designReview.state === 'approved' ? (t.designReview.by === 'runner' ? 'The design is built without waiting for you' : 'You approved the design') : 'You asked the designer for changes',
     t.designReview.state === 'approved' ? 'The team builds it on the next run.' : 'It is redrawn on the next run, then comes back to you. You asked: ' + inShortText(t.designReview.changes ?? ''),
     el('button', { class: 'do alt', type: 'button', onclick: () => buildFirst(t) }, 'Start that run now'))
   if (t.stage === 'needs-you') {
     const last = history.findLast?.((e) => e.kind === 'handback')
-    return block(false, 'The team could not finish this. It needs you.', last?.detail ? inShortText(last.detail) : t.note,
+    const report = history.findLast?.((e) => e.kind === 'report')
+    if (report && !pr && (!last || report.ts > last.ts)) return block(false, 'The check is done. Read the report.', (report.detail ?? '').split('\n')[0] + ' The full report is under "The report" below and as a comment on the ticket. Close the ticket on GitHub when you are satisfied.',
+      el('a', { class: 'do', href: t.url, target: '_blank', rel: 'noopener' }, 'Open the ticket on GitHub'))
+    // Never tried by the team: the manager either left it with you, or has not looked at it yet.
+    const kept = history.findLast?.((e) => e.kind === 'assigned')
+    if (!last && !pr) return kept ? block(false, managerName + ' left this one with you', kept.detail ?? t.note) : block(true, 'Waiting for ' + managerName + ' to hand it out', 'It was labelled for a person when it was written. On the next run ' + managerName + ' decides whether a team member can do it, and it only stays with you if nobody can.')
+    // A draft opened for incomplete proof has no hand-back line: the reason is the proof's own, or the last verdict that was not a pass.
+    const proof = history.findLast?.((e) => e.kind === 'proof' && e.detail)
+    const stuck = history.findLast?.((e) => e.kind === 'staged' && e.verdict === 'changes' && e.detail)
+    // A point that was sent back contradicts the ticket: nothing was built for it, and only the person can say which stands.
+    const sent = history.findLast?.((e) => e.kind === 'points')
+    const clash = (sent?.points ?? []).filter((p) => p.answer === 'conflict' || p.check === 'conflict')
+    if (clash.length && (!last || sent.ts > last.ts)) return block(false, clash.length === 1 ? 'A point you sent back contradicts the ticket. Decide which stands.' : clash.length + ' points you sent back contradict the ticket. Decide which stand.',
+      clash.map((p) => 'Point ' + p.n + ', from ' + p.from + ': "' + inShortText(p.text) + '" Against the ticket: ' + inShortText((p.answer === 'conflict' ? p.say : p.checkSay) ?? p.say ?? p.checkSay ?? 'the team did not say where.')).join(' ') + ' Nothing was built for ' + (clash.length === 1 ? 'it' : 'them') + ', either way. Change the ticket or withdraw the point, then send it back.',
+      el('a', { class: 'do', href: t.url, target: '_blank', rel: 'noopener' }, 'Open the ticket on GitHub'), pr && el('button', { class: 'do alt', type: 'button', onclick: () => tryAgain(t) }, 'Send it back to the team'), openPr && Object.assign(openPr, { className: 'do alt' }))
+    const why = last?.detail ? inShortText(last.detail) : proof && (!last || proof.ts > last.ts) ? proof.detail + (pr ? ' The pull request has the details under "Unresolved".' : '') : stuck ? (stuck.role ?? 'The team') + ' still wanted changes: ' + inShortText(stuck.detail) : t.note
+    // The box above says why it stopped. This says what can be pressed.
+    return block(false, t.stop ? 'What you can do' : 'The team could not finish this. It needs you.', t.stop ? '' : why,
       pr && el('button', { class: 'do', type: 'button', onclick: () => tryAgain(t) }, 'Send it back to the team'), openPr && Object.assign(openPr, { className: 'do alt' }), show)
   }
-  if (t.stage === 'stopped') return block(false, 'The run stopped partway', t.note ?? 'The logs below say how far it got.', el('button', { class: 'do', type: 'button', onclick: () => buildFirst(t) }, 'Start it again'))
+  if (t.stage === 'stopped') return block(false, 'The run stopped partway', t.stop ? t.stop.next.text : (t.note ?? 'The logs below say how far it got.'), el('button', { class: 'do', type: 'button', onclick: () => buildFirst(t) }, 'Start it again'))
   if (t.stage === 'queued') return block(false, 'Ready to build', t.note, el('button', { class: 'do', type: 'button', onclick: () => buildFirst(t) }, 'Build this now'))
-  if (RUNNING.includes(t.stage)) return block(true, t.role ? 'With ' + t.role + (t.round > 1 ? ', round ' + t.round : '') + ' now' : 'The team is on it', 'Nothing for you to do until it reaches your review.', openPr && Object.assign(openPr, { className: 'do alt' }))
+  if (RUNNING.includes(t.stage)) return block(true, t.role ? 'With ' + t.role + (t.round > 1 ? ', round ' + t.round : '') + ' now' : 'The team is on it', (t.status?.quiet ? t.status.reason + ' ' : '') + 'Nothing for you to do until it reaches your review.', openPr && Object.assign(openPr, { className: 'do alt' }))
   if (t.stage === 'merged') return block(true, 'Shipped', 'Merged' + (pr?.merged ? ' on ' + WHEN(pr.merged) : '') + '.', openPr && Object.assign(openPr, { className: 'do alt' }), show)
   if (t.stage === 'blocked') return block(true, 'Waiting', t.note ?? (t.waits?.length ? 'Waits on ' + t.waits.join(', ') + '.' : ''))
   return block(true, (STAGES[t.stage] ?? [t.stage])[0], t.note, openPr && Object.assign(openPr, { className: 'do alt' }))
@@ -1559,7 +2052,7 @@ function renderTicket() {
   const t = f?.tickets.find((x) => (x.repo ?? f.repo) === repo && x.number === number)
   if (!t) return void ($('ticketrail').replaceChildren(back()), $('ticket').replaceChildren(el('p', { style: 'margin:0;max-width:60ch' }, 'This ticket is not on the board. It may be closed for more than a week, or in a repo that is not set up here.')))
   // Redrawn only when something changed, so the picture you are on and what you unfolded stay as they are.
-  const mark = JSON.stringify([t, f.tickets.map((x) => [x.number, x.stage, x.title, x.pr?.number, x.role]), ticketMore])
+  const mark = JSON.stringify([t, f.tickets.map((x) => [x.number, x.stage, x.title, x.pr?.number, x.role]), ticketMore, stepsFor, ticketSteps])
   if (mark === ticketShown) return
   ticketShown = mark
   const [name, tone] = STAGES[t.stage] ?? [t.stage, 'idle']
@@ -1584,7 +2077,8 @@ function renderTicket() {
     el('p', { class: 'sum' }, (f.card ? 'Radar ' + f.card + '. ' : '') + done + ' of ' + f.tickets.length + ' merged.' + (f.tickets.length > 1 && done < f.tickets.length ? ' Merge them top to bottom.' : '')),
     el('div', { class: 'bar', role: 'presentation' }, el('i', { style: 'width:' + Math.round((100 * done) / f.tickets.length) + '%' })),
     el('ul', { class: 'slices' }, f.tickets.map((x) => {
-      const [n] = STAGES[x.stage] ?? [x.stage]
+      const [stage] = STAGES[x.stage] ?? [x.stage]
+      const n = x.stage === 'needs-you' && x.designReview?.state === 'waiting' ? 'Design to approve' : stage
       const here = x === t
       return el('li', {}, el('a', { class: 'slice', href: '#ticket/' + encodeURIComponent(x.repo ?? f.repo) + '/' + x.number, 'data-tone': toneOf({ t: x, station: x.station }), ...(here ? { 'aria-current': 'page' } : {}) },
         el('span', { class: 'where' }, el('span', {}, (x.repo ?? f.repo) + ', issue #' + x.number), x.pr && el('span', {}, 'PR #' + x.pr.number)),
@@ -1606,8 +2100,11 @@ function renderTicket() {
       fact('PR', t.pr ? [link(t.pr.url, '#' + t.pr.number), ' ', copyButton(t.pr.url, 'PR #' + t.pr.number)] : 'None yet'),
       fact('Radar', f.card ?? 'None'),
       t.pr?.checks && fact('Checks', ((c) => c[0].toUpperCase() + c.slice(1))((CHECKS[t.pr.checks] ?? t.pr.checks.toLowerCase()).replace('checks ', ''))),
-      fact('Now', el('span', { class: 'stamp ' + tone }, t.stage === 'working' && t.label ? t.label : name))),
+      fact('Now', [el('span', { class: 'stamp ' + tone }, t.stage === 'working' && t.label ? t.label : name),
+        // Why it is where it is, and for how long.
+        t.status?.reason && el('span', { class: 'because' }, (t.stop && ['needs-you', 'stopped'].includes(t.stage) ? STOP_KINDS[t.stop.kind] ?? t.status.reason : t.status.reason).replace(/[.\s]+$/, '') + (AGO(t.status.since) ? ', for ' + AGO(t.status.since) : ''))])),
     el('h1', {}, t.title),
+    stopBox(t, repo),
     todoOf(t, f, history),
     ...must.map((p) => {
       const long = p.text.length > 600
@@ -1632,9 +2129,25 @@ function renderTicket() {
     }),
     t.why?.length > 0 && el('div', { class: 'check' }, el('h2', {}, 'Why it is here'), el('ul', {}, t.why.map((w) => el('li', {}, w)))),
 
-    t.design?.shots.length > 0 && part('The design',
+    proofPart(part, history.findLast((e) => e.kind === 'proof')),
+    pointsPart(part, history.findLast((e) => e.kind === 'points')),
+    // Every earlier time it was sent back, newest first, so no round's answers are lost.
+    ...history.filter((e) => e.kind === 'points' && e.points?.length).slice(0, -1).reverse().map((e) => el('details', { class: 'tk-part' }, el('summary', {}, 'An earlier send-back, from the run that ended on ' + WHEN(e.ts)), pointsPart((_, ...kids) => el('div', {}, ...kids.filter(Boolean)), e))),
+    reviewPart(part, f, t, repo),
+    usedPart(part, ticketMore?.used, lastState?.usage?.limits.ticket),
+
+    history.some((e) => e.kind === 'report') && part('The report',
+      el('p', { class: 'note', style: 'margin:0 0 10px' }, 'Written on ' + WHEN(history.findLast((e) => e.kind === 'report').ts) + ' by the ' + (history.findLast((e) => e.kind === 'report').role ?? 'tester').toLowerCase() + '. No code was changed, so there is no pull request.'),
+      el('div', { style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, history.findLast((e) => e.kind === 'report').detail ?? '')),
+
+    featureOf(repo, t)?.design && part('The design of this feature', (queueMicrotask(drawStrips), el('div', { 'data-design-strip': featureOf(repo, t).design.id, 'data-title': featureOf(repo, t).title }))),
+
+    (t.design?.shots.length > 0 || t.design?.design) && part('The design',
       t.designReview && el('p', { class: 'note', style: 'margin:0 0 10px' }, t.designReview.state === 'approved' ? 'Approved by you on ' + WHEN(t.designReview.at) + '.' + (t.designReview.changes ? ' You said: ' + t.designReview.changes : '') : t.designReview.state === 'changes' ? 'You asked for changes on ' + WHEN(t.designReview.at) + ': ' + t.designReview.changes : 'Waiting for you to approve it' + (t.designReview.round > 1 ? ' (drawing ' + t.designReview.round + ')' : '') + '.'),
-      viewer(repo, t, 'designs'),
+      t.design.design && t.designReview?.state === 'waiting' && el('p', { style: 'margin:0 0 4px' }, el('a', { class: 'btn main', href: '#design/' + encodeURIComponent(repo) + '/' + t.number }, 'Change it with the designer')),
+      t.design.design && clickable(repo, t),
+      t.design.shots.length > 0 && t.design.design && el('h3', { class: 'design-h' }, 'A picture of each state'),
+      t.design.shots.length > 0 && viewer(repo, t, 'designs'),
       el('p', { class: 'note', style: 'margin-top:10px' }, 'Drawn by the ' + (t.design.by ?? 'UI designer').toLowerCase() + ' on ' + WHEN(t.design.at) + ', from the app\'s own colours, type and spacing. It is a drawing of what to build, not the app running.'),
       t.design.note && el('details', {}, el('summary', {}, 'The tokens and components it is built from'), el('div', { class: 'md' }, markdown(t.design.note)))),
 
@@ -1644,9 +2157,10 @@ function renderTicket() {
       t.shots?.note && el('details', {}, el('summary', {}, 'What the pictures do and do not show'), el('div', { class: 'md' }, markdown(t.shots.note))),
       !t.shots && el('p', { class: 'note' }, t.showable ? 'No pictures yet. Show me the screen, above, has the factory run this ticket and photograph what changed.' : 'This ticket has no pull request with a screen to show.')),
 
+    part('Step by step', ...(stepsPart(t, repo) || [])),
     part('How the team got here',
       t.plan && el('p', {}, el('strong', {}, managerName + "'s plan: "), t.plan),
-      history.length > 0 && el('ol', { class: 'tk-log' }, history.map((e) => { const [what, why] = decisionOf(e); return el('li', {}, el('time', {}, WHEN(e.ts)), el('div', {}, el('strong', {}, what), why && (why.length > 320 ? el('details', {}, el('summary', {}, why.slice(0, 160).replace(/\s+\S*$/, '') + '… (read all)'), el('div', { class: 'md' }, markdown(why))) : el('p', {}, inline(why))))) })),
+      history.length > 0 && el('ol', { class: 'tk-log' }, history.map((e) => { const [what, why] = decisionOf(e); return el('li', {}, el('time', {}, WHEN(e.ts)), el('div', {}, el('strong', {}, what), e.log && [' ', el('button', { class: 'link', type: 'button', onclick: () => showLog(e.log, '#' + t.number + ' ' + what.toLowerCase()) }, 'log')], why && (why.length > 320 ? el('details', {}, el('summary', {}, why.slice(0, 160).replace(/\s+\S*$/, '') + '… (read all)'), el('div', { class: 'md' }, markdown(why))) : el('p', {}, inline(why))))) })),
       !t.plan && !history.length && el('p', { class: 'note' }, !ticketMore ? 'Loading…' : ticketMore.failed ? COULD_NOT_READ : 'The team has not started on this ticket on this machine.'),
       (t.plan || history.length > 0) && ticketMore?.failed && el('p', { class: 'note' }, COULD_NOT_READ)),
 
@@ -1663,37 +2177,162 @@ addEventListener('hashchange', () => { if (onTicket()) { scrollTo(0, 0); pos.sho
 let managerName = 'Manager'
 let managerFace = 0
 const MOST = 6
+// How much the manager does unasked, and what she did. What is newer than the last look is counted and marked.
+const MODE_WORDS = { asked: ['Only when asked', 'She never acts on her own.'], watch: ['Watch', 'She tries a failed ticket again once when the failure was not the work, restarts a stuck agent once, and tells you when something needs you.'], build: ['Keep building', 'As Watch, and she starts the next ready ticket whenever nothing is running, up to the daily limit.'] }
+let didOpen = false
+// ---- What the factory uses: tokens first, the estimate beside them ----
+const TOK = (n) => (n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n)) + ' tokens'
+const USD = (n) => '$' + (n >= 100 ? Math.round(n) : n.toFixed(2))
+const LIST = 'at list price, not your bill'
+function renderUsage(state) {
+  const u = state.usage
+  if (!u) return $('usage').replaceChildren()
+  const t = u.today
+  const parts = [['the team', t.team], [managerName, t.manager], ['prepared ahead', t.prepare], ['chats', t.chat], ['the designer in the studio', t.design]].filter(([, l]) => l.sessions)
+  const limit = u.limits.daily ? ' Today\'s limit is ' + USD(u.limits.daily) + '.' : ' No daily limit is set.'
+  $('usage').replaceChildren(...[
+    u.hold && el('p', { class: 'usage-hold', role: 'alert' }, u.hold, ' ', !u.paused && el('a', { href: '#settings' }, 'Change the limit')),
+    el('p', { class: 'usage-line' }, el('b', {}, 'Used today: '),
+      t.all.sessions ? TOK(t.all.tokens) + ', about ' + USD(t.all.dollars) + ' ' + LIST + '.' : 'nothing yet.',
+      parts.length > 1 && ' ' + parts.map(([who, l]) => who + ' ' + USD(l.dollars)).join(', ') + '.',
+      limit, ' ', el('a', { href: '#insights' }, 'More'))
+  ].filter(Boolean))
+}
+function usagePanel(u) {
+  if (!u || !u.roles.length) return el('section', { class: 'panel' }, el('h2', {}, 'Usage'), el('p', { class: 'lede' }, 'No session has reported its usage yet. It shows here after the next run.'))
+  const row = (name, l) => el('tr', {}, el('td', {}, name), el('td', { class: 'num' }, String(l.sessions)), el('td', { class: 'num' }, TOK(l.tokens)), el('td', { class: 'num' }, USD(l.dollars)))
+  const head = (first) => el('thead', {}, el('tr', {}, el('th', {}, first), el('th', { class: 'num' }, 'Sessions'), el('th', { class: 'num' }, 'Tokens'), el('th', { class: 'num' }, 'Estimate')))
+  const all = u.sendBacks.dollars + u.firstRounds.dollars
+  return el('section', { class: 'panel' }, el('h2', {}, 'Usage'),
+    el('p', { class: 'lede' }, 'Tokens are what the sessions reported. The estimate is ' + LIST + ': on a subscription nothing is charged per token, and nothing reports how much of your plan is left.'),
+    el('h3', {}, 'By role, since the log began'),
+    el('table', { class: 'stages' }, head('Who'), el('tbody', {}, u.roles.map((r) => row(r.role, r.line)))),
+    el('h3', {}, 'What being sent back costs'),
+    el('p', {}, u.sendBacks.sessions ? 'Rounds after the first used ' + TOK(u.sendBacks.tokens) + ', about ' + USD(u.sendBacks.dollars) + ': ' + Math.round((u.sendBacks.dollars / all) * 100) + '% of what the team used.' : 'Nothing yet: no work has been sent back since usage was recorded.'),
+    el('h3', {}, 'By day'),
+    el('table', { class: 'stages' }, el('thead', {}, el('tr', {}, el('th', {}, 'Day'), el('th', { class: 'num' }, 'Team'), el('th', { class: 'num' }, 'Overhead'), el('th', { class: 'num' }, 'Tokens'), el('th', { class: 'num' }, 'Estimate'))),
+      el('tbody', {}, u.days.map((d) => el('tr', {}, el('td', {}, d.day), el('td', { class: 'num' }, USD(d.team.dollars)), el('td', { class: 'num' }, USD(d.overhead.dollars)), el('td', { class: 'num' }, TOK(d.all.tokens)), el('td', { class: 'num' }, USD(d.all.dollars)))))))
+}
+/** What one ticket used, stage by stage. */
+function usedPart(part, used, limit) {
+  if (!used?.all.sessions) return null
+  return part('What it used',
+    el('p', { style: 'margin:0 0 10px' }, el('b', {}, TOK(used.all.tokens)), ', about ' + USD(used.all.dollars) + ' ' + LIST + ', over ' + used.all.sessions + (used.all.sessions === 1 ? ' session.' : ' sessions.') + (limit ? ' The limit for one ticket is ' + USD(limit) + '.' : '')),
+    el('table', { class: 'proof-table' }, el('thead', {}, el('tr', {}, el('th', {}, 'Who'), el('th', {}, 'Tokens'), el('th', {}, 'Estimate'))),
+      el('tbody', {}, used.stages.map((s) => el('tr', {}, el('td', {}, s.role + (s.round > 1 ? ', round ' + s.round : '')), el('td', {}, TOK(s.line.tokens)), el('td', {}, USD(s.line.dollars)))))))
+}
+
+function renderManager(state) {
+  const m = state.manager
+  if (!m) return $('mgr').replaceChildren()
+  const seen = localStorage.getItem('kiln.didSeen') ?? ''
+  const fresh = m.did.filter((d) => d.ts > seen)
+  const setMode = async (body) => { const [ok, out] = await send('/api/manager', body); if (!ok) alert(out.error); refresh() }
+  const modes = el('div', { class: 'mgr-modes', role: 'radiogroup', 'aria-label': 'What ' + managerName + ' does without being asked' },
+    Object.entries(MODE_WORDS).map(([id, [label, what]]) => el('button', { type: 'button', role: 'radio', 'aria-checked': String(m.mode === id), title: what, onclick: () => m.mode !== id && setMode({ mode: id }) }, label)))
+  const limit = m.mode === 'build' && el('label', { class: 'mgr-limit' }, 'Starts at most ',
+    el('input', { type: 'number', min: '1', max: '100', value: String(m.dailyStarts), 'aria-label': 'Runs she may start in a day', onchange: (e) => setMode({ dailyStarts: Number(e.target.value) }) }), ' runs a day (' + m.startedToday + ' so far today)')
+  const toggle = el('button', { type: 'button', class: 'mgr-did', 'aria-expanded': String(didOpen), onclick: () => {
+    didOpen = !didOpen
+    if (!didOpen && m.did.length) localStorage.setItem('kiln.didSeen', m.did.at(-1).ts)
+    renderManager(state)
+  } }, m.did.length ? 'What ' + managerName + ' did' + (fresh.length ? ' (' + fresh.length + ' new)' : '') : managerName + ' has done nothing unasked')
+  if (!m.did.length) toggle.disabled = true
+  const away = !didOpen && fresh.length > 0 && el('p', { class: 'mgr-away' }, 'While you were away: ' + fresh.length + ' thing' + (fresh.length === 1 ? '' : 's') + (fresh.some((d) => d.needsYou) ? ', and something needs you. ' : '. ') + fresh.at(-1).text)
+  const list = didOpen && el('ol', { class: 'mgr-list' }, m.did.slice().reverse().map((d) => el('li', { class: (d.ts > seen ? 'new' : '') + (d.needsYou ? ' you' : '') },
+    el('time', { datetime: d.ts }, new Date(d.ts).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })),
+    el('span', {}, d.text),
+    d.issue && el('a', { href: '#ticket/' + encodeURIComponent(d.repo) + '/' + d.issue }, 'Open #' + d.issue))))
+  $('mgr').replaceChildren(...[el('div', { class: 'mgr-row' }, el('span', { class: 'mgr-label' }, 'Unasked, ' + managerName + ' may:'), modes, limit, toggle), el('p', { class: 'mgr-what' }, MODE_WORDS[m.mode][1]), away, list].filter(Boolean))
+}
+
+// What the pipeline manager asked to do from the Claude app. Nothing has changed: each waits for a press here.
+function renderHeld(state) {
+  const who = (state.team ?? []).find((m) => m.id === 'pipeline')
+  const name = who?.name ?? 'The ' + (who?.role ?? 'pipeline manager').toLowerCase()
+  $('heldbox').replaceChildren(...(state.held ?? []).map((a) => {
+    const answer = (yes) => async (e) => {
+      for (const b of e.target.closest('.row').querySelectorAll('button')) b.disabled = true
+      const [ok, out] = await send('/api/held', { id: a.id, yes })
+      if (!ok) alert(out.error)
+      else if (out.state === 'failed') alert('It could not be done: ' + (out.result ?? 'no reason given'))
+      refresh()
+    }
+    return el('div', { class: 'held' },
+      el('h3', {}, name + ' asks to do this, from the Claude app. Nothing has changed yet.'),
+      el('p', { class: 'held-why' }, a.says),
+      a.shows.map((s) => el('details', { class: 'held-one', open: a.shows.length < 3 ? '' : undefined },
+        el('summary', {}, s.title),
+        s.before !== undefined && el('div', { class: 'held-text' }, el('b', {}, 'Now'), el('div', { class: 'md' }, markdown(s.before || 'Nothing written.'))),
+        s.after !== undefined && el('div', { class: 'held-text after' }, el('b', {}, 'After'), el('div', { class: 'md' }, markdown(s.after || 'Nothing written.'))))),
+      el('div', { class: 'row' },
+        el('button', { type: 'button', class: 'btn main', onclick: answer(true) }, 'Yes, do it'),
+        el('button', { type: 'button', class: 'btn', onclick: answer(false) }, 'No')))
+  }))
+}
+
+/** How long ago, in a few words: "12 min", "5 h", "3 days". */
+const AGO = (ts) => { const m = Math.round((Date.now() - new Date(ts)) / 60000); return !ts || !(m >= 0) ? '' : m < 60 ? Math.max(1, m) + ' min' : m < 48 * 60 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' days' }
+/** The one button of a row in the list of what waits for you. */
+function inboxButton(i, first) {
+  const cls = 'do' + (first ? ' first' : '')
+  const press = (onclick) => el('button', { type: 'button', class: cls, onclick }, i.action)
+  if (i.id.startsWith('chore:')) return press(async () => { if (!confirm('Done? The tickets that waited for this can be built from the next run.')) return; const [ok, out] = await send('/api/chore', { id: i.id.slice(6), done: true }); if (!ok) alert(out.error); refresh() })
+  if (i.id.startsWith('stuck:')) return press(() => restartAgent({ repo: i.repo, number: i.issue }))
+  if (i.id.startsWith('held:')) return press(() => $('heldbox').scrollIntoView({ behavior: 'smooth', block: 'center' }))
+  return el('a', { class: cls, href: i.href }, i.action)
+}
+async function restartAgent(t) {
+  if (!confirm('Restart the agent on #' + t.number + ' in ' + t.repo + '? The run it is in is stopped and the ticket is started again.')) return
+  const [ok, out] = await send('/api/run', { restart: true, repo: t.repo, issue: t.number })
+  if (!ok) alert(out.error)
+  refresh()
+}
 function renderNext(steps, state) {
+  renderHeld(state)
+  renderManager(state)
+  renderUsage(state)
   const [now] = steps ?? []
-  if (!now) return $('next').replaceChildren()
+  const items = state.inbox ?? []
+  if (!now && !items.length) return $('next').replaceChildren()
   const tickets = state.features.flatMap((f) => f.tickets)
-  // Everything that waits on the person: the manager's steps, then the other pull requests open for review.
-  const named = new Set((steps ?? []).map((st) => st.href))
-  const rows = (steps ?? []).filter((st) => st.label).concat(tickets.filter((t) => t.stage === 'pr-open' && t.pr && !named.has(t.pr.url)).sort((a, b) => a.pr.number - b.pr.number)
-    .map((t) => ({ text: 'Review and merge PR #' + t.pr.number + ', "' + t.title + '".', href: t.pr.url, label: 'Open PR #' + t.pr.number })))
   const busy = tickets.filter((t) => RUNNING.includes(t.stage)).length
   const fresh = tickets.filter((t) => t.pr?.merged && Date.now() - new Date(t.pr.merged) < 86_400_000).length
-  const report = !now.label ? now.text : [
-    rows.length === 1 ? 'One thing is waiting on you.' : rows.length + ' things are waiting on you.',
-    'First: ' + now.text,
+  // Something the person could start, which is not a thing that waits for them: ready tickets with nothing running.
+  const idle = (steps ?? []).find((st) => st.act)
+  const report = !items.length ? now.text : [
+    items.length === 1 ? 'One thing is waiting on you.' : items.length + ' things are waiting on you.',
+    'First: ' + items[0].title + '. ' + items[0].why,
     busy ? 'The team is working on ' + busy + ' ticket' + (busy === 1 ? '' : 's') + '.' : 'Nothing is running.',
     fresh ? fresh + ' pull request' + (fresh === 1 ? ' was' : 's were') + ' merged in the last day.' : ''
   ].filter(Boolean).join(' ')
   const open = localStorage.getItem('kiln.reportList') !== 'closed'
-  const button = (st, first) => st.act
-    ? el('button', { type: 'button', class: 'do' + (first ? ' first' : ''), onclick: () => $(st.act).click() }, st.label)
-    : el('a', { class: 'do' + (first ? ' first' : ''), href: st.href, ...(st.href.startsWith('#') ? {} : { target: '_blank', rel: 'noopener' }) }, st.label)
+  const manyRepos = state.repos.length > 1
+  const row = (i, first) => el('li', {},
+    el('span', { class: 'n', 'aria-hidden': 'true' }, i.order ? String(i.order) : ''),
+    el('span', { class: 't' },
+      el('b', {}, i.title),
+      el('span', { class: 'ib-why' }, i.why),
+      el('span', { class: 'meta' }, [manyRepos && i.repo, AGO(i.since) && 'waiting ' + AGO(i.since)].filter(Boolean).join(' · '),
+        i.times > 1 && el('span', { class: 'again' }, ' · stopped ' + i.times + ' times for this'))),
+    inboxButton(i, first))
+  const groups = Object.entries(state.inboxGroups ?? {}).map(([id, title]) => {
+    const mine = items.filter((i) => i.group === id)
+    return mine.length > 0 && el('section', {}, el('h3', {}, title, el('span', {}, String(mine.length))), el('ol', {}, mine.map((i) => row(i, i === items[0]))))
+  }).filter(Boolean)
   $('next').replaceChildren(...[
     el('img', { src: '/api/face?style=notionists&i=' + managerFace + '&awake=1', alt: '' }),
     el('div', {}, el('p', { class: 'from' }, managerName + "'s report"), el('p', { class: 'now' }, report)),
-    rows.length > 0 && el('button', { type: 'button', class: 'fold-list', 'aria-expanded': String(open), onclick: () => { localStorage.setItem('kiln.reportList', open ? 'closed' : 'open'); renderNext(steps, state) } }, open ? 'Hide the list' : 'Show the ' + rows.length + ' for you'),
-    // The list stays short: the first six, and a line for the rest, which are all on the board below.
-    open && rows.length > 0 && el('ol', {}, rows.slice(0, MOST).map((st, i) => el('li', {}, el('span', { class: 'n', 'aria-hidden': 'true' }, String(i + 1)), el('span', { class: 't', title: st.text }, st.text), button(st, i === 0)))),
-    open && rows.length > MOST && el('p', { class: 'rest' }, 'And ' + (rows.length - MOST) + ' more, in the same order. Each has a You tag on its card below.')
+    items.length > 0 ? el('button', { type: 'button', class: 'fold-list', 'aria-expanded': String(open), onclick: () => { localStorage.setItem('kiln.reportList', open ? 'closed' : 'open'); renderNext(steps, state) } }, open ? 'Hide the list' : 'Show the ' + items.length + ' for you')
+      : now.act ? el('button', { type: 'button', class: 'fold-list', onclick: () => $(now.act).click() }, now.label) : null,
+    // Every one of them, grouped by what you have to do, the oldest first. Nothing is cut.
+    open && items.length > 0 && el('div', { class: 'inbox' }, groups),
+    items.length > 0 && idle && el('p', { class: 'idle' }, el('span', {}, idle.text), el('button', { type: 'button', class: 'do', onclick: () => $(idle.act).click() }, idle.label))
   ].filter(Boolean))
 }
 
 function render(state) {
+  queueMicrotask(() => { loadStudio(); drawStrips() })
   managerName = (state.team ?? []).find((m) => m.id === 'manager')?.name ?? state.managerTitle ?? 'Manager'
   renderNext(state.next, state)
   const manyRepos = state.repos.length > 1
@@ -1724,9 +2363,13 @@ function render(state) {
   const running = tickets.filter((t) => RUNNING.includes(t.stage)).length
   const queued = tickets.filter((t) => t.stage === 'queued').length
   document.body.classList.toggle('running', running > 0)
-  document.getElementById('beltstate').textContent = running
-    ? 'Belt running: ' + running + (running === 1 ? ' agent' : ' agents') + ' at work.'
-    : queued ? 'Belt stopped. ' + queued + (queued === 1 ? ' ticket is' : ' tickets are') + ' ready: press Start a run.' : 'Belt stopped. Press New feature to start one.'
+  // The line under the belt says the latest thing that happened, and what a run is doing before any ticket moves.
+  const latest = state.happening?.latest
+  const recent = latest && Date.now() - Date.parse(latest.ts) < 3600_000
+  const doing = (state.happening?.runs ?? []).join(' ')
+  document.getElementById('beltstate').replaceChildren(...(running || doing
+    ? [(running ? 'Belt running: ' + running + (running === 1 ? ' ticket' : ' tickets') + ' in hand. ' : 'Getting ready. ') + (doing ? doing + ' ' : ''), !doing && latest ? latest.text + ' ' : '', !doing && latest ? since(latest.ts, '') : '', !doing && latest ? ' ago' : '']
+    : [queued ? 'Belt stopped. ' + queued + (queued === 1 ? ' ticket is' : ' tickets are') + ' ready: press Start a run.' : 'Belt stopped. Press New feature to start one.', recent ? ' Last: ' + latest.text + ' ' : '', recent ? since(latest.ts, '') : '', recent ? ' ago' : '']).filter(Boolean))
   renderPages(state)
   const errors = document.getElementById('errors')
   errors.style.display = state.errors.length ? 'block' : 'none'
@@ -1740,6 +2383,50 @@ const send = async (path, body) => {
   const out = await res.json().catch(() => ({ error: 'The board gave an answer that could not be read.' }))
   return [res.ok, out]
 }
+// ---- Pictures sent with a message ----
+const PIC_KINDS = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'], PICS_MOST = 5, PIC_BYTES_MOST = 5_000_000
+/** The pictures waiting to be sent, by conversation. Kept here so a redraw of the conversation does not lose them. */
+const picked = new Map()
+const pickedFor = (id) => picked.get(id) ?? []
+/** What goes to the board with a message: each picture's kind and its bytes. */
+const picturesToSend = (id) => pickedFor(id).map((p) => ({ type: p.type, data: p.data }))
+/** Let a message box take pictures: pasted, dropped on it, or picked with the button. Gives the button and the row of pictures waiting. */
+function pictureControls(id, box) {
+  const strip = el('div', { class: 'pics' })
+  let trouble = ''
+  const draw = () => strip.replaceChildren(
+    ...pickedFor(id).map((p, n) => el('span', { class: 'wait-pic' }, el('img', { src: p.url, alt: p.name }),
+      el('button', { type: 'button', title: 'Remove this picture', 'aria-label': 'Remove ' + p.name, onclick: () => { picked.set(id, pickedFor(id).filter((_, i) => i !== n)); trouble = ''; draw() } }, '×'))),
+    ...(trouble ? [el('p', { class: 'pics-note', role: 'alert' }, trouble)] : []))
+  const add = async (files) => {
+    trouble = ''
+    for (const file of files) {
+      if (!PIC_KINDS.includes(file.type)) trouble = 'Only PNG, JPEG, GIF and WebP pictures can be sent.'
+      else if (file.size > PIC_BYTES_MOST) trouble = '"' + file.name + '" is too large. A picture can be 5 MB at most.'
+      else if (pickedFor(id).length >= PICS_MOST) trouble = 'A message takes ' + PICS_MOST + ' pictures at most.'
+      else {
+        const url = await new Promise((done) => { const r = new FileReader(); r.onload = () => done(String(r.result)); r.onerror = () => done(''); r.readAsDataURL(file) })
+        if (!url) trouble = '"' + file.name + '" could not be read.'
+        else if (pickedFor(id).length < PICS_MOST) picked.set(id, [...pickedFor(id), { type: file.type, name: file.name || 'picture', url, data: url.slice(url.indexOf(',') + 1) }])
+      }
+    }
+    draw()
+  }
+  const input = el('input', { type: 'file', accept: PIC_KINDS.join(','), multiple: '', hidden: '' })
+  input.addEventListener('change', () => { add([...input.files]); input.value = '' })
+  box.addEventListener('paste', (e) => { const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/')); if (files.length) { e.preventDefault(); add(files) } })
+  box.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types ?? [])].includes('Files')) { e.preventDefault(); box.classList.add('over') } })
+  box.addEventListener('dragleave', () => box.classList.remove('over'))
+  box.addEventListener('drop', (e) => { box.classList.remove('over'); const files = [...(e.dataTransfer?.files ?? [])]; if (files.length) { e.preventDefault(); add(files) } })
+  draw()
+  return [el('button', { type: 'button', class: 'btn add-pic', title: 'Add pictures to this message. You can also paste them or drop them on the box.', onclick: () => input.click() }, 'Add image', input), strip]
+}
+/** The pictures a message was sent with, in the conversation. Each opens full size. */
+const sentPictures = (id, t) => t.images?.length > 0 && el('div', { class: 'sent-pics' }, t.images.map((name, n) => {
+  const src = '/api/grill/image?id=' + encodeURIComponent(id) + '&name=' + encodeURIComponent(name)
+  return el('a', { href: src, target: '_blank', rel: 'noopener', title: 'Open full size' }, el('img', { src, alt: 'Picture ' + (n + 1) + ' sent with this message', loading: 'lazy' }))
+}))
+
 for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => b.closest('dialog').close())
 const repoChoices = (first) => [el('option', { value: '' }, first), ...(lastState?.repos ?? []).map((k) => el('option', { value: k }, k))]
 
@@ -1770,6 +2457,7 @@ $('runall').addEventListener('click', async () => {
   if (!confirm('Run everything? The team works through every repo, pass after pass, until nothing is left: ready tickets, the ones they free, and one more try for each ticket handed back. It can take hours and opens pull requests as it goes.')) return
   const [ok, out] = await send('/api/run', { everything: true })
   if (!ok) alert(out.error)
+  if ($('runbox').open) $('runbox').close()
   refresh()
 })
 $('runform').addEventListener('submit', async (event) => {
@@ -1790,12 +2478,40 @@ async function showMe(t) {
   if (!ok) alert(out.error)
   refresh()
 }
-async function tryAgain(t) {
-  if (!confirm('Send #' + t.number + ' in ' + t.repo + ' back to the team? They carry on from the work in its pull request, with whatever they can run now, and update that pull request.')) return
-  const [ok, out] = await send('/api/run', { repo: t.repo, issue: t.number, again: true })
-  if (!ok) alert(out.error)
-  refresh()
+/** The ticket the send-back box is open for. */
+let backFor = null
+/** Open the send-back box: it shows everything the team will be given before anything starts. `say` fills in the person's own words. */
+async function tryAgain(t, say = '') {
+  backFor = t
+  $('backtitle').textContent = 'Send #' + t.number + ' in ' + t.repo + ' back to the team'
+  $('backlead').textContent = 'Reading what is on the pull request…'
+  $('backpoints').replaceChildren()
+  $('backsay').value = say
+  $('backerr').textContent = ''
+  $('backsend').disabled = true
+  $('backto').replaceChildren(el('option', { value: '' }, 'Developer'))
+  if (!$('backbox').open) $('backbox').showModal()
+  const res = await fetch('/api/sendback?repo=' + encodeURIComponent(t.repo) + '&number=' + t.number).catch(() => null)
+  const out = res ? await res.json().catch(() => ({ error: 'The board gave an answer that could not be read.' })) : { error: 'The board could not be reached.' }
+  if (backFor !== t) return
+  if (out.error) { $('backlead').textContent = ''; return void ($('backerr').textContent = out.error) }
+  $('backto').replaceChildren(...out.roles.map((r, i) => el('option', { value: i ? r.id : '' }, r.role)))
+  $('backlead').textContent = (out.points.length ? 'The team is given ' + (out.points.length === 1 ? 'the point' : 'each of the ' + out.points.length + ' points') + ' below, word for word, along with anything you add.' : 'Nothing is written on the pull request and nothing was left open, so the team is given only what you write here.')
+    + ' They carry on from the work in the pull request and update it. The developer answers every point, and the reviewer checks each answer. A point that contradicts the ticket is not built: the ticket comes back to you with both sides.'
+  $('backpoints').replaceChildren(out.points.length ? el('ul', { class: 'back-points' }, out.points.map((p) => el('li', {}, el('b', {}, (/^Left open/.test(p.from) ? p.from : 'From ' + p.from) + (p.at ? ', on ' + p.at : '')), el('p', {}, p.text.replace(/\*\*/g, ''))))) : '')
+  $('backsend').disabled = false
 }
+$('backform').addEventListener('submit', async (event) => {
+  event.preventDefault()
+  const t = backFor
+  if (!t) return
+  $('backsend').disabled = true
+  const [ok, out] = await send('/api/run', { repo: t.repo, issue: t.number, again: true, say: $('backsay').value, ...($('backto').value ? { from: $('backto').value } : {}) })
+  $('backsend').disabled = false
+  if (!ok) return void ($('backerr').textContent = out.error)
+  $('backbox').close()
+  refresh()
+})
 async function answerDesign(t, action, text) {
   if (action === 'changes' && !text.trim()) return void alert('Say what to change first.')
   if (action === 'approve' && !confirm('Approve the design for #' + t.number + '? The team starts building it now.')) return
@@ -1811,49 +2527,77 @@ async function buildFirst(t) {
   if (!ok) alert(out.error)
   refresh()
 }
+/** Words in the top bar that may be cut short: the whole of them shows on hover. */
+const saysWhat = (text, open) => open ? el('button', { type: 'button', class: 'what', title: text + '. Press to see what it has printed.', onclick: open }, el('span', {}, text)) : el('span', { class: 'what', title: text }, el('span', {}, text))
+/** Each may grow to its full length and shrink to a few words, so the bar stays on one line while it can. */
+function fitWhats() {
+  let spare = 0
+  for (const w of $('going').querySelectorAll('.what')) {
+    // The words' own length, whatever room they have now.
+    const range = document.createRange()
+    range.selectNodeContents(w.firstChild)
+    const full = Math.ceil(range.getBoundingClientRect().width) + 2
+    w.style.maxWidth = full + 'px'
+    w.style.minWidth = Math.min(full, 110) + 'px'
+    spare += full - Math.min(full, 110)
+  }
+  // The controls take the room their words need and no more, so the search box keeps the rest.
+  const controls = $('going').parentElement
+  controls.style.maxWidth = ''
+  controls.style.flex = 'none'
+  controls.style.width = 'min-content'
+  const least = controls.offsetWidth
+  controls.style.flex = ''
+  controls.style.width = ''
+  controls.style.maxWidth = least + spare + 'px'
+}
+
 function renderRunsNow(state) {
   const runs = state.runsNow ?? []
   $('going').replaceChildren(...runs.flatMap((run) => [
-    el('span', { class: 'dot on', 'aria-hidden': 'true' }), el('span', {}, 'Running: ' + run.what),
-    el('button', { type: 'button', class: 'btn', onclick: () => { $('outtitle').textContent = 'Run output: ' + run.what; $('outtext').textContent = run.tail || 'Nothing printed yet.'; $('outbox').showModal(); $('outtext').scrollTop = $('outtext').scrollHeight } }, 'Show output'),
+    el('span', { class: 'dot on', 'aria-hidden': 'true' }), saysWhat('Running: ' + run.what, () => { $('outtitle').textContent = 'Run output: ' + run.what; $('outtext').textContent = run.tail || 'Nothing printed yet.'; $('outbox').showModal(); $('outtext').scrollTop = $('outtext').scrollHeight }),
     el('button', { type: 'button', class: 'btn danger', onclick: async () => {
       if (!confirm('Stop this run? Agents at work are cut off. Branches they made stay as they are.')) return
       const [ok, out] = await send('/api/run/stop', { pid: run.pid })
       if (!ok) alert(out.error)
       refresh()
     } }, 'Stop')]))
-  if (!runs.length) $('going').replaceChildren(el('span', { class: 'dot', 'aria-hidden': 'true' }), el('span', {}, 'Nothing running'))
-  $('newrun').disabled = runs.some((run) => run.what.startsWith('every repo'))
-  $('runall').disabled = runs.length > 0
+  if (!runs.length) $('going').replaceChildren(el('span', { class: 'dot', 'aria-hidden': 'true' }), saysWhat('Nothing running'))
+  // What was asked for during a run waits its turn here, in order, and can be taken out again.
+  $('going').append(...(state.queue ?? []).flatMap((q, i) => [
+    el('span', { class: 'dot', 'aria-hidden': 'true' }), saysWhat((i === 0 ? 'Next: ' : 'Then: ') + q.what),
+    el('button', { type: 'button', class: 'btn', onclick: async () => { const [ok, out] = await send('/api/run', { unqueue: q.id }); if (!ok) alert(out.error); refresh() } }, 'Take out')]))
+  fitWhats()
 }
 
 // ---- The hot seat: one feature's grilling ----
 let seatTimer = null
 let seatShown = ''
-const seatId = () => (location.hash.startsWith('#grill/') ? location.hash.slice(7) : onTicket() ? ticketChat : '')
+const seatId = () => (location.hash.startsWith('#grill/') ? location.hash.slice(7) : onTicket() ? ticketChat : onDesign() ? studioChat : '')
 /** Where the conversation is drawn: its own page, or the foot of a ticket's view. */
-const seatBox = () => (onTicket() ? $('ticketseat') : $('seat'))
+const seatBox = () => (onTicket() ? $('ticketseat') : onDesign() ? $('studioseat') : $('seat'))
 
 /** The form for one round of questions. Returns the node and a function that reads the answers. */
 function askForm(questions) {
-  const readers = []
+  const readers = [], recommenders = []
   const cards = questions.map((q, n) => {
     const name = 'q' + n
     const own = el('textarea', { 'aria-label': 'Your own answer to: ' + q.title, placeholder: 'Type your own answer' })
     const note = el('textarea', { 'aria-label': 'A note on: ' + q.title, placeholder: 'Anything to add or change', hidden: true })
     const picks = q.options.map((o, i) => {
       const input = el('input', { type: q.multi ? 'checkbox' : 'radio', name, value: String(i) })
-      if (i === q.recommended) input.checked = true
       return [input, el('label', { class: 'choice' }, input, el('b', {}, o.label, i === q.recommended && el('span', { class: 'rec' }, 'Recommended')), o.detail && el('span', { class: 'd' }, o.detail))]
     })
     const ownPick = el('input', { type: q.multi ? 'checkbox' : 'radio', name, value: 'own' })
-    if (!q.options.length) ownPick.checked = true
     own.addEventListener('input', () => { if (own.value.trim()) ownPick.checked = true })
     const toggle = el('button', { type: 'button', class: 'note-toggle', onclick: () => { note.hidden = !note.hidden; if (!note.hidden) note.focus() } }, 'Add a note to this answer')
+    // Fill in what the session recommends, where it recommends anything and nothing is picked yet.
+    recommenders.push(() => { const pick = picks[q.recommended]?.[0]; if (pick && !picks.some(([input]) => input.checked) && !(ownPick.checked && own.value.trim())) pick.checked = true })
     readers.push(() => {
       const chosen = picks.filter(([input]) => input.checked).map(([input]) => q.options[Number(input.value)].label)
-      if (ownPick.checked && own.value.trim()) chosen.push(own.value.trim())
-      if (!chosen.length) return null
+      if ((ownPick.checked || !q.options.length) && own.value.trim()) chosen.push(own.value.trim())
+      // A note alone is an answer too: the person said what they want in their own words.
+      if (!chosen.length) return note.value.trim() ? q.id + ': ' + note.value.trim() : null
       return q.id + ': ' + chosen.join('; ') + (note.value.trim() ? '\n  Note: ' + note.value.trim() : '')
     })
     return el('fieldset', { class: 'ask', style: 'border:0;min-width:0' },
@@ -1864,7 +2608,7 @@ function askForm(questions) {
       el('label', { class: 'choice' }, ownPick, el('b', {}, q.options.length ? 'Something else' : 'Your answer'), el('div', { class: 'own' }, own)),
       toggle, note)
   })
-  return [cards, () => readers.map((read) => read())]
+  return [cards, () => readers.map((read) => read()), () => recommenders.forEach((fill) => fill())]
 }
 
 /** Beside a chat with a team member: their card from the Team page, as it stands now. */
@@ -1880,67 +2624,245 @@ function mateSide() {
   const copy = card.cloneNode(true)
   copy.addEventListener('click', () => { location.hash = '#team'; openRole(team[at], at) })
   side.replaceChildren(el('a', { class: 'back', href: '#team' }, 'Back to the team'), copy,
-    el('p', { class: 'hint' }, at === team.findIndex((m) => m.id === 'manager') ? 'She runs the board. Tell her to send a ticket back to a team member, start or stop a run, or ask where a ticket is.' : 'Press the card to read or rewrite the instructions they work to.'))
+    el('p', { class: 'hint' }, 'Press the card to read or rewrite the instructions they work to.'))
+}
+
+// The id of the proposed ticket being edited, if any.
+let propEdit = ''
+/** The session's proposed tickets, to change and publish. Nothing here is on GitHub until Publish. */
+function proposalPart(g, say) {
+  const p = g.proposal
+  const live = !g.published || Boolean(g.published.error)
+  const copy = () => JSON.parse(JSON.stringify(p))
+  const put = async (next) => {
+    const [ok, out] = await send('/api/grill/proposal', { id: g.id, proposal: next })
+    if (!ok) return alert(out.error)
+    propEdit = ''
+    renderSeat(out)
+  }
+  // Take a ticket out. What it blocked is then blocked by `into`, or by nothing.
+  const without = (next, id, into) => {
+    next.tickets = next.tickets.filter((t) => t.id !== id)
+    for (const t of next.tickets) t.blockedBy = [...new Set(t.blockedBy.map((b) => (b === id ? into : b)).filter((b) => b && b !== t.id))]
+    return next
+  }
+  const name = (id) => { const i = p.tickets.findIndex((t) => t.id === id); return i < 0 ? id : 'Ticket ' + (i + 1) + ', ' + p.tickets[i].title }
+  const chore = (id) => p.forYou.find((c) => c.id === id)?.text ?? id
+
+  const editing = (t, i) => {
+    const title = el('input', { type: 'text', id: 'pt-title', value: t.title })
+    const body = el('textarea', { id: 'pt-body' }); body.value = t.body
+    const why = el('input', { type: 'text', id: 'pt-why', value: t.why ?? '' })
+    const screen = el('input', { type: 'checkbox', checked: t.screen ? '' : undefined })
+    const stake = el('select', { id: 'pt-stake', style: 'display:block;margin:0 0 6px;padding:6px 8px;border-radius:6px;font:inherit' }, ['', 'routine', 'careful', 'critical'].map((v) => el('option', { value: v, selected: (t.criticality ?? '') === v ? '' : undefined }, v ? v[0].toUpperCase() + v.slice(1) : 'Not rated')))
+    const stakeWhy = el('input', { type: 'text', id: 'pt-stakewhy', value: t.criticalityWhy ?? '', placeholder: 'Why, in a line' })
+    const after = p.tickets.filter((o) => o.id !== t.id).map((o) => [o.id, el('input', { type: 'checkbox', checked: t.blockedBy.includes(o.id) ? '' : undefined })])
+    const waits = p.forYou.map((c) => [c.id, el('input', { type: 'checkbox', checked: t.waitsFor.includes(c.id) ? '' : undefined })])
+    return el('article', { class: 'ask prop' },
+      el('div', { class: 'n' }, 'Ticket ' + (i + 1) + ' of ' + p.tickets.length + ', in ' + t.repo),
+      el('label', { for: 'pt-title' }, 'Title'), title,
+      el('label', { for: 'pt-body' }, 'What the agent is told to build. It cannot ask questions, so this must stand on its own.'), body,
+      i > 0 && el('label', { for: 'pt-why' }, 'Why it is a ticket of its own'), i > 0 && why,
+      el('label', { for: 'pt-stake' }, 'How much is at stake if it is built wrong. On a critical ticket the architect and the tester always work.'), stake, stakeWhy,
+      el('label', {}, 'Screen'), el('label', { class: 'tick' }, screen, 'It builds or changes a screen, so its design waits for your approval'),
+      after.length > 0 && el('label', {}, 'Built only after'), after.map(([id, box]) => el('label', { class: 'tick' }, box, name(id))),
+      waits.length > 0 && el('label', {}, 'Waits for you to do'), waits.map(([id, box]) => el('label', { class: 'tick' }, box, chore(id))),
+      el('div', { class: 'acts', style: 'margin-top:14px' },
+        el('button', { type: 'button', class: 'keep', onclick: () => {
+          if (!title.value.trim() || !body.value.trim()) return alert('A ticket needs a title and a description.')
+          const next = copy()
+          Object.assign(next.tickets[i], { title: title.value.trim(), body: body.value, why: why.value.trim() || undefined, screen: screen.checked || undefined, criticality: stake.value || undefined, criticalityWhy: stakeWhy.value.trim() || undefined,
+            blockedBy: after.filter(([, box]) => box.checked).map(([id]) => id), waitsFor: waits.filter(([, box]) => box.checked).map(([id]) => id) })
+          put(next)
+        } }, 'Save ticket'),
+        el('button', { type: 'button', onclick: () => { propEdit = ''; renderSeat(g) } }, 'Cancel')))
+  }
+
+  const card = (t, i) => {
+    if (live && propEdit === t.id) return editing(t, i)
+    const move = (by) => { const next = copy(); const [it] = next.tickets.splice(i, 1); next.tickets.splice(i + by, 0, it); put(next) }
+    return el('article', { class: 'ask prop' },
+      el('div', { class: 'n' }, 'Ticket ' + (i + 1) + ' of ' + p.tickets.length + ', in ' + t.repo),
+      el('h2', {}, t.title),
+      el('div', { class: 'tags' },
+        t.change ? el('span', { class: 'tag change' }, 'Changes #' + t.change.number + ', which exists') : el('span', { class: 'tag new' }, 'New ticket'),
+        el('span', { class: 'tag' }, t.screen ? 'Has a screen' : 'No screen'),
+        t.check && el('span', { class: 'tag' }, 'Checks the whole feature'),
+        t.criticality && el('span', { class: 'tag' + (t.criticality === 'critical' ? ' first' : ''), title: t.criticalityWhy ?? '' }, t.criticality[0].toUpperCase() + t.criticality.slice(1)),
+        t.priority && el('span', { class: 'tag first' }, 'Priority'),
+        t.number && el('a', { class: 'tag', href: t.url, target: '_blank', rel: 'noopener' }, 'On GitHub as #' + t.number)),
+      el('dl', {},
+        t.change?.summary && [el('dt', {}, 'What changes'), el('dd', {}, t.change.summary)],
+        t.why && [el('dt', {}, 'Separate because'), el('dd', {}, t.why)],
+        t.criticality && [el('dt', {}, 'How much is at stake'), el('dd', {}, t.criticality[0].toUpperCase() + t.criticality.slice(1) + (t.criticalityWhy ? ': ' + t.criticalityWhy : '') + (t.criticality === 'critical' ? ' The architect and the tester always work on it.' : ''))],
+        t.blockedBy.length > 0 && [el('dt', {}, 'Built only after'), el('dd', {}, t.blockedBy.map(name).join('; '))],
+        t.waitsFor.flatMap((c) => [el('dt', {}, 'Waits for you'), el('dd', {}, chore(c))])),
+      el('details', {}, el('summary', {}, 'Read the whole ticket'), el('div', { class: 'md' }, markdown(t.body))),
+      live && !t.number && el('div', { class: 'acts' },
+        el('button', { type: 'button', onclick: () => { propEdit = t.id; renderSeat(g) } }, 'Edit'),
+        el('button', { type: 'button', disabled: i === 0 ? '' : undefined, onclick: () => move(-1) }, 'Move up'),
+        el('button', { type: 'button', disabled: i === p.tickets.length - 1 ? '' : undefined, onclick: () => move(1) }, 'Move down'),
+        i > 0 && p.tickets[i - 1].repo === t.repo && !p.tickets[i - 1].number && el('button', { type: 'button', title: 'Make this part of ticket ' + i, onclick: () => {
+          if (!confirm('Fold "' + t.title + '" into ticket ' + i + ', "' + p.tickets[i - 1].title + '"? They become one ticket and one pull request.')) return
+          const next = copy(); const into = next.tickets[i - 1]
+          into.body = into.body.trimEnd() + '\n\n## Also: ' + t.title + '\n\n' + t.body
+          into.blockedBy = [...new Set([...into.blockedBy, ...t.blockedBy])].filter((b) => b !== into.id && b !== t.id)
+          into.waitsFor = [...new Set([...into.waitsFor, ...t.waitsFor])]
+          if (t.screen) into.screen = true
+          put(without(next, t.id, into.id))
+        } }, 'Fold into the one above'),
+        p.tickets.length > 1 && el('button', { type: 'button', class: 'drop', onclick: () => { if (confirm('Drop "' + t.title + '"? It will not be built.')) put(without(copy(), t.id, '')) } }, 'Drop')))
+  }
+
+  const add = el('input', { type: 'text', placeholder: 'Something else only you can do', 'aria-label': 'Add something only you can do' })
+  const yours = (p.forYou.length > 0 || live) && el('article', { class: 'ask prop' },
+    el('h2', {}, 'For you'),
+    el('p', { class: 'why' }, 'What only you can do: a decision, a key, a deploy, a real device. These are not tickets. A ticket that waits for one is held back until you tick it off on the floor.'),
+    el('ul', { class: 'yours' }, p.forYou.map((c) => el('li', {}, el('span', {}, c.text),
+      live && el('button', { type: 'button', class: 'small', onclick: () => { const next = copy(); next.forYou = next.forYou.filter((x) => x.id !== c.id); for (const t of next.tickets) t.waitsFor = t.waitsFor.filter((w) => w !== c.id); put(next) } }, 'Not needed')))),
+    live && el('div', { class: 'add' }, add, el('button', { type: 'button', class: 'small', onclick: () => {
+      if (!add.value.trim()) return
+      const next = copy(); let n = next.forYou.length + 1
+      while (next.forYou.some((c) => c.id === 'C' + n)) n++
+      next.forYou.push({ id: 'C' + n, text: add.value.trim() }); put(next)
+    } }, 'Add')))
+
+  const spec = p.spec && el('article', { class: 'ask prop' },
+    el('div', { class: 'n' }, 'The spec, in ' + p.spec.repo), el('h2', {}, p.spec.title),
+    el('div', { class: 'tags' }, el('span', { class: 'tag' }, 'Not built as one piece: the team builds its tickets'), p.spec.number && el('a', { class: 'tag', href: p.spec.url, target: '_blank', rel: 'noopener' }, 'On GitHub as #' + p.spec.number)),
+    el('details', {}, el('summary', {}, 'Read the spec'), el('div', { class: 'md' }, markdown(p.spec.body))))
+
+  const n = p.tickets.length
+  const what = (n === 1 ? 'the ticket' : n + ' tickets') + (p.spec ? ' and the spec' : '')
+  const head = el('div', { class: 'prop-head' }, el('h2', {}, live ? 'Proposed: ' + what : 'Published: ' + what),
+    el('p', {}, live ? 'Nothing is on GitHub yet. Change the list until it is what you want built, then publish. Only you can.' : 'These are on GitHub and on the floor.'))
+  const out = [head, spec, ...p.tickets.map(card), yours]
+
+  if (g.published) {
+    const made = g.published.issues
+    if (g.published.error) out.push(el('div', { class: 'prop-stop', role: 'alert' }, 'Publishing stopped partway: ' + g.published.error + ' What was made is kept, so publishing again makes nothing twice.'))
+    out.push(el('div', { class: 'done-note' }, made.length ? 'On GitHub now:' : 'Nothing was made on GitHub.',
+      el('ul', {}, made.map((i) => el('li', {}, el('a', { href: i.url, target: '_blank', rel: 'noopener' }, i.repo + ' #' + i.number), ' ' + i.title + (i.changed ? ' (changed)' : ''))), g.published.notes.map((note) => el('li', {}, note))),
+      !g.published.error && el('div', { class: 'row' }, el('button', { type: 'button', class: 'btn main', onclick: () => { location.hash = '#floor'; openRunBox(g.repo) } }, 'Start a run'), el('a', { class: 'btn', href: '#floor' }, 'Back to the floor'))))
+  }
+  if (live && g.status !== 'working') {
+    const problems = g.problems ?? []
+    if (problems.length) out.push(el('div', { class: 'prop-stop', role: 'alert' }, 'This cannot be published yet:', el('ul', {}, problems.map((x) => el('li', {}, x)))))
+    const cautions = g.cautions ?? []
+    if (cautions.length) out.push(el('div', { class: 'prop-look' }, el('b', {}, 'Look at these before you publish. They do not stop it.'), el('ul', {}, cautions.map((x) => el('li', {}, inline(x))))))
+    out.push(el('div', { 'data-design-strip': g.id, 'data-title': g.title ?? g.card, 'data-app': g.from === 'app' && g.proposal?.tickets.some((t) => t.screen) ? '1' : undefined }))
+    queueMicrotask(drawStrips)
+    const status = el('p', {}, propEdit ? 'Save or cancel the ticket you are editing first.' : 'Publishing creates these on GitHub, assigned to you and ready for the team.')
+    const publish = el('button', { type: 'button', class: 'btn main', disabled: problems.length || propEdit ? '' : undefined, onclick: async () => {
+      if (!confirm('Publish ' + what + ' to GitHub?')) return
+      publish.disabled = true
+      status.textContent = 'Publishing…'
+      const [ok, res] = await send('/api/grill/publish', { id: g.id })
+      if (!ok) { publish.disabled = false; return void (status.textContent = res.error) }
+      renderSeat(res)
+      refresh()
+    } }, g.published?.error ? 'Publish the rest' : 'Publish ' + what)
+    out.push(el('div', { class: 'send-bar' }, status,
+      n > 1 && g.from !== 'app' && el('button', { type: 'button', class: 'btn', onclick: () => say('Fewer tickets. Fold together everything that does not have a strong reason to be separate, and send the proposal again.') }, 'Ask for fewer tickets'),
+      publish))
+  }
+  return out.filter(Boolean)
 }
 
 function renderSeat(g) {
   const about = g.about
-  if (!onTicket()) { seatAbout = about ?? null; mateSide() }
+  if (!onTicket() && !onDesign()) { seatAbout = about ?? null; mateSide() }
   const working = g.status === 'working'
   const last = g.turns.at(-1)
   const questions = !working && last?.who === 'team' ? last.questions : undefined
   const head = el('div', { class: 'seat-head' },
-    el('a', { class: 'back', href: about?.kind === 'mate' ? '#team' : '#floor' }, about?.kind === 'mate' ? 'Back to the team' : 'Back to the floor'),
-    el('h1', {}, about?.kind === 'mate' ? 'Chat with ' + g.card : g.card),
+    el('a', { class: 'back', href: about?.kind === 'design' ? '#ticket/' + encodeURIComponent(about.repo) + '/' + about.number : about?.kind === 'feature' ? '#grill/' + about.grill : about?.kind === 'mate' ? '#team' : '#floor' }, about?.kind === 'design' ? 'Back to the ticket' : about?.kind === 'feature' ? 'Back to the tickets' : about?.kind === 'mate' ? 'Back to the team' : 'Back to the floor'),
+    el('h1', {}, about?.kind === 'design' || about?.kind === 'feature' ? 'With the designer' : about?.kind === 'mate' ? 'Chat with ' + g.card : g.title ?? g.card),
+    !about && el('button', { type: 'button', class: 'btn', title: 'Give this feature a name of your own', onclick: async () => {
+      const name = prompt('A short name for this feature:', g.title ?? '')
+      if (name === null || name.trim() === (g.title ?? '')) return
+      const [ok, out] = await send('/api/grill/name', { id: g.id, name })
+      if (!ok) return alert(out.error)
+      loadSeat(true); refresh()
+    } }, 'Rename'),
     el('span', { class: 'pill ' + (working ? 'running' : g.status === 'done' ? 'merged' : g.status === 'failed' ? 'bad' : 'review') }, working ? 'Working' : g.status === 'done' ? 'Finished' : g.status === 'failed' ? 'Stopped' : 'Your move'),
     working && el('button', { type: 'button', class: 'btn', onclick: async () => { await send('/api/grill/stop', { id: g.id }); loadSeat(true) } }, 'Stop'),
     el('button', { type: 'button', class: 'btn danger', onclick: async () => {
-      if (!confirm(about ? 'Clear this conversation? Anything it already changed stays.' : 'Take this session off the board? The conversation is deleted. Anything it already published on GitHub or the tracker stays.')) return
+      if (!confirm(about ? 'Clear this conversation? Anything it already changed stays.' : 'Take this session off the board? The conversation is deleted, and so is a proposal you have not published. Anything already on GitHub or the tracker stays.')) return
       await send('/api/grill/close', { id: g.id })
       if (onTicket()) { ticketFor = ''; return loadTicket() }
+      if (onDesign()) { studioFor = ''; return loadStudio(true) }
       location.hash = '#floor'; refresh()
     } }, about ? 'Clear chat' : 'Close session'))
-  const intro = about && !g.turns.length && el('p', { class: 'lede', style: 'margin:0 0 16px' }, about.kind === 'ticket'
+  const intro = about && !g.turns.length && el('p', { class: 'lede', style: 'margin:0 0 16px' }, about.kind === 'feature'
+    ? 'This design was made in the Claude app. Say what to change, in your own words, and the designer makes a new version on the right; the earlier ones are kept. Approve when it is what you want built.'
+    : about.kind === 'design'
+    ? 'Say what to change, in your own words: "make the total bold", "show what an empty basket looks like", "try the button on the left". Each change is a new version on the right, and the earlier ones are kept. Approve when it is what you want built.'
+    : about.kind === 'ticket'
     ? 'Ask anything about this ticket: what the team did and why, what the pull request changes, why it is waiting. You can also have the ticket changed, or a follow-up written. It reads the ticket, the pull request and the logs before it answers.'
     : 'Ask ' + (about.name ?? 'the ' + about.title.toLowerCase()) + ' how they work, why they built or judged something the way they did, or what they think of an idea. Tell them to work differently from now on and they will change their own instructions, after asking you.')
+  // What the person first typed is kept under the short name.
+  const asked = !about && g.title && g.title !== g.card && el('details', { class: 'did asked' }, el('summary', {}, 'What you asked for'), el('p', {}, g.card))
   const turns = g.turns.map((t, n) => {
-    if (t.who === 'you') return el('div', { class: 'turn you' }, t.text)
+    if (t.who === 'you') {
+      // An answer to a round of questions is drawn with each question's own words, not as "Q1: label".
+      if (t.answers?.length) return el('div', { class: 'turn you' }, el('dl', { class: 'answers' }, t.answers.map((a) => el('div', {}, el('dt', {}, a.title), el('dd', {}, a.answer)))), sentPictures(g.id, t))
+      return el('div', { class: 'turn you' }, t.text, sentPictures(g.id, t))
+    }
     const live = working && n === g.turns.length - 1
     return el('div', { class: 'turn team' },
       t.steps?.length > 0 && el('details', { class: 'did' }, el('summary', {}, (live ? 'Has done ' : 'Did ') + t.steps.length + ' thing' + (t.steps.length === 1 ? '' : 's') + ' to get here'), el('ol', {}, t.steps.map((st) => el('li', {}, st)))),
       t.text && el('div', { class: 'md' }, markdown(t.text)))
   })
-  const say = async (text) => {
-    const [ok, out] = await send('/api/grill/reply', { id: g.id, text })
+  // Pictures go with what is typed in the message box, not with a press on an answer.
+  const say = async (text, withPictures) => {
+    const images = withPictures ? picturesToSend(g.id) : []
+    if (!text && !images.length) return
+    const [ok, out] = await send('/api/grill/reply', { id: g.id, text, images })
     if (!ok) return alert(out.error)
+    if (withPictures) picked.delete(g.id)
     loadSeat(true)
   }
   const tail = []
   if (working) tail.push(el('p', { class: 'busy-line', role: 'status' }, (g.activity ?? 'Thinking') + '…'))
-  if (g.status === 'failed') tail.push(el('p', { class: 'stop-note', role: 'alert' }, g.error ?? 'The last turn failed.'))
-  if (g.status === 'done') tail.push(el('div', { class: 'done-note' }, 'This session is finished. Any tickets it published are on the floor now, ready for a run.',
+  if (g.status === 'failed') tail.push(el('div', { class: 'stop-note', role: 'alert' }, g.error ?? 'The last turn failed.', g.from !== 'app' && el('div', { class: 'row', style: 'margin-top:8px' }, el('button', { type: 'button', class: 'btn main', onclick: () => say('Carry on from where you stopped.') }, 'Try again'))))
+  if (g.proposal) tail.push(...proposalPart(g, say))
+  else if (g.status === 'done') tail.push(el('div', { class: 'done-note' }, 'This session is finished. Any tickets it published are on the floor now, ready for a run.',
     el('div', { class: 'row' }, el('button', { type: 'button', class: 'btn main', onclick: () => { location.hash = '#floor'; openRunBox(g.repo) } }, 'Start a run'), el('a', { class: 'btn', href: '#floor' }, 'Back to the floor'))))
   if (questions?.length) {
-    const [cards, read] = askForm(questions)
+    const [cards, read, useRecommended] = askForm(questions)
     const status = el('p', {})
+    const many = questions.length > 1
     const button = el('button', { type: 'button', class: 'btn main', onclick: () => {
       const answers = read()
-      const missing = answers.filter((a) => a === null).length
-      if (missing) return void (status.textContent = missing + ' question' + (missing === 1 ? ' still needs' : 's still need') + ' an answer.')
+      if (answers.some((a) => a === null)) return
       button.disabled = true
       say(answers.join('\n'))
-    } }, questions.length === 1 ? 'Send answer' : 'Send ' + questions.length + ' answers')
-    status.textContent = 'The recommended answers are picked for you. Change any you disagree with.'
-    tail.push(...cards, el('div', { class: 'send-bar' }, status, button))
+    } }, many ? 'Send ' + questions.length + ' answers' : 'Send answer')
+    // Nothing is ticked for you. Send waits until every question has an answer or a note.
+    const count = () => {
+      const missing = read().filter((a) => a === null).length
+      button.disabled = missing > 0
+      status.textContent = missing ? (missing === questions.length ? 'Nothing is picked for you. Answer each question, or use the recommended answers and change the ones you disagree with.' : missing + ' question' + (missing === 1 ? ' still needs' : 's still need') + ' an answer.') : 'Every question has an answer.'
+    }
+    const recommended = questions.some((q) => Number.isInteger(q.recommended)) && el('button', { type: 'button', class: 'btn', onclick: () => { useRecommended(); count() } }, 'Use the recommended answers')
+    for (const card of cards) { card.addEventListener('change', count); card.addEventListener('input', count) }
+    count()
+    const round = g.turns.filter((t) => t.who === 'team' && t.questions?.length).length
+    tail.push(el('p', { class: 'round' }, 'Round ' + round + (last.held ? '. ' + last.held + ' more question' + (last.held === 1 ? '' : 's') + ' will come in the next round.' : '')))
+    tail.push(...cards, el('div', { class: 'send-bar' }, status, recommended, button))
   }
-  if (!working) {
+  if (g.from === 'app') tail.push(el('p', { class: 'lede', style: 'margin:16px 0 0' }, 'This feature was talked through in the Claude app, so there is nobody here to write to. Change the list above yourself, or ask for changes there (type /ava) and it is sent again.'))
+  else if (!working) {
     const box = el('textarea', { id: 'sayfree', placeholder: questions?.length ? 'Reply to all of it in one go' : 'Write your reply' })
-    box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && box.value.trim()) { e.preventDefault(); say(box.value.trim()) } })
-    tail.push(el('div', { class: 'say' }, el('label', { for: 'sayfree' }, questions?.length ? 'Or answer in your own words instead' : g.status === 'done' ? 'Ask for a change' : about ? 'Your message' : 'Your reply'), box,
-      el('div', { class: 'row' }, el('span', { class: 'key-hint' }, (navigator.platform.includes('Mac') ? '⌘' : 'Ctrl') + ' Enter sends'), el('button', { type: 'button', class: 'btn' + (questions?.length ? '' : ' main'), onclick: () => box.value.trim() && say(box.value.trim()) }, 'Send'))))
+    box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); say(box.value.trim(), true) } })
+    const [addPic, pics] = pictureControls(g.id, box)
+    tail.push(el('div', { class: 'say' }, el('label', { for: 'sayfree' }, questions?.length ? 'Or answer in your own words instead' : g.proposal ? 'Or tell it what to change in the proposal' : g.status === 'done' ? 'Ask for a change' : about ? 'Your message' : 'Your reply'), box, pics,
+      el('div', { class: 'row' }, el('span', { class: 'key-hint' }, (navigator.platform.includes('Mac') ? '⌘' : 'Ctrl') + ' Enter sends'), addPic, el('button', { type: 'button', class: 'btn' + (questions?.length ? '' : ' main'), onclick: () => say(box.value.trim(), true) }, 'Send'))))
   }
-  seatBox().replaceChildren(...[head, intro, ...turns, ...tail].filter(Boolean))
+  seatBox().replaceChildren(...[head, asked, intro, ...turns, ...tail].filter(Boolean))
   if (onTicket()) { const col = seatBox().closest('.desk-chat'); col.scrollTop = col.scrollHeight }
+  if (onDesign()) { const col = seatBox().closest('.studio-chat'); col.scrollTop = col.scrollHeight; if (!working) loadStudio() }
 }
 
 async function loadSeat(force) {
@@ -1951,7 +2873,7 @@ async function loadSeat(force) {
   if (!res?.ok) return void seatBox().replaceChildren(el('p', { class: 'lede', style: 'margin:0' }, 'This session is not on the board any more. ', el('a', { href: '#floor' }, 'Back to the floor')))
   const g = await res.json()
   // Redraw only when something changed, so a half-filled form is never wiped.
-  const mark = [g.id, g.status, g.turns.length, g.turns.at(-1)?.text.length, g.turns.at(-1)?.steps?.length, g.activity].join('|')
+  const mark = [g.id, g.title, g.status, g.turns.length, g.turns.at(-1)?.text.length, g.turns.at(-1)?.steps?.length, g.activity].join('|')
   if (force || mark !== seatShown) {
     // In a ticket's view the chat is the last part of a long page: do not pull the reader down to it.
     const atEnd = !onTicket() && innerHeight + scrollY >= document.body.scrollHeight - 160
@@ -2032,11 +2954,11 @@ addEventListener('keydown', (e) => { if (e.key === '/' && !e.metaKey && !e.ctrlK
 loadSeat(true)
 loadTicket()
 
-async function refresh() {
+async function refresh(fresh) {
   try {
     let res
     try {
-      res = await fetch('/api/state')
+      res = await fetch('/api/state' + (fresh === true ? '?fresh=1' : ''))
     } catch {
       throw new Error('The board is not answering. Is bun run board still running?')
     }
@@ -2053,7 +2975,25 @@ async function refresh() {
   }
 }
 refresh()
-setInterval(refresh, 5000)
+// The board says the moment anything is recorded, so the page looks again at once. The slow timer is only a
+// safety net, and picks up what changed on GitHub outside Kiln.
+let looking = false, lookAgain = false
+async function look() {
+  if (looking) return void (lookAgain = true)
+  looking = true
+  try { await refresh() } finally {
+    looking = false
+    if (lookAgain) { lookAgain = false; look() }
+  }
+}
+const pushed = new EventSource('/api/events')
+pushed.addEventListener('change', () => { look(); if (onTicket()) loadSteps() })
+// A chat that is open on this page has something new: a word, a step, or the end of a turn.
+pushed.addEventListener('chat', (e) => { const id = JSON.parse(e.data).id; if (id === seatId()) loadSeat(); })
+$('fresh').addEventListener('click', async () => { $('fresh').disabled = true; $('fresh').classList.add('turning'); await refresh(true); $('fresh').disabled = false; $('fresh').classList.remove('turning') })
+// After a break (a closed lid, a board restart) the browser reconnects by itself and says the last number it saw.
+pushed.addEventListener('open', look)
+setInterval(look, 30000)
 </script>
 </body>
 </html>

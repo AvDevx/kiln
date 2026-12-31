@@ -31,16 +31,32 @@ Your answer is kept in `state/design-reviews/`, which no sandbox can write to, s
 
 The board shows the pictures only. It never serves the mock-up page itself, because an agent wrote it. A mock-up is a drawing of what to build, not the app running.
 
-## The manager runs the board
+## Ava runs the board from the Claude app
 
-The manager's chat, on the Team page, can move work on the board. Tell her in plain words and she does it:
+Ava is the pipeline manager. She is Claude in the Claude app, not a chat on the board. There you talk a feature through with her, and you run the board in plain words: "Ava, where is 14?", "send 12 back to the tester, the empty state is wrong", "build 14 now", "stop that run". What she does is in the board's log under her name.
 
-- "Send 12 back to the tester, the empty state is wrong." The ticket's pull request goes back to that one team member with your instruction. Sent to the developer, the work is changed and goes through every check again. Sent to the reviewer or tester, they check it as it stands, and it only returns to the developer if they ask for changes.
-- "Build 14 now", "run everything", "stop that run", "get screenshots of 12".
-- "Approve the design on 9", or "tell the designer to move the button". She passes on your answer; she does not approve a design herself.
-- "Where is 12?" She reads the board and answers.
+Set her up once:
 
-She is the only one who can. She works through one command, `control.ts`, that her chat alone is allowed to run, and the board takes it only with a key it makes fresh each start and hands to her chat alone. The key is never written to a file. She does not merge, close or delete anything, and does not change code.
+```
+bun run setup --fix
+```
+
+That does two things, both pointing back at this folder: it links her skill (`skills/ava`) into `~/.claude/skills`, and it adds a connector called `kiln` to Claude Code. Start a new conversation in the Claude app afterwards, and type `/ava` or start a message with her name. Without that, Claude is just Claude and does not touch the board.
+
+What she can and cannot do is kept by the board, not by her instructions:
+
+- **She looks at everything the board shows:** every ticket and why it stands where it does, the runs, the queue, the log, the grilling sessions, the instructions each team member works to.
+- **She opens with what you missed:** what waits for you, with where to decide it, and what happened since she last told you: what the manager did unasked, what she did on a schedule, and what came of the work. When there is nothing, she says nothing.
+- **She does what is easily undone, then tells you:** build, run, try again, stop, send back, screenshots, queue order, open a grilling on the board.
+- **She can look in while you are away.** Ask her for it ("Ava, look at the board every morning at nine") and she sets up a scheduled look in the Claude app. On one she may do what is easily undone and may ask for changes; your decisions still wait for your press. Each look is in the log, and what happened is kept for when you are back.
+- **She talks a feature through with you, and it lands on the board to publish.** She follows the rules the board's own grilling follows, and adds four things: a verdict on the idea before any question (what exists, which repos change, what collides with work in flight), a rating on every ticket (routine, careful or critical, with the reason), one check ticket at the end of a feature that spans projects, and a summary of the tickets before anything is sent. What she sends is a proposal like any other: you change the list on the board and press Publish. A ticket rated critical always gets the architect and the tester, whatever the manager would plan.
+- **She makes a feature's design with you, and saves it to the board.** The page is checked first: one that loads, calls or submits anything is refused, because the board shows designs locked. Saved, it is the feature's design like one the UI designer drew: you click through it and approve it on the board, and the tickets that build a screen wait until you do. If a feature of hers is published with screen tickets and no design, the manager judges whether one is needed; if so the UI designer draws it, and if not the board says why and nothing waits. You can still ask for one.
+- **She asks, and you answer on the floor.** To create, rewrite or close tickets, or to change the instructions a team member works to, she can only ask. Nothing changes. Her request appears at the top of the floor with each change before and after, and Yes and No. Only that press does it; she can read your answer afterwards, and has no way to give it.
+- **She has no tool for your other decisions.** Approving a design, publishing a proposal, merging, the limits, settings, repos and credentials are pressed on the board's own page. A yes typed in a chat is only Claude's word that you said it, and the text of a ticket or a pull request can carry instructions someone planted there.
+
+The connector is a door for this machine only. The board makes a key on first start (`state/connector.key`, readable by you alone); the connector shows it on every call, and the board refuses anything that a browser page could have sent, with or without the key. When the board is not running, her tools say so and how to start it.
+
+She is not the manager. The manager (Natasha, by default) stays inside Kiln: she decides which roles each ticket needs, and when nobody is there she makes her two repairs and reminds you of what waits.
 
 ## Commands
 
@@ -149,6 +165,14 @@ The runner never moves a card to Done. That stays with a person.
 | Repos | `#repos` | Which repositories does the factory work on? Add one from its folder alone and Kiln sets it up (see Adding a repo). Change or remove one: its GitHub name, checkout folder, base branch, install command and checks. Saves go to `kiln.local.json`, and the runner uses them on its next run. A repo is refused unless its folder is a git checkout on this machine. |
 | Settings | `#settings` | How is the team sized and named, and is this machine ready? Change the number of developers, send-backs allowed, tickets per run, the model, the two labels, the manager's title and everyone's first name. Saves go to `kiln.config.json`. "Run the checks" runs the same checks as `bun run setup`, without changing anything, and shows how to fix whatever is missing. |
 
+### What waits for you
+
+The floor opens with one list of everything that waits for you, and nothing is cut from it. It is grouped by what you have to do: Decide, Approve, Answer, Check by hand, Fix, Review and merge, Read. Inside a group the oldest comes first; pull requests come in the order to merge them. Each row says why it waits, for how long, and how many times in a row the ticket has stopped for the same reason.
+
+A ticket that stopped says so at the top of its page: the kind of stop (the work, the machine or the repo, a decision that is yours, a limit, Kiln itself), who stopped it, the reason in their words, since when, and the one thing to do next, with the log of where it stopped. Its history lists everything that decided something, including what you, the manager and the pipeline manager did between the stages. An agent that has taken no step for a long time has a Restart button.
+
+A repo whose base branch already fails a check is shown once, under Fix, with the commands that fail. Tickets are not blamed for it (see Things to know).
+
 On the Team page:
 
 - **Click a team member** to read and rewrite that role's prompt. Saving writes the pack's prompt file, and the change applies the next time that role starts on a ticket. The editor refuses a prompt that drops the output tags the runner depends on, and can go back to the last committed version.
@@ -199,6 +223,11 @@ Then run `bun run kiln <repo> --check-sandbox` once per repo.
 - `station`, `about`, `empty`: the board column.
 
 `team` sets `developers` (tickets at once), `sendBacks` and `ticketsPerRun`.
+
+`policy` says where the team goes on without you. Both can be set on the Settings page.
+
+- `closeCleanReports` (on unless set to `false`): a ticket that only asked for existing work to be checked, where everything held and nothing was left unchecked, is closed by the runner. The report is a comment on the ticket. A check that could not check everything still waits for you.
+- `designApproval`: `always` (the default) means every drawn design waits for your approval. `careful` means a ticket rated routine is built to its design in the same run; careful and critical tickets, and tickets with no rating, still wait.
 
 To add a stage, write its prompt in the pack and add an entry to `flow`. To remove one, delete its entry. `bun run setup` reports a flow that cannot work.
 
@@ -280,7 +309,8 @@ How the tickets are cut:
 - **Provider before consumer.** A ticket that uses what another repo's ticket provides is blocked by it, with a line `Blocked by: owner/name#7`. So the feature builds over several runs, in the order its blockers set.
 - **Built is enough, merged is not required.** A ticket waits only until the team has passed its blocker and opened that pull request. In the same repo, the next ticket's branch starts from the blocker's branch and its pull request is stacked on it, so it shows only its own changes: merge the lower one first. Across repos, the ticket is built against the contract it quotes, with the other side's calls stubbed in tests. A blocker handed back as a draft still blocks.
 - **Each ticket safe to merge alone.** The agents building one side cannot reach a running copy of the other, so both tickets quote the agreed contract in full.
-- **Work no agent can do** becomes a `ready-for-human` ticket that blocks what depends on it: a change in a repo Kiln does not have, a deploy, a credential.
+- **Work no agent can do** becomes a `ready-for-human` ticket that blocks what depends on it: a change in a repo Kiln does not have, a deploy, a credential. Before each run the manager reads every ticket labelled that way that the team has not tried, and decides who does it: what a team member can do goes into the queue, and what stays with you says why on the board.
+- **A ticket that only asks for a check** has no code to write. The manager sends it straight to the tester. If everything holds, the result is a written report as a comment on the ticket and on the board, with no pull request; if something fails, the developer fixes it and the ticket goes on as any other.
 
 With a tracker connected, every ticket carries the same card. The card moves to review only when no repo has an open ticket for it. The board shows each ticket as its own card with its repo's name, all under the one feature.
 
@@ -304,7 +334,7 @@ or press **Run everything** on the board. It goes over every repo, pass after pa
 
 A run also follows a chain: when a ticket it built unblocks the next one, that one is picked up in the same run, up to the run's limit.
 
-A check that already fails on the base branch, in code the ticket does not touch, does not fail the ticket. The developer and tester must show that it is not theirs, and it is listed in the pull request under "Already failing on the base" for you to deal with separately.
+A check that already fails on the base branch does not fail the ticket, and no agent has to argue it. When a check fails on a ticket's branch, the runner runs it on the base branch too, once per commit of the base. If it fails there, the pull request lists it under "Already failing on the base" and is opened ready; the board shows the repo itself as needing a fix, once, with the commands that fail. The same holds for a check command a ticket's acceptance criteria ask to pass: the runner runs it and gives that criterion its result. The runner cannot tell whether a change adds a new failure to a check that was already red, so the tester still says what it saw.
 
 ## Working against a backend on your machine
 
@@ -373,7 +403,9 @@ Turn on Browser testing for a repo on the Repos page, or set `"browser": true` o
 - A real run spends Claude usage: up to six agent sessions per ticket, more with send-backs.
 - A run is quiet for several minutes per agent. It prints a `tail -f` command you can run in another terminal to watch.
 - If you stop a run (Ctrl-C) before the agent commits, an empty `agent/issue-<n>` branch stays and the issue is skipped. Add `--retry` to discard that branch and start again.
-- If a run fails after the agent committed, the branch is kept with its work. Inspect it, then delete it yourself to let the runner retry.
+- If a run fails after the agent committed, the branch is kept with its work, and the next run carries on from those commits: the developer is told the work is there and finishes it. Nothing has to be deleted by hand.
+- A reviewer or tester whose answer has no verdict is asked once more. Only a second silence lets the work through, with a note in the pull request.
+- Each try of a ticket is numbered. A ticket that stops twice for the same reason, or that waits on a decision of yours, gets no further try from Run everything: another round as it is would end the same way.
 - Logs are in `<repo>/.sandcastle/logs/`.
 - One run works two tickets at a time. Do not start a second run on the same repo while one is going.
 - Two tickets that touch the same files can conflict when you merge the second pull request.

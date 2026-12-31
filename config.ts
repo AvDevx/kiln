@@ -13,6 +13,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { KILN_HOME } from './home.ts'
 
 export const HERE = dirname(fileURLToPath(import.meta.url))
 
@@ -34,6 +35,8 @@ export interface Stage {
   optional?: boolean
   useWhen?: string
   skipWhen?: string
+  /** An optional stage that is always used on a ticket rated critical, whatever the manager would plan. */
+  critical?: boolean
   /** Which output tags become which pull request sections. */
   prSections?: Record<string, string>
 }
@@ -83,11 +86,23 @@ export interface FactoryConfig {
   labels: { ready: string; handBack: string; priority?: string }
   /** A work tracker to keep in step with each feature. Optional. A machine can set its own in kiln.local.json. */
   tracker?: Tracker
-  team: { developers: number; sendBacks: number; ticketsPerRun: number }
-  /** First names for the team, by 'manager' or flow stage id; one per seat. Shown on the board only. */
+  /** `freshAfterSteps`: a role sent work back carries on in its session unless that session took more steps than this (150 if left out). */
+  team: { developers: number; sendBacks: number; ticketsPerRun: number; freshAfterSteps?: number }
+  /** Dollars at list price: a day's limit across everything, and one ticket's. Left out or 0: no limit. */
+  limits?: { daily?: number; ticket?: number }
+  /** After how many minutes without a step an agent is shown as quiet (5 if left out) and as stuck (15), and for how many days after a merge a ticket's steps are kept (30). */
+  watch?: { quietMinutes?: number; stuckMinutes?: number; keepStepsDays?: number }
+  /** First names for the team, by 'pipeline', 'manager' or flow stage id; one per seat. Shown on the board only. */
   names?: Record<string, string[]>
-  /** What a role is called on the board and in pull requests, by role id. Only 'manager' is read today. */
+  /** What a role is called on the board and in pull requests, by role id. 'manager' and 'pipeline' are read. */
   titles?: Record<string, string>
+  /** Where the factory may go on without you. Each is a stop it would otherwise make. */
+  policy?: {
+    /** A check ticket whose report found nothing and left nothing unchecked is closed by the runner. On unless set to false. */
+    closeCleanReports?: boolean
+    /** 'always' (the default): every drawn design waits for you. 'careful': a ticket rated routine is built to its design without waiting, and you can still look at it. */
+    designApproval?: 'always' | 'careful'
+  }
   flow: Stage[]
   /** Repos that are safe to name in git. Private ones go in kiln.local.json instead. */
   repos?: Record<string, SharedRepo>
@@ -131,11 +146,11 @@ export function flowProblems(flow: Stage[], packDir: string): string[] {
   return problems
 }
 
-export const config = readJson<FactoryConfig>(join(HERE, 'kiln.config.json'), 'The factory config')
+export const config = readJson<FactoryConfig>(join(KILN_HOME, 'kiln.config.json'), 'The factory config')
 export const packDir = join(HERE, 'packs', config.pack)
 export const pack = readJson<Pack>(join(packDir, 'pack.json'), `The "${config.pack}" pack`)
 
-export const LOCAL_FILE = join(HERE, 'kiln.local.json')
+export const LOCAL_FILE = join(KILN_HOME, 'kiln.local.json')
 
 /** Repos that have a folder on this machine. */
 export const repos: Record<string, RepoConfig> = {}

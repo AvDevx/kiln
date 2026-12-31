@@ -13,7 +13,9 @@ import { execFile, execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { github as gh } from './github.ts'
 import { allRepos, config, HERE, MODEL, pack, pluginDir, skillFile, type RepoConfig } from './config.ts'
+import { KILN_HOME } from './home.ts'
 
 const run = promisify(execFile)
 const tryRun = async (cmd: string, args: string[], cwd?: string, timeout = 120_000): Promise<string | undefined> => {
@@ -82,7 +84,7 @@ function toolchain(path: string, key: string): Pick<Found, 'language' | 'install
     } catch {
       notes.push('The go command was not found, so Kiln could not locate the module cache.')
     }
-    const buildCache = join(HERE, 'state', 'cache', key, 'go-build')
+    const buildCache = join(KILN_HOME, 'state', 'cache', key, 'go-build')
     // "replace shared => ../shared": a neighbouring checkout the build needs. A working copy sits somewhere else, so
     // "../shared" points nowhere from it. A Go workspace file, written by the install, points at the real folder.
     const mod = readFileSync(join(path, 'go.mod'), 'utf8')
@@ -92,7 +94,7 @@ function toolchain(path: string, key: string): Pick<Found, 'language' | 'install
     const work = [`go ${/^go\s+(\S+)/m.exec(mod)?.[1] ?? '1.21'}`, 'use .', ...near.map((n) => `replace ${n.module} => ${n.real}`)]
     // With a neighbour in play, Go resolves the two modules together and can need versions a plain download skips.
     // So the fetch in your checkout resolves the same way the sandbox will, through a workspace file kept in Kiln's state.
-    const hostWork = join(HERE, 'state', 'cache', key, 'go.work')
+    const hostWork = join(KILN_HOME, 'state', 'cache', key, 'go.work')
     const hostInstall = near.length
       ? `mkdir -p '${dirname(hostWork)}' && printf '%s\\n' ${[work[0]!, `use ${path}`, ...work.slice(2)].map((l) => `'${l}'`).join(' ')} > '${hostWork}' && GOWORK='${hostWork}' go list -deps -test ./... > /dev/null`
       : 'go mod download'
@@ -139,13 +141,13 @@ export async function inspectFolder(folder: string): Promise<Found | string> {
 
   // The branch GitHub calls the default is where pull requests go unless told otherwise.
   const head = await tryRun('git', ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], path)
-  const baseBranch = head?.replace(/^origin\//, '') ?? (await tryRun('gh', ['repo', 'view', github, '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'])) ?? 'main'
+  const baseBranch = head?.replace(/^origin\//, '') ?? (await gh.defaultBranch(github)) ?? 'main'
 
   let key = basename(path).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'repo'
   for (let n = 2; key in allRepos; n++) key = `${key.replace(/-\d+$/, '')}-${n}`
 
   const tools = toolchain(path, key)
-  const have = ((await tryRun('gh', ['label', 'list', '--repo', github, '--limit', '200', '--json', 'name', '--jq', '.[].name'])) ?? '').split('\n')
+  const have = await gh.labelsLater(github)
   const missing = Object.values(config.labels).filter((l) => !have.includes(l))
   const plan: string[] = []
   if (missing.length) plan.push(`Create the label${missing.length > 1 ? 's' : ''} ${missing.join(' and ')} on GitHub.`)
@@ -241,11 +243,11 @@ export function setUp(key: string, repo: RepoConfig, save: (patch: Partial<RepoC
 
   void (async () => {
     await step('labels', async () => {
-      const have = ((await tryRun('gh', ['label', 'list', '--repo', repo.github, '--limit', '200', '--json', 'name', '--jq', '.[].name'])) ?? '').split('\n')
+      const have = await gh.labelsLater(repo.github)
       const made: string[] = []
       for (const label of Object.values(config.labels)) {
         if (have.includes(label)) continue
-        if ((await tryRun('gh', ['label', 'create', label, '--repo', repo.github])) === undefined) return ['failed', `Could not create "${label}". Check that your GitHub login can write to ${repo.github}.`]
+        if (!(await gh.createLabelLater(repo.github, label))) return ['failed', `Could not create "${label}". Check that your GitHub login can write to ${repo.github}.`]
         made.push(label)
       }
       return ['done', made.length ? `Created ${made.join(' and ')}.` : 'The labels were already there.']
@@ -276,13 +278,13 @@ export function setUp(key: string, repo: RepoConfig, save: (patch: Partial<RepoC
       }
       await tryRun('git', ['fetch', '--quiet', 'origin', repo.baseBranch], repo.path)
       if (await onBase(repo.path, repo.baseBranch, AGENT_DOC)) return ['skipped', `Already on ${repo.baseBranch}.`]
-      const open = await tryRun('gh', ['pr', 'list', '--repo', repo.github, '--head', DOCS_BRANCH, '--state', 'open', '--json', 'url', '--jq', '.[0].url'])
+      const open = await gh.openPullRequestUrl(repo.github, DOCS_BRANCH)
       if (open) {
         job.pr = open
         return ['done', `A pull request for them is already open: ${open}`]
       }
       // A working copy of the base branch, away from the person's own checkout.
-      const dir = join(HERE, 'state', 'onboard', key)
+      const dir = join(KILN_HOME, 'state', 'onboard', key)
       await tryRun('git', ['worktree', 'remove', '--force', dir], repo.path)
       rmSync(dir, { recursive: true, force: true })
       mkdirSync(dirname(dir), { recursive: true })
@@ -335,7 +337,7 @@ export async function openDocsPr(key: string, repo: RepoConfig): Promise<{ url: 
   if ((await tryRun('git', ['cat-file', '-e', `refs/heads/${DOCS_BRANCH}:${AGENT_DOC}`], repo.path)) === undefined) return `The agent docs are not on the ${DOCS_BRANCH} branch in ${repo.path} yet. Run the setup first.`
   if ((await tryRun('git', ['push', '--set-upstream', 'origin', `refs/heads/${DOCS_BRANCH}:refs/heads/${DOCS_BRANCH}`], repo.path)) === undefined) return 'The push was refused. Check that your GitHub login can write to the repository.'
   const body = [`Adds the per-repo files the ${pack.title} read before they work here:`, '', '- `docs/agents/`: where issues live, the triage labels, and where the glossary and decisions go', '- an "Agent skills" section in `CLAUDE.md` (or `AGENTS.md`) pointing to them', '', 'No source code changes. Written by Kiln when this repo was added to it.'].join('\n')
-  const url = (await tryRun('gh', ['pr', 'create', '--repo', repo.github, '--base', repo.baseBranch, '--head', DOCS_BRANCH, '--title', 'docs: agent docs for the team\'s skills', '--body', body])) ?? (await tryRun('gh', ['pr', 'list', '--repo', repo.github, '--head', DOCS_BRANCH, '--state', 'open', '--json', 'url', '--jq', '.[0].url']))
+  const url = (await gh.createPullRequestLater(repo.github, { base: repo.baseBranch, head: DOCS_BRANCH, title: 'docs: agent docs for the team\'s skills', body })) ?? (await gh.openPullRequestUrl(repo.github, DOCS_BRANCH))
   if (!url) return 'The branch is pushed, but GitHub refused the pull request. Open it yourself from the branch.'
   const job = jobs.get(key)
   if (job) job.pr = url
@@ -345,4 +347,4 @@ export async function openDocsPr(key: string, repo: RepoConfig): Promise<{ url: 
 /** True when the agent docs sit on a local branch, waiting for a pull request. */
 export const docsWaiting = async (repo: RepoConfig): Promise<boolean> =>
   // The branch must already hold the committed docs: while they are being written it exists but is empty.
-  (await tryRun('git', ['cat-file', '-e', `refs/heads/${DOCS_BRANCH}:${AGENT_DOC}`], repo.path)) !== undefined && !(await onBase(repo.path, repo.baseBranch, AGENT_DOC)) && !(await tryRun('gh', ['pr', 'list', '--repo', repo.github, '--head', DOCS_BRANCH, '--state', 'open', '--json', 'url', '--jq', '.[0].url']))
+  (await tryRun('git', ['cat-file', '-e', `refs/heads/${DOCS_BRANCH}:${AGENT_DOC}`], repo.path)) !== undefined && !(await onBase(repo.path, repo.baseBranch, AGENT_DOC)) && !(await gh.openPullRequestUrl(repo.github, DOCS_BRANCH))
