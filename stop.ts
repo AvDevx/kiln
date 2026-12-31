@@ -148,3 +148,12 @@ export function stopOf(events: FactoryEvent[]): Stop | undefined {
   }
   return { ...stop, times }
 }
+
+/** What a card says under a stopped ticket: the reason, whether it has happened before, and what to do next. */
+export function noteOf(stop: Stop): string {
+  const again = stop.times > 1 ? ` It has stopped for this reason ${stop.times} times: sending it back as it is will not change that.` : ''
+  return `${stop.reason}${/[.!?…"]$/.test(stop.reason) ? '' : '.'}${again} ${stop.next.text}`
+}
+
+/** One line for a reminder: the ticket, and why it waits. */
+export const waitLine = (number: number, title: string, stop: Stop | undefined): string => (stop ? `#${number} "${title}": ${stop.reason}` : `#${number} "${title}" (needs you)`)

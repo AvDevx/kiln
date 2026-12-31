@@ -3,7 +3,7 @@
 
 import { expect, test } from 'bun:test'
 import type { FactoryEvent } from '../state.ts'
-import { failureKind, oneSentence, stopOf } from '../stop.ts'
+import { failureKind, noteOf, oneSentence, stopOf, waitLine } from '../stop.ts'
 
 const T0 = Date.parse('2026-01-01T10:00:00.000Z')
 const at = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString()
@@ -135,4 +135,17 @@ test('a failed command gives the error it printed as the reason, not the command
 
 test('a design to approve says that nothing is built until you answer', () => {
   expect(stopOf([ev(0, 'design', { role: 'UI designer', detail: 'Drawn. It waits for you to approve it before anything is built.' })])!.reason).toBe('The design is drawn, and nothing is built until you answer.')
+})
+
+test('the note on a card is the reason and what to do next', () => {
+  expect(noteOf(stopOf(proofGap(0))!)).toBe('The proof is not complete: Not met: "npm run lint and the existing tests pass." Send it back to the team with what to change, or finish it yourself on the pull request.')
+})
+
+test('a note says when the same thing has stopped the ticket before', () => {
+  expect(noteOf(stopOf([...proofGap(0), ...proofGap(30)])!)).toContain('It has stopped for this reason 2 times: sending it back as it is will not change that.')
+})
+
+test('a reminder names the ticket and says why it waits', () => {
+  expect(waitLine(7, 'Basket total', stopOf(proofGap(0)))).toBe('#7 "Basket total": The proof is not complete: Not met: "npm run lint and the existing tests pass."')
+  expect(waitLine(7, 'Basket total', undefined)).toBe('#7 "Basket total" (needs you)')
 })

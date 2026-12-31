@@ -17,6 +17,7 @@ import { liveLogin, saveLogin } from './live.ts'
 import { faceSvg, tileOf } from './faces.ts'
 import { clearOldSteps, masked, designReview, eventsSize, isAlive, lastStep, readEvents, readSteps, record, saveDesignReview, saying, STATE_FILES, type FactoryEvent } from './state.ts'
 import { statusOf, type Facts, type Status } from './status.ts'
+import { noteOf, stopOf, waitLine, type Stop } from './stop.ts'
 import { docsWaiting, inspectFolder, jobFor, openDocsPr, setUp } from './onboard.ts'
 import { dailyStop, figures, memberFigures, pausedUntil, ticketFigures } from './cost.ts'
 import { featureReviews, findingText, type FeatureReview } from './whole.ts'
@@ -136,6 +137,8 @@ interface Ticket {
   logs?: { label: string; path: string }[]
   /** What it is doing now and why, from the one rule in status.ts. */
   status?: Status & { live?: true }
+  /** Why it waits for the person, when it does: the kind of stop, who stopped it, the reason and what to do next. */
+  stop?: Stop
 }
 
 interface Feature {
@@ -241,7 +244,7 @@ function ticketOf(repo: RepoConfig, issue: GqlIssue, pr: GqlPr | undefined, even
     if (at) Object.assign(ticket, { at: at.id, label: at.station })
   } else if (running) {
     ticket.stage = 'stopped'
-    ticket.note = `The run stopped ${event.kind === 'stage' ? `at ${flow.find((f) => f.id === event.stage)?.station ?? event.stage}` : event.kind === 'planned' ? 'while starting' : 'while opening the pull request'}. Start it again with --retry.`
+    ticket.note = `The run stopped ${event.kind === 'stage' ? `at ${flow.find((f) => f.id === event.stage)?.station ?? event.stage}` : event.kind === 'planned' ? 'while starting' : 'while opening the pull request'}. Press Start it again.`
   } else if (event?.kind === 'failed') {
     ticket.stage = 'stopped'
     ticket.note = event.detail
@@ -257,6 +260,16 @@ function ticketOf(repo: RepoConfig, issue: GqlIssue, pr: GqlPr | undefined, even
   } else if (!issue.assignees.nodes.some((a) => a.login === me)) {
     ticket.stage = 'not-yours'
     ticket.note = issue.assignees.nodes.length ? `Assigned to ${issue.assignees.nodes.map((a) => a.login).join(', ')}` : 'Not assigned to anyone'
+  }
+  // A ticket that rests with the person says why, from the one rule in stop.ts. The fixed sentences above stand
+  // only where the log has nothing to go on.
+  if (ticket.stage === 'needs-you' || ticket.stage === 'stopped' || ticket.stage === 'pr-open') {
+    const stop = stopOf(all)
+    // What GitHub shows wins over the log: a pull request that is open and not a draft is one to review.
+    if (stop && !(ticket.stage === 'pr-open' && stop.kind !== 'review')) {
+      ticket.stop = stop
+      if (ticket.stage !== 'pr-open') ticket.note = noteOf(stop)
+    }
   }
   return ticket
 }
@@ -960,8 +973,8 @@ function restingStatus(t: Ticket, last: FactoryEvent | undefined): Status {
   const yours = (reason: string): Status => ({ state: 'waiting', for: 'you', reason, since })
   if (t.stage === 'merged' || t.stage === 'closed') return { state: 'done', reason: t.stage === 'merged' ? 'Merged' : 'Closed', since: t.pr?.merged ?? since }
   if (t.stage === 'pr-open') return yours('Pull request to review')
-  if (t.stage === 'needs-you') return t.designReview?.state === 'waiting' ? yours('Design to approve') : last?.kind === 'report' ? yours('Report to read') : { state: 'stopped', for: 'you', reason: 'Handed to you', since }
-  if (t.stage === 'stopped') return { state: 'stopped', for: 'you', reason: 'The run stopped', since }
+  if (t.stage === 'needs-you') return t.designReview?.state === 'waiting' ? yours('Design to approve') : last?.kind === 'report' ? yours('Report to read') : { state: 'stopped', for: 'you', reason: t.stop?.reason ?? 'Handed to you', since }
+  if (t.stage === 'stopped') return { state: 'stopped', for: 'you', reason: t.stop?.reason ?? 'The run stopped', since }
   if (t.stage === 'blocked') return { state: 'waiting', for: 'factory', reason: 'Waiting for other work', since }
   if (t.stage === 'not-yours') return { state: 'waiting', for: 'you', reason: 'Not assigned to you', since }
   return { state: 'waiting', for: 'factory', reason: 'Ready for a run', since }
@@ -1506,7 +1519,7 @@ const pipelineBoard: Board = {
       waitsForYou: state.forYou,
       // Every pull request of a feature read together. Findings go back to the team only when the user says so.
       featureReviews: state.features.filter((f) => f.review).map((f) => ({ feature: f.title, at: f.review!.at, verdict: f.review!.verdict, summary: f.review!.summary, findings: f.review!.findings.map((x) => ({ repo: x.repo, issue: x.issue, title: x.title, what: x.what, whatTheUserLoses: x.lost })) })),
-      tickets: state.features.flatMap((f) => f.tickets.map((t) => ({ repo: t.repo ?? f.repo, issue: t.number, title: t.title, feature: f.title, card: f.card, stage: t.stage, with: t.role, at: t.label, status: t.status, prepared: t.prepared, pr: t.pr?.number, design: t.designReview?.state, note: t.note })))
+      tickets: state.features.flatMap((f) => f.tickets.map((t) => ({ repo: t.repo ?? f.repo, issue: t.number, title: t.title, feature: f.title, card: f.card, stage: t.stage, with: t.role, at: t.label, status: t.status, prepared: t.prepared, pr: t.pr?.number, design: t.designReview?.state, stop: t.stop, note: t.note })))
     }
   },
   async ticket(key, number) {
@@ -1807,7 +1820,7 @@ async function lookAround(): Promise<void> {
       at: new Date(),
       idle: runsNow().length === 0 && queued().length === 0,
       ready: [...new Set(tickets.filter(({ t }) => t.stage === 'queued').map((x) => x.repo))],
-      waiting: tickets.filter(({ t }) => t.stage === 'needs-you').map(({ t, repo }) => ({ key: `${repo}#${t.number}`, since: events.findLast((e) => e.repo === repo && e.issue === t.number)?.ts ?? new Date().toISOString(), text: `#${t.number} "${t.title}" (${t.label ?? 'needs you'})` })),
+      waiting: tickets.filter(({ t }) => t.stage === 'needs-you').map(({ t, repo }) => ({ key: `${repo}#${t.number}`, since: events.findLast((e) => e.repo === repo && e.issue === t.number)?.ts ?? new Date().toISOString(), text: waitLine(t.number, t.title, t.stop) })),
       remindAfterMs: REMIND_AFTER_MS,
       ...(holdNow(events) ? { hold: holdNow(events)! } : {})
     })
