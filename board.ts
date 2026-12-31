@@ -19,6 +19,8 @@ import { clearOldSteps, masked, designReview, eventsSize, isAlive, lastStep, rea
 import { statusOf, type Facts, type Status } from './status.ts'
 import { docsWaiting, inspectFolder, jobFor, openDocsPr, setUp } from './onboard.ts'
 import { dailyStop, figures, memberFigures, pausedUntil, ticketFigures } from './cost.ts'
+import { featureReviews, findingText, type FeatureReview } from './whole.ts'
+import { leftOpen, notYetSettled, pointsFrom, raisedFrom } from './points.ts'
 import { designHold, featureDesigns, featureDir, featureReview, linkedTickets, versionsIn, DESIGN_FROM_THE_APP } from './studio.ts'
 import { github as gh, setGitHubPatience, type GqlIssue, type GqlPr } from './github.ts'
 import type { SentImage } from './sessions.ts'
@@ -148,6 +150,8 @@ interface Feature {
   design?: { id: string; state: 'deciding' | 'drawing' | 'waiting' | 'approved' | 'skipped'; versions: number[]; version?: number; screens: number[]; why?: string }
   /** A grilling whose tickets are proposed, with or without a screen: a design can be asked for. */
   canDesign?: string
+  /** Every pull request of the feature read together: what was found. `stale` when a ticket's work has changed since. `say` on a finding is what goes to the team if it is sent back. */
+  review?: Omit<FeatureReview, 'mark' | 'findings'> & { findings: (FeatureReview['findings'][number] & { say: string })[] }
   station: Station
   note?: string
   tickets: Ticket[]
@@ -1104,6 +1108,13 @@ function nextSteps(features: Feature[], running: number): NextStep[] {
     if (f.note.startsWith('Your move: tickets')) steps.push({ text: `The tickets for "${short(f.title, 70)}" are proposed. Look them over, change what you wish, and publish. Nothing is on GitHub until you do.`, href: `#grill/${f.grill}`, label: 'Look them over' })
     else steps.push({ text: `Answer the questions on "${short(f.title, 70)}". The feature cannot be written up until you do.`, href: `#grill/${f.grill}`, label: 'Answer' })
   }
+  // Every pull request of a feature was read together and something was found: only the person can say what to do with it.
+  for (const f of features) {
+    if (f.review?.verdict !== 'gaps' || f.tickets.every((t) => t.stage === 'merged' || t.stage === 'closed')) continue
+    const first = f.review.findings.find((x) => x.issue !== undefined) ?? f.review.tickets[0]
+    const at = first && 'issue' in first && first.issue !== undefined ? { repo: first.repo!, number: first.issue } : f.review.tickets[0]
+    steps.push({ text: `The review of the whole feature "${short(f.title, 70)}" found ${f.review.findings.length} thing${f.review.findings.length === 1 ? '' : 's'}: ${short(f.review.findings.map((x) => x.title).join('; '), 160)}. Read ${f.review.findings.length === 1 ? 'it' : 'them'} and send back what should change.`, ...(at ? { href: `#ticket/${encodeURIComponent(at.repo)}/${at.number}` } : {}), label: 'Read the review' })
+  }
   // A feature's design is drawn: its screen tickets wait for the person's answer.
   for (const f of features) if (f.design?.state === 'waiting') steps.push({ text: `The design for "${short(f.title, 70)}" is drawn. Click through it and approve it${f.design.screens.length ? `: ${f.design.screens.map((n) => `#${n}`).join(', ')} wait${f.design.screens.length === 1 ? 's' : ''} for it` : ''}.`, href: `#design/_features/${f.design.id}`, label: 'Open the design' })
   // What only the person can do, and the tickets held back until they have.
@@ -1236,6 +1247,11 @@ async function snapshot(): Promise<string> {
     if (f) f.design = { id: d.id, state: d.review.state, versions: d.versions, ...(d.review.version ? { version: d.review.version } : {}), ...(d.review.why ? { why: d.review.why } : {}), screens: linked.filter((l) => l.screen).map((l) => l.number) }
   }
   for (const f of features) if (f.grill && !f.design && getGrill(f.grill)?.proposal) f.canDesign = f.grill
+  // Each feature's review as a whole, on the feature that holds its tickets.
+  for (const r of featureReviews()) {
+    const f = features.find((x) => x.tickets.some((t) => r.tickets.some((l) => l.repo === (t.repo ?? x.repo) && l.number === t.number)))
+    if (f) f.review = { id: r.id, title: r.title, at: r.at, verdict: r.verdict, summary: r.summary, tickets: r.tickets, findings: r.findings.map((x) => ({ ...x, say: findingText(x) })) }
+  }
   features.sort((a, b) => b.updated.localeCompare(a.updated))
   const busyNow = features.flatMap((f) => f.tickets).filter((t) => ['starting', 'working', 'waiting', 'shipping'].includes(t.stage)).length
   giveStatuses(all, features)
@@ -1488,6 +1504,8 @@ const pipelineBoard: Board = {
       runs: runsNow().map((r) => ({ pid: r.pid, what: r.what, since: r.at })),
       queue: queued().map((q) => ({ id: q.id, what: q.what, since: q.at })),
       waitsForYou: state.forYou,
+      // Every pull request of a feature read together. Findings go back to the team only when the user says so.
+      featureReviews: state.features.filter((f) => f.review).map((f) => ({ feature: f.title, at: f.review!.at, verdict: f.review!.verdict, summary: f.review!.summary, findings: f.review!.findings.map((x) => ({ repo: x.repo, issue: x.issue, title: x.title, what: x.what, whatTheUserLoses: x.lost })) })),
       tickets: state.features.flatMap((f) => f.tickets.map((t) => ({ repo: t.repo ?? f.repo, issue: t.number, title: t.title, feature: f.title, card: f.card, stage: t.stage, with: t.role, at: t.label, status: t.status, prepared: t.prepared, pr: t.pr?.number, design: t.designReview?.state, note: t.note })))
     }
   },
@@ -1859,7 +1877,23 @@ createServer(async (req, res) => {
       const repo = repos[key]
       if (!own(req) || !repo || !Number.isInteger(number) || number < 1) return void res.writeHead(404, { 'content-type': 'application/json' }).end('{"error":"No such ticket."}')
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-      res.end(JSON.stringify({ pr: await prText(repo.github, number), history: readEvents().filter((e) => e.repo === key && e.issue === number && e.kind !== 'stage' && e.kind !== 'shipping' && !LIVE_ONLY.has(e.kind)).map((e) => ({ ts: e.ts, kind: e.kind, role: e.role, round: e.round, verdict: e.verdict, why: e.why, detail: e.detail, ms: e.ms, ...(e.proof ? { proof: e.proof } : {}) })), used: ticketFigures(readEvents(), key, number, config.model) }))
+      res.end(JSON.stringify({ pr: await prText(repo.github, number), history: readEvents().filter((e) => e.repo === key && e.issue === number && e.kind !== 'stage' && e.kind !== 'shipping' && !LIVE_ONLY.has(e.kind)).map((e) => ({ ts: e.ts, kind: e.kind, role: e.role, round: e.round, verdict: e.verdict, why: e.why, detail: e.detail, ms: e.ms, ...(e.proof ? { proof: e.proof } : {}), ...(e.points ? { points: e.points } : {}) })), used: ticketFigures(readEvents(), key, number, config.model) }))
+    } else if (url.pathname === '/api/sendback' && req.method === 'GET') {
+      // What the team would be given if this ticket were sent back now: what was left open, and each comment on its pull request.
+      const key = url.searchParams.get('repo') ?? ''
+      const number = Number(url.searchParams.get('number'))
+      const repo = repos[key]
+      if (!own(req) || !repo || !Number.isInteger(number) || number < 1) return void res.writeHead(404, { 'content-type': 'application/json' }).end('{"error":"No such ticket."}')
+      const roles = flow.slice(flow.findIndex((f) => f.kind === 'build')).map((f) => ({ id: f.id, role: f.role }))
+      let out: object
+      try {
+        const pr = gh.discussedPullRequests(repo.github, `agent/issue-${number}`)[0]
+        out = pr ? { roles, pr: { number: pr.number, url: pr.url }, points: pointsFrom({ open: leftOpen(pr.body), comments: notYetSettled(raisedFrom(pr, gh.lineComments(repo.github, pr.number)), readEvents().findLast((e) => e.repo === key && e.issue === number && e.kind === 'points')?.points) }) } : { error: 'This ticket has no open pull request, so there is no earlier work to send back.' }
+      } catch (error) {
+        out = { error: inPlainWords(error) }
+      }
+      res.writeHead('error' in out ? 400 : 200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      res.end(JSON.stringify(out))
     } else if (url.pathname === '/api/events' && req.method === 'GET') {
       // One open connection per page. Each time the log grows the page is told, with the number of the last event.
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })

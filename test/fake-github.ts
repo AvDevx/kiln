@@ -32,6 +32,10 @@ export interface FakePull {
   draft: boolean
   state: 'open' | 'merged' | 'closed'
   mergedAt?: string
+  /** What people wrote on it: `at` is the file and line of a comment on a line of code. */
+  comments?: { author: string; body: string; at?: string }[]
+  /** The changes it holds, as a diff. */
+  diff?: string
 }
 
 export interface FakeGitHubState {
@@ -112,7 +116,9 @@ export function fakeGitHub(file: string): GitHub {
 
     hasPullRequest: (repo, branch, wanted) => pullsFrom(repo, branch, wanted).length > 0,
     openPullRequests: (repo, branch) => pullsFrom(repo, branch, 'open').map((p) => ({ url: p.url, isDraft: p.draft })),
-    discussedPullRequests: missing('discussedPullRequests'),
+    discussedPullRequests: (repo, branch) => pullsFrom(repo, branch, 'open').map((p) => ({ number: p.number, url: p.url, body: p.body, comments: (p.comments ?? []).filter((c) => !c.at).map((c) => ({ author: { login: c.author }, body: c.body })), reviews: [] })),
+    pullRequestDiff: (repo, branch) => pullsFrom(repo, branch, 'open')[0]?.diff,
+    lineComments: (repo, pr) => ((repoOf(repo)?.pulls ?? []).find((p) => p.number === pr)?.comments ?? []).filter((c) => c.at).map((c) => ({ author: c.author, body: c.body, path: c.at!.split(':')[0], ...(c.at!.includes(':') ? { line: Number(c.at!.split(':')[1]) } : {}) })),
     mergedPullRequests: (repo) => (repoOf(repo)?.pulls ?? []).filter((p) => p.state === 'merged').map((p) => ({ number: p.number, url: p.url, headRefName: p.head, baseRefName: p.base, mergedAt: p.mergedAt ?? new Date().toISOString() })),
 
     createIssue(repo, issue) {
@@ -175,8 +181,18 @@ export function fakeGitHub(file: string): GitHub {
       changed(`${pr.draft ? 'draft ' : ''}pull request ${repo}#${number}: ${pr.head} -> ${pr.base}`)
       return url
     },
-    editPullRequestBody: missing('editPullRequestBody'),
-    markReady: missing('markReady'),
+    editPullRequestBody(repo, pr, bodyFile) {
+      const pull = (repoOf(repo)?.pulls ?? []).find((p) => p.number === Number(pr))
+      if (!pull) throw new Error(`The stand-in GitHub has no pull request ${repo}#${pr}`)
+      pull.body = readFileSync(bodyFile, 'utf8')
+      changed(`edit pull request ${repo}#${pr}`)
+    },
+    markReady(repo, pr) {
+      const pull = (repoOf(repo)?.pulls ?? []).find((p) => p.number === Number(pr))
+      if (!pull) return
+      pull.draft = false
+      changed(`pull request ${repo}#${pr} is ready`)
+    },
 
     labels: missing('labels'),
     createLabel: missing('createLabel'),

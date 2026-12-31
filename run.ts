@@ -38,6 +38,8 @@ import { beginRun, designReview, readEvents, readSteps, record, recordStep, said
 import { borrow, ensureUp, gatewayUp, holdAddress, liveFor, liveLogin, liveNote, restoreAll } from './live.ts'
 import { github as gh, type ApiIssue, type MergedPr } from './github.ts'
 import { choreBlocking, criticalityOf } from './proposal.ts'
+import { featureNote, featureOf, featureReviewOf, gather, isWhole, markOf, readReview, reviewPrompt, saveFeatureReviewOf, type Whole } from './whole.ts'
+import { conflictText, leftOpen, notYetSettled, numberedPoints, openIn, pointsFrom, raisedFrom, pointsTable, pointsToCheck, withAnswers, withChecks, type PointResult, type Raised } from './points.ts'
 
 const AGENT_KEYS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']
 
@@ -891,6 +893,8 @@ const quote = (text: string) => `> ${text.replace(/\n/g, '\n> ')}`
 /** A ticket the team handed back, going round again: its draft pull request and what was left open. */
 interface Again {
   pr: { number: number; url: string; body: string; comments: string }
+  /** Every comment and review written on the pull request, one by one. */
+  raised: Raised['comments']
 }
 
 async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agentEnv: Record<string, string>, worker: number, again?: Again): Promise<string> {
@@ -967,13 +971,26 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   const said = again ? process.env.KILN_SAY?.trim() : undefined
   const backTo = again && args.from ? flow.find((s) => s.id === args.from) : undefined
   const teamLine = checkOnly ? `a check with no code expected: ${checkers.map((c) => c.role.toLowerCase()).join(' and ')} assigned, the others only if it finds something to fix` : optional.map((s) => `${s.role.toLowerCase()} ${used(s) ? 'assigned' : 'skipped'}`).join(', ') || 'whole team assigned'
-  const before = again ? /## (?:Unresolved|For you to check)\n([\s\S]*?)(?=\n## |$)/.exec(again.pr.body)?.[1]?.trim() : undefined
+  const before = again ? leftOpen(again.pr.body) : undefined
   const by = process.env.KILN_STARTED_BY
   const answered = review?.state === 'approved' ? `You approved the design${review.changes ? ` and said: ${inShort(review.changes)}` : ''}. The team builds from it.` : review?.state === 'changes' ? `You asked the designer to change the design: ${inShort(review.changes ?? '')}` : undefined
+  /** Everything that was sent back, point by point, with what came of each. */
+  let points: PointResult[] = again ? pointsFrom({ said, open: before, comments: notYetSettled(again.raised, readEvents().findLast((e) => e.repo === repoKey && e.issue === issue.number && e.kind === 'points')?.points) }) : []
   const why = answered ?? (again ? `${backTo ? `Sent back to the ${backTo.role.toLowerCase()}` : 'Second try'}${by ? `, started by ${by}` : ''}.${said ? ` Told: ${inShort(said)}` : ''} The first try was handed to you with this open: ${before ? inShort(before) : 'see the pull request.'}` : undefined)
   record({ repo: repoKey, kind: 'planned', issue: issue.number, role: 'Manager', detail: `${teamLine}. ${plan.why}`, why })
   say(`manager: ${teamLine}. ${plan.why}`)
   track(issue.card, 'in-progress', [`The Kiln team started on GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, `${MANAGER_TITLE}'s plan: ${teamLine}. ${plan.why}`])
+
+  // What the rest of this ticket's feature asks for and has built, for the role that holds this ticket against it.
+  const readsFeature = flow.slice(BUILD_AT + 1).some((g) => used(g) && readFileSync(promptPath(g.prompt), 'utf8').includes('{{FEATURE}}'))
+  let whole: Whole | undefined
+  try {
+    const feature = readsFeature ? featureOf(repoKey, issue.number) : undefined
+    if (feature && feature.tickets.length > 1) whole = gather(feature)
+  } catch (error) {
+    record({ repo: repoKey, kind: 'fallback', issue: issue.number, by: 'runner', detail: `The rest of this ticket's feature could not be read: ${inShort(error instanceof Error ? error.message : String(error))}`, did: 'The reviewer works from this ticket alone.', act: false })
+  }
+  const FEATURE = featureNote(whole, { repo: repoKey, number: issue.number })
 
   const sandbox = await opening
 
@@ -1199,14 +1216,11 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     const NOTES = notes.join('\n\n') || 'None. Nobody worked on this ticket before you. Work from the ticket.'
 
     const gates = flow.slice(BUILD_AT + 1).filter(used)
-    // What a gate wanted changed, or, on a ticket that passed, what nobody could run.
-    const open = again ? /## (?:Unresolved|For you to check)\n([\s\S]*?)(?=\n## |$)/.exec(again.pr.body)?.[1]?.trim() : undefined
     let feedback = again
       ? [
           'A person sent this ticket back to the team for another try. The work from the first try is committed on this branch: keep it and finish it.',
-          ...(said ? [`What the person in charge wants this time. It comes first:\n\n${quote(said)}`] : []),
-          `What was left open the first time:\n\n${open ?? 'See the pull request in the notes above.'}`,
-          `Comments on the pull request since:\n\n${again.pr.comments || '(None.)'}`,
+          `Everything that was sent back is below, as numbered points: ${said ? 'the words of the person in charge, which come first, ' : ''}what the first try left open, and each comment written on the pull request since. Answer every point in your \`<points>\` block.`,
+          numberedPoints(points),
           'What you may run may have changed since the first try: read the section on running the app. Anything the first try could not see for itself, see now if you can.'
         ].join('\n\n')
       : 'None. This is the first pass.'
@@ -1227,10 +1241,12 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
         if (blocked) return giveUp(`The ${build.role.toLowerCase()} reported:\n\n${quote(blocked)}`, dev.logFilePath)
         if (commits === 0) return giveUp(`The ${build.role.toLowerCase()} made no commits and gave no reason.`, dev.logFilePath)
         DEV_SUMMARY = between(dev.stdout, 'summary') ?? `The ${build.role.toLowerCase()} left no summary. Read the diff.`
+        points = withAnswers(points, between(dev.stdout, 'points'))
       }
 
       for (const gate of straight ? (checkOnly ? checkers : gates.slice(startAt)) : gates) {
-        const r = await runStage(gate, round, { NOTES: gateNotes, DEV_SUMMARY })
+        const r = await runStage(gate, round, { NOTES: gateNotes, DEV_SUMMARY, POINTS: pointsToCheck(points), FEATURE })
+        points = withChecks(points, between(r.stdout, 'points'))
         const verdict = verdictOf(r.stdout)
         const findings = between(r.stdout, 'findings') ?? `_The ${gate.role.toLowerCase()} left no note._`
         // Each gate's word on each criterion, as of its latest round.
@@ -1285,8 +1301,15 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   // No proof, no ready pull request: the same kind of rule as the gates.
   if (proof.missing.length && !unresolved) unresolved = `The team passed this ticket, but the proof is not complete, so it is a draft:\n\n${proof.missing.map((m) => `- ${m}`).join('\n')}`
 
+  // A point that contradicts the ticket was built neither way: only a person can say which stands.
+  const conflict = conflictText(points)
+  if (conflict) unresolved = unresolved ? `${conflict}\n\n${unresolved}` : conflict
+  const unsettled = openIn(points)
+  if (unsettled.length) flags.push(`${unsettled.length === 1 ? 'Point' : 'Points'} ${unsettled.map((p) => p.n).join(', ')} of what was sent back ${unsettled.length === 1 ? 'has' : 'have'} no answer the reviewer confirmed. See "What was sent back".`)
+  if (points.length) record({ repo: repoKey, kind: 'points', issue: issue.number, by: 'runner', points, detail: conflict ? conflict.split('\n')[0]! : `${points.length} point${points.length === 1 ? ' was' : 's were'} sent back: ${points.filter((p) => p.answer === 'done').length} done, ${points.filter((p) => p.answer === 'disagreed').length} disagreed with, ${points.filter((p) => !p.answer).length} with no answer.` })
+
   record({ repo: repoKey, kind: 'shipping', issue: issue.number, role: 'Manager' })
-  say(unresolved ? 'manager: out of send-backs, opening a draft pull request for a person' : 'manager: passed, opening the pull request')
+  say(conflict ? 'manager: a point that was sent back contradicts the ticket, leaving it for a person' : unresolved ? 'manager: out of send-backs, opening a draft pull request for a person' : 'manager: passed, opening the pull request')
 
   // Push with git hooks off. The hooks live in the repo, so an agent could
   // have edited them, and they would run its code on this machine outside the
@@ -1304,6 +1327,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     unresolved ? `> **Not ready to merge.** ${unresolved.split('\n')[0]} The details are under "Unresolved" below.\n` : '',
     ...lookFirst(proof, { unchecked: [...unchecked.keys()].map((role) => `part of what the ${role.toLowerCase()} was to run: see "For you to check"`), boardLink: `http://127.0.0.1:${process.env.KILN_BOARD_PORT ?? 4180}/#ticket/${encodeURIComponent(repoKey)}/${issue.number}` }),
     ...criteriaTable(proof),
+    ...pointsTable(points),
     ...section(build),
     ...(unresolved ? ['## Unresolved', '', unresolved, ''] : []),
     ...(unchecked.size ? ['## For you to check', '', 'Nothing failed, but the team could not run these. Check them before you merge.', '', ...[...unchecked].flatMap(([role, note]) => [`### From the ${role.toLowerCase()}`, '', note, '']), ''] : []),
@@ -1337,6 +1361,8 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     gh.editPullRequestBody(repo.github, pr, bodyFile)
     record({ repo: repoKey, kind: 'pr', issue: issue.number, role: 'Manager', detail: again.pr.url })
     if (unresolved) {
+      // A pull request that was ready and now is not goes back to the person's side of the board.
+      try { gh.swapLabel(repo.github, issue.number, READY_LABEL, HANDBACK_LABEL) } catch { /* the label was not there to move */ }
       track(issue.card, 'comment', [`The Kiln team tried GitHub ticket #${issue.number} "${issue.title}" again and it is still NOT ready to merge: ${again.pr.url}`, unresolved.split('\n')[0]!])
       return `${again.pr.url} (second try: still needs a person)`
     }
@@ -1539,6 +1565,26 @@ async function showTicket(number: number): Promise<void> {
   }
 }
 
+/**
+ * Once every ticket of a feature that builds has a pull request, read them all together against the spec. What is
+ * found is kept for the person and put on the board. Nothing is sent back to the team from here.
+ */
+async function reviewFeature(repoKey: string, number: number): Promise<void> {
+  const feature = featureOf(repoKey, number)
+  if (!feature || feature.tickets.filter((t) => !t.check).length < 2) return
+  const whole = gather(feature)
+  if (!isWhole(whole) || featureReviewOf(feature.id)?.mark === markOf(whole)) return
+  console.log(`  [#${number}] every ticket of "${feature.title}" that builds has a pull request: reviewing the feature as a whole`)
+  const gate = flow[BUILD_AT + 1]
+  const started = Date.now()
+  const answer = await slow(repoKey, 'feature', `The ${(gate?.role ?? 'reviewer').toLowerCase()} is reading every pull request of "${inShort(feature.title)}" together.`, number, () => agents.study(reviewPrompt(whole), MODEL))
+  const review = readReview(answer?.text, whole, new Date().toISOString())
+  saveFeatureReviewOf(review)
+  if (answer?.usage) record({ repo: repoKey, kind: 'staged', stage: gate?.id ?? 'review', role: gate?.role ?? 'Reviewer', ms: Date.now() - started, verdict: review.verdict === 'gaps' ? 'changes' : review.verdict === 'whole' ? 'pass' : 'none', usage: answer.usage, model: MODEL, by: 'agent', detail: `Review of the whole feature "${feature.title}".` })
+  record({ repo: repoKey, kind: 'feature-review', issue: number, card: feature.id, role: gate?.role ?? 'Reviewer', by: 'agent', verdict: review.verdict, detail: review.verdict === 'gaps' ? `The review of the whole feature "${feature.title}" found ${review.findings.length} thing${review.findings.length === 1 ? '' : 's'} for you to read: ${review.findings.map((f) => f.title).join('; ')}.` : review.verdict === 'whole' ? `The review of the whole feature "${feature.title}" found nothing: the parts add up.` : `The feature "${feature.title}" could not be reviewed as a whole. ${inShort(review.summary)}` })
+  console.log(`  [#${number}] feature review: ${review.verdict === 'gaps' ? `${review.findings.length} finding${review.findings.length === 1 ? '' : 's'}, kept for you on the board` : review.verdict === 'whole' ? 'nothing found' : 'could not be read'}`)
+}
+
 /** A handed-back ticket to send round again: it must be yours, open, and have its pull request and branch. */
 function findAgain(number: number): { issue: Issue; again: Again } {
   const i = gh.issue(repo.github, number)
@@ -1559,7 +1605,10 @@ function findAgain(number: number): { issue: Issue; again: Again } {
   const body = i.body ?? ''
   return {
     issue: { number, title: i.title, body, url: i.html_url, card: cardOf(body), priority: false },
-    again: { pr: { number: prs[0].number, url: prs[0].url, body: prs[0].body, comments: [...prs[0].comments, ...(prs[0].reviews ?? []).filter((r) => r.body.trim())].map((c) => `${c.author.login}: ${c.body}`).join('\n\n') } }
+    again: {
+      pr: { number: prs[0].number, url: prs[0].url, body: prs[0].body, comments: [...prs[0].comments, ...(prs[0].reviews ?? []).filter((r) => r.body.trim())].map((c) => `${c.author.login}: ${c.body}`).join('\n\n') },
+      raised: raisedFrom(prs[0], gh.lineComments(repo.github, prs[0].number))
+    }
   }
 }
 const second = args.again ? findAgain(args.issue!) : undefined
@@ -1636,7 +1685,10 @@ async function developer(worker: number): Promise<void> {
     active++
     console.log(`  [#${issue.number}] ${issue.title} -> ${flow[BUILD_AT]!.role} ${worker}`)
     try {
-      console.log(`  [#${issue.number}] result: ${await workTicket(args.repoKey, repo, issue, agentEnv, worker, second?.again)}`)
+      const result = await workTicket(args.repoKey, repo, issue, agentEnv, worker, second?.again)
+      console.log(`  [#${issue.number}] result: ${result}`)
+      // The work may have completed its feature. A review that fails never fails the ticket.
+      if (/^https?:/.test(result)) await reviewFeature(args.repoKey, issue.number).catch((error: unknown) => record({ repo: args.repoKey, kind: 'fallback', issue: issue.number, by: 'runner', detail: `The feature could not be reviewed as a whole: ${inShort(error instanceof Error ? error.message : String(error))}`, did: 'Each pull request still has its own review.', act: false }))
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       const limit = planLimit(`${message}\n${error instanceof Error ? (error.stack ?? '') : ''}`)

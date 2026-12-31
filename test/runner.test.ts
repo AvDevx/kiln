@@ -554,3 +554,122 @@ test('a note about unopened work is not used once the branch has moved on from w
   expect(run.output).toContain('already exists and has work on it')
   expect(factory.repo().pulls).toHaveLength(0)
 })
+
+/** Put a comment on the test repo's first pull request, as a person would on GitHub. */
+function commentOn(f: Factory, comments: { author: string; body: string; at?: string }[]): void {
+  const state = f.github()
+  state.repos[Object.keys(state.repos)[0]!]!.pulls[0]!.comments = comments
+  writeFileSync(join(f.dir, 'github.json'), JSON.stringify(state, null, 2))
+}
+/** Change what the scripted agents do from the next run on. */
+function script(f: Factory, stages: Record<string, unknown>): void {
+  writeFileSync(join(f.dir, 'agents.json'), JSON.stringify({ stages }, null, 2))
+}
+
+test('a ticket sent back carries every point to the developer, and the pull request says what came of each', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: everyonePasses() })
+  expect(factory.run().code).toBe(0)
+  commentOn(factory, [{ author: 'ana', body: 'Round half up, not down.' }, { author: 'ben', body: 'This name is unclear.', at: 'src/basket.ts:14' }])
+  script(factory, { ...everyonePasses(), build: { commit: true, summary: 'Finished it.', points: '1 | done | the limit is now a setting\n2 | done | rounds half up, with a test\n3 | disagreed | the name is the glossary term' }, review: { verdict: 'pass', findings: 'Reads well.', points: '1 | confirmed | config.ts:3\n2 | confirmed | basket.test.ts\n3 | confirmed | GLOSSARY.md has it' } })
+
+  const run = factory.run(['--issue', '1', '--again'], { KILN_SAY: 'Make the limit a setting.' })
+
+  expect(run.code).toBe(0)
+  const sessions = factory.agents().runs
+  const developer = sessions.findLast((r) => r.stage === 'build')!.given!.FEEDBACK!
+  // The person's own words come first, then each comment, each with its number and who wrote it.
+  expect(developer).toContain('**Point 1**, from You')
+  expect(developer).toContain('Make the limit a setting.')
+  expect(developer).toContain('**Point 2**, from ana')
+  expect(developer).toContain('**Point 3**, from ben, on src/basket.ts:14')
+  // The reviewer is handed the same points with the developer's answers, to check them.
+  const reviewer = sessions.findLast((r) => r.stage === 'review')!.given!.POINTS!
+  expect(reviewer).toContain("The developer's answer: `disagreed`. the name is the glossary term")
+  const { pulls, issues } = factory.repo()
+  expect(pulls).toHaveLength(1)
+  expect(pulls[0]!.body).toContain('## What was sent back')
+  expect(pulls[0]!.body).toContain('| 2 | ana | Round half up, not down. | Done: rounds half up, with a test | Confirmed: basket.test.ts |')
+  expect(pulls[0]!.body).toContain('| 3 | ben | This name is unclear. | Disagreed: the name is the glossary term |')
+  expect(pulls[0]!.draft).toBe(false)
+  expect(issues[0]!.labels).toContain(READY)
+  const kept = factory.events().findLast((e) => e.kind === 'points')!
+  expect(kept.points!.map((p) => p.answer)).toEqual(['done', 'done', 'disagreed'])
+})
+
+test('a point that contradicts the ticket is built neither way and stops the ticket for the person, with both sides', () => {
+  factory = makeFactory({ issues: [readyTicket(1, { body: 'The limit is 30 seconds.\n\n## Acceptance criteria\n\n- [ ] The limit is 30 seconds' })], stages: { ...everyonePasses(), review: { verdict: 'pass', findings: 'Reads well.', criteria: '1 | met | limit.ts:2' } } })
+  expect(factory.run().code).toBe(0)
+  expect(factory.repo().pulls[0]!.draft).toBe(false)
+  commentOn(factory, [{ author: 'ana', body: 'Make the limit 60 seconds.' }])
+  script(factory, { ...everyonePasses(), build: { summary: 'Changed nothing for the limit.', points: '1 | conflict | asks for 60 seconds; the ticket says "The limit is 30 seconds"' }, review: { verdict: 'pass', findings: 'Reads well.', criteria: '1 | met | limit.ts:2', points: '1 | conflict | the ticket says 30 seconds, the comment 60' } })
+
+  const run = factory.run(['--issue', '1', '--again'])
+
+  expect(run.code).toBe(0)
+  expect(run.output).toContain('a point that was sent back contradicts the ticket')
+  const { pulls, issues } = factory.repo()
+  expect(pulls[0]!.body).toContain('> **Not ready to merge.** A point that was sent back contradicts the ticket.')
+  expect(pulls[0]!.body).toContain('**Point 1, from ana:** "Make the limit 60 seconds."')
+  expect(pulls[0]!.body).toContain('**Against the ticket:** asks for 60 seconds; the ticket says "The limit is 30 seconds"')
+  // It was ready before; now it is on the person's side of the board.
+  expect(issues[0]!.labels).toContain(HAND_BACK)
+  expect(issues[0]!.labels).not.toContain(READY)
+  expect(factory.events().findLast((e) => e.kind === 'points')!.detail).toContain('contradicts the ticket')
+})
+
+test('a point the developer never answered is shown as having no answer', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: everyonePasses() })
+  expect(factory.run().code).toBe(0)
+  commentOn(factory, [{ author: 'ana', body: 'Handle the empty list.' }])
+
+  expect(factory.run(['--issue', '1', '--again']).code).toBe(0)
+
+  const body = factory.repo().pulls[0]!.body
+  expect(body).toContain('| 1 | ana | Handle the empty list. | **No answer** | Not checked |')
+  expect(body).toContain('Point 1 of what was sent back has no answer the reviewer confirmed.')
+})
+
+/** A feature published from a session, as Kiln keeps it: its tickets by number. */
+function publishedFeature(f: Factory, tickets: { number: number; title: string; check?: boolean }[]): void {
+  const dir = join(f.dir, 'home', 'state', 'grills')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'f-test.json'), JSON.stringify({ id: 'f-test', card: 'Remove LPs from a lane', status: 'done', proposal: { tickets: tickets.map((t) => ({ id: `T${t.number}`, repo: REPO_KEY, title: t.title, body: '', blockedBy: [], waitsFor: [], ...t })), forYou: [] } }))
+}
+
+test('the reviewer of one ticket is told what the rest of its feature asks for', () => {
+  factory = makeFactory({ issues: [readyTicket(1, { title: 'Serve the removal', body: 'Answer `not_attempted` for an LP the list did not reach.' }), readyTicket(2, { title: 'Show the removal' })], stages: everyonePasses() })
+  publishedFeature(factory, [{ number: 1, title: 'Serve the removal' }, { number: 2, title: 'Show the removal' }])
+
+  expect(factory.run(['--issue', '2']).code).toBe(0)
+
+  const reviewer = factory.agents().runs.find((r) => r.stage === 'review')!.given!.FEATURE!
+  expect(reviewer).toContain('one of 2 in the feature "Remove LPs from a lane"')
+  expect(reviewer).toContain('acme/demo#1 "Serve the removal"')
+  expect(reviewer).toContain('Answer `not_attempted` for an LP the list did not reach.')
+  expect(reviewer).toContain('no pull request yet')
+  // One ticket alone is not the whole feature: nothing is reviewed together yet.
+  expect(factory.agents().studied ?? []).toHaveLength(0)
+})
+
+test('once every ticket of a feature that builds has a pull request, they are read together and what is found is kept for the person', () => {
+  factory = makeFactory({ issues: [readyTicket(1, { title: 'Serve the removal' }), readyTicket(2, { title: 'Show the removal' }), readyTicket(3, { title: 'Check the removal', labels: [] })], stages: everyonePasses() })
+  publishedFeature(factory, [{ number: 1, title: 'Serve the removal' }, { number: 2, title: 'Show the removal' }, { number: 3, title: 'Check the removal', check: true }])
+  writeFileSync(join(factory.dir, 'agents.json'), JSON.stringify({ stages: everyonePasses(), featureReview: '```json\n{"verdict": "gaps", "summary": "The screen never shows an LP the list did not reach.", "findings": [{"repo": "demo", "issue": 2, "title": "not_attempted has no wording", "what": "The service answers not_attempted; the screen has no text for it.", "lost": "The user cannot tell which LPs are still in the lane."}]}\n```' }))
+
+  const run = factory.run()
+
+  expect(run.code).toBe(0)
+  const studied = factory.agents().studied!
+  expect(studied).toHaveLength(1)
+  expect(studied[0]).toContain('acme/demo#1 "Serve the removal"')
+  expect(studied[0]).toContain('acme/demo#2 "Show the removal"')
+  const review = JSON.parse(readFileSync(join(factory.dir, 'home', 'state', 'feature-reviews', 'f-test.json'), 'utf8')) as { verdict: string; findings: { repo?: string; issue?: number; lost: string }[] }
+  expect(review.verdict).toBe('gaps')
+  expect(review.findings[0]).toMatchObject({ repo: 'demo', issue: 2, lost: 'The user cannot tell which LPs are still in the lane.' })
+  expect(factory.events().findLast((e) => e.kind === 'feature-review')!.detail).toContain('found 1 thing for you to read: not_attempted has no wording')
+  // Nothing was sent back by the review itself: both pull requests stand as the team left them.
+  expect(factory.repo().pulls.map((p) => p.draft)).toEqual([false, false])
+  // The same work is not read twice.
+  factory.run(['--issue', '2', '--again'])
+  expect(factory.agents().studied!.length).toBeLessThanOrEqual(2)
+})

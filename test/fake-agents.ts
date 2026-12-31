@@ -22,6 +22,8 @@ export interface Step {
   criteria?: string
   /** The reviewer's riskiest part. */
   riskiest?: string
+  /** What came of each point a person sent back, a line each: "1 | done | how". */
+  points?: string
   /** Say it cannot go on, and why. */
   blocked?: string
   /** Tool calls the agent makes before it answers, as the runner hears of them while it works. */
@@ -41,6 +43,8 @@ export interface AgentScript {
   managerUsage?: { in: number; out: number; cacheRead: number; cacheWrite: number }
   /** The manager's answer to every question, as it would print it. Left out: it asks for the whole team. */
   manager?: string
+  /** The answer to the review of a whole feature, as it would print it. Left out: it finds nothing. */
+  featureReview?: string
   /** By stage id. A list is one step per time the stage runs; the last one is repeated. */
   stages: Record<string, Step | Step[]>
 }
@@ -55,7 +59,10 @@ export interface AgentLog {
   /** How many times the runner ran the repo's checks itself, with no agent. */
   checked?: number
   /** `design`: the design folder the session was given to read. `featureNote`: it was told of its feature's approved design. */
-  runs: { name: string; stage: string; branch: string; resumed?: string; design?: string; featureNote?: boolean }[]
+  /** `given`: the feedback, the sent-back points and the note on the wider feature the session was handed, when it was. */
+  runs: { name: string; stage: string; branch: string; resumed?: string; design?: string; featureNote?: boolean; given?: Record<string, string> }[]
+  /** The prompt of each review of a whole feature. */
+  studied?: string[]
 }
 
 const tag = (name: string, value: string | undefined) => (value === undefined ? [] : [`<${name}>\n${value}\n</${name}>`])
@@ -74,6 +81,12 @@ export function fakeAgents(scriptFile: string, logFile: string): Agents {
       save()
       if (script.managerUsage) tellAsked(script.managerUsage)
       return script.manager ?? '{"check": false, "why": "The scripted manager put the whole team on it."}'
+    },
+
+    async study(prompt) {
+      log.studied = [...(log.studied ?? []), prompt]
+      save()
+      return { text: script.featureReview ?? '{"verdict": "whole", "summary": "The parts add up.", "findings": []}', usage: { in: 10, out: 5, cacheRead: 0, cacheWrite: 0 } }
     },
 
     async createSandbox(options, keep = false) {
@@ -109,7 +122,9 @@ export function fakeAgents(scriptFile: string, logFile: string): Agents {
           // The runner names a session after its stage: "review-12-r2".
           const stage = name.split('-')[0]!
           const env = (run.agent as { env?: Record<string, string> } | undefined)?.env
-          log.runs.push({ name, stage, branch, ...(run.resumeSession ? { resumed: run.resumeSession } : {}), ...(env?.KILN_DESIGN ? { design: env.KILN_DESIGN } : {}), ...(/for the whole feature/.test(JSON.stringify((run as { promptArgs?: unknown }).promptArgs ?? '')) ? { featureNote: true } : {}) })
+          const handed = ((run as { promptArgs?: Record<string, string> }).promptArgs ?? {}) as Record<string, string>
+          const given = Object.fromEntries(['FEEDBACK', 'POINTS', 'FEATURE'].filter((k) => handed[k] !== undefined).map((k) => [k, handed[k]!]))
+          log.runs.push({ name, stage, branch, ...(Object.keys(given).length ? { given } : {}), ...(run.resumeSession ? { resumed: run.resumeSession } : {}), ...(env?.KILN_DESIGN ? { design: env.KILN_DESIGN } : {}), ...(/for the whole feature/.test(JSON.stringify((run as { promptArgs?: unknown }).promptArgs ?? '')) ? { featureNote: true } : {}) })
           save()
           const steps = [script.stages[stage] ?? []].flat()
           const turn = times.get(stage) ?? 0
@@ -127,13 +142,14 @@ export function fakeAgents(scriptFile: string, logFile: string): Agents {
           if (step.design !== undefined && out) writeFileSync(join(out, 'design.html'), `${step.design}\n<!-- drawn in ${name} -->`)
           const commits: { sha: string }[] = []
           if (step.commit) {
-            writeFileSync(join(worktreePath, `${name}.txt`), `Work by the scripted ${stage} agent.\n`)
+            // A second try of the same ticket runs a session of the same name: its work must still differ, to be a commit.
+            writeFileSync(join(worktreePath, `${name}.txt`), `Work by the scripted ${stage} agent.\n${existsSync(join(worktreePath, `${name}.txt`)) ? `Again, ${Date.now()}.\n` : ''}`)
             git(['add', '-A'], worktreePath)
             git(['commit', '--quiet', '-m', `${name}: scripted work`], worktreePath)
             commits.push({ sha: git(['rev-parse', 'HEAD'], worktreePath) })
           }
           if (step.usage && run.logging?.type === 'file') run.logging.onAgentStreamEvent?.({ type: 'raw', line: JSON.stringify({ type: 'result', usage: { input_tokens: step.usage.in, output_tokens: step.usage.out, cache_read_input_tokens: step.usage.cacheRead ?? 0, cache_creation_input_tokens: step.usage.cacheWrite ?? 0 } }), iteration: 1, timestamp: new Date() } as never)
-          const stdout = [...tag('note', step.note), ...tag('summary', step.summary), ...tag('verdict', step.verdict), ...tag('findings', step.findings), ...tag('criteria', step.criteria), ...tag('riskiest', step.riskiest), ...tag('blocked', step.blocked)].join('\n')
+          const stdout = [...tag('note', step.note), ...tag('summary', step.summary), ...tag('verdict', step.verdict), ...tag('findings', step.findings), ...tag('criteria', step.criteria), ...tag('riskiest', step.riskiest), ...tag('points', step.points), ...tag('blocked', step.blocked)].join('\n')
           return { stdout, commits, sessionId: `session-of-${name}` }
         },
         async close() {

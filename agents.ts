@@ -38,6 +38,11 @@ export interface Agents {
   /** One short question to Claude, with no tools. Undefined when Claude cannot be reached or says no. */
   ask(prompt: string): Promise<string | undefined>
   /**
+   * One long question to Claude, with no tools, on the model the team works with: for reading a whole feature at
+   * once. Undefined when Claude cannot be reached. Its usage comes back with the answer and is not told to `onAsked`.
+   */
+  study(prompt: string, model: string): Promise<{ text: string; usage?: { in: number; out: number; cacheRead: number; cacheWrite: number } } | undefined>
+  /**
    * Start a sandbox on a branch, creating the branch and its working copy. Rejects.
    * With `keep`, closing the sandbox leaves the working copy on disk, and a later sandbox on the same branch uses it
    * as it was left, packages and all.
@@ -86,6 +91,31 @@ const real: Agents = {
         clearTimeout(timer)
         resolve(code === 0 ? answerOf(out) : undefined)
       })
+    })
+  },
+  study(prompt, model) {
+    return new Promise((resolve) => {
+      // The prompt can be far longer than a command line allows, so it goes in on standard input.
+      const child = spawn('claude', ['-p', '--model', model, '--allowedTools', '', '--output-format', 'json'], { cwd: tmpdir(), stdio: ['pipe', 'pipe', 'ignore'] })
+      let out = ''
+      child.stdout.on('data', (d) => (out += String(d)))
+      const timer = setTimeout(() => child.kill(), 15 * 60_000)
+      child.on('error', () => {
+        clearTimeout(timer)
+        resolve(undefined)
+      })
+      child.on('exit', (code) => {
+        clearTimeout(timer)
+        if (code !== 0) return resolve(undefined)
+        try {
+          const r = JSON.parse(out) as { result?: unknown; usage?: Record<string, number> }
+          resolve(typeof r.result === 'string' ? { text: r.result, ...(r.usage ? { usage: { in: r.usage.input_tokens ?? 0, out: r.usage.output_tokens ?? 0, cacheRead: r.usage.cache_read_input_tokens ?? 0, cacheWrite: r.usage.cache_creation_input_tokens ?? 0 } } : {}) } : { text: out })
+        } catch {
+          resolve({ text: out })
+        }
+      })
+      child.stdin.on('error', () => {})
+      child.stdin.end(prompt)
     })
   },
   async createSandbox(options, keep = false) {

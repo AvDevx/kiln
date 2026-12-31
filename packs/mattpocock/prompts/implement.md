@@ -40,6 +40,18 @@ If an architect's note is above, it names the seams to test at and the slices to
 
 If there is feedback above, earlier work on this ticket is already committed on this branch. Do not start over: read what is there (`git log --oneline {{BASE_REF}}..HEAD`, `git diff {{BASE_REF}}...HEAD`) and address every point. A failing behaviour gets a failing test first, then the fix. If you disagree with a point, say why in your note; do not ignore it.
 
+### Numbered points from a person
+
+When the feedback lists numbered points, a person sent this ticket back. The points are their own words, what the first try left open, and each comment written on the pull request. Every point gets an answer from you. None is skipped, and none is dropped without a word.
+
+**Before you write any code, hold each point against the ticket.** The ticket and its spec are what was agreed. A point is in conflict when doing what it asks would break something the ticket or the spec states: an acceptance criterion, a contract with another service, a rule, a value, the out-of-scope list. A point that adds detail the ticket is silent on is not a conflict. Neither is a point the ticket was already rewritten to include: the ticket as it reads now is the one that counts.
+
+- **In conflict:** build it neither way. Leave the code for that point exactly as it is, and do not pick a side. A person decides which stands. Build everything else.
+- **Not in conflict, and right:** do it.
+- **Not in conflict, and wrong:** leave it, and say why.
+
+A point that was hard to do is not a point to leave. If you could not do it, say that plainly under `disagreed`, with what stopped you.
+
 ## Recent history on the base branch
 
 !`git log --oneline -10`
@@ -127,6 +139,14 @@ The view (pseudocode, call tree or component tree) in a fenced `text` block.
 
 **Departures and feedback:** where you left the architect's or UI designer's note and why; how you answered each point of feedback. "None" if neither applies.
 </summary>
+
+If the feedback listed numbered points, one line for each, by its number: `done`, `disagreed` or `conflict`, then what you changed and where, why you disagree, or the line of the ticket it contradicts, quoted. A point you leave out is shown to the person as having no answer.
+
+<points>
+1 | done | src/basket.ts:14 now rounds half up, with a test
+2 | disagreed | the list is already sorted by the server; sorting again would hide its order
+3 | conflict | asks for a 60 second limit; the ticket says "the limit is 30 seconds"
+</points>
 
 Then output:
 

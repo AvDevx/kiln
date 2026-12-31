@@ -394,6 +394,15 @@
   .small-form .row { display: flex; gap: 10px; justify-content: flex-end; align-items: center; }
   .small-form .row small { margin-right: auto; color: #ff9c93; }
   dialog.small { width: min(520px, 92vw); }
+  #backbox { width: min(680px, 94vw); } #backbox .small-form { max-height: 82vh; overflow: auto; }
+  .back-points { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .back-points li { border: 1px solid var(--steel); border-radius: 6px; padding: 8px 10px; background: #0a1016; }
+  .back-points b { display: block; font-size: 12.5px; color: #8fa3b5; font-weight: 600; margin-bottom: 3px; }
+  .back-points p { margin: 0; font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 132px; overflow: auto; }
+  .points-table td:first-child { width: 36%; } .points-table td:nth-child(2) { white-space: normal; }
+  .review-find { border: 1px solid var(--steel); border-radius: 6px; padding: 10px 12px; margin: 0 0 10px; }
+  .review-find.here { border-color: #ffd479; }
+  .review-find h3 { margin: 0 0 4px; font-size: 15px; } .review-find p { margin: 4px 0 0; } .review-find .row { display: flex; gap: 10px; margin-top: 8px; align-items: center; }
   .job .act { all: unset; cursor: pointer; font: 600 12px var(--body); color: var(--ink); border: 1.5px solid var(--ink); border-radius: 4px; padding: 3px 8px; margin-top: 8px; display: inline-block; }
   .job .acts { display: flex; flex-wrap: wrap; gap: 0 8px; }
   .job .act:hover { background: var(--ink); color: var(--paper); } .job .act:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -786,6 +795,16 @@
     <label>What is it?<small>A tracker card like PROJ-123, or a sentence or two in your own words.</small><textarea id="featurecard" required></textarea></label>
     <label>Where does it go?<small>Leave it to Kiln and it works out which repos the feature touches before it asks you anything.</small><select id="featurerepo"></select></label>
     <div class="row"><small id="featureerr" role="alert"></small><button type="submit" class="btn main">Start grilling</button></div>
+  </form>
+</dialog>
+<dialog id="backbox">
+  <header><h2 id="backtitle">Send back to the team</h2><button class="link" type="button" data-close>Close</button></header>
+  <form class="small-form" id="backform">
+    <p class="note" id="backlead" style="margin:0"></p>
+    <div id="backpoints"></div>
+    <label>What do you want this time?<small>In your own words. It goes to the team as the first point. Leave it empty to send only what is listed above.</small><textarea id="backsay"></textarea></label>
+    <label>Who gets it first?<small>The developer changes the work and every check runs again. A later role only checks the work as it stands.</small><select id="backto"></select></label>
+    <div class="row"><small id="backerr" role="alert"></small><button type="submit" class="btn main" id="backsend">Send it back</button></div>
   </form>
 </dialog>
 <dialog id="runbox" class="small">
@@ -1629,6 +1648,8 @@ function decisionOf(e) {
   if (e.kind === 'handback') return ['Handed to you', e.detail ?? '']
   if (e.kind === 'merged') return ['Merged', '']
   if (e.kind === 'failed') return ['The run failed', e.detail ?? '']
+  if (e.kind === 'points') return ['What came of what you sent back', e.detail ?? '']
+  if (e.kind === 'feature-review') return [who + ' read the whole feature together', e.detail ?? '']
   return [e.kind, e.detail ?? '']
 }
 // ---- The design studio: the designer's chat on the left, the design on the right ----
@@ -1781,6 +1802,39 @@ const pos = { shots: 0, designs: 0 }
 const folded = new Set()
 // The clickable design. An agent wrote the page, so the frame gives it its own scripts and nothing of the board.
 let designAt = {}
+/** What came of each point the person sent back: the developer's answer, and the reviewer's check of it. */
+function pointsPart(part, e) {
+  const points = e?.points
+  if (!points?.length) return null
+  const answer = (p) => (p.answer === 'done' ? ['met', 'Done'] : p.answer === 'disagreed' ? ['warn', 'Disagreed'] : p.answer === 'conflict' ? ['bad', 'Contradicts the ticket'] : ['none', 'No answer'])
+  const check = (p) => (p.check === 'confirmed' ? ['met', 'Confirmed'] : p.check === 'not done' ? ['bad', 'Not found in the work'] : p.check === 'conflict' ? ['bad', 'Contradicts the ticket'] : ['none', 'Not checked'])
+  return part('What you sent back, and what came of it',
+    el('p', { class: 'note', style: 'margin:0 0 10px' }, 'From the run that ended on ' + WHEN(e.ts) + '. Every point gets an answer from the developer, and the reviewer checks each answer against the work.'),
+    el('table', { class: 'proof-table points-table' },
+      el('thead', {}, el('tr', {}, el('th', {}, 'Point'), el('th', {}, 'What the developer did'), el('th', {}, 'Checked by the reviewer'))),
+      el('tbody', {}, points.map((p) => el('tr', {},
+        el('td', {}, el('span', { class: 'note' }, p.n + '. From ' + p.from + (p.at ? ', on ' + p.at : '')), el('div', { style: 'white-space:pre-wrap' }, p.text.length > 400 ? p.text.slice(0, 380).replace(/\s+\S*$/, '') + '…' : p.text)),
+        el('td', { style: 'white-space:normal' }, el('span', { class: 'proof-mark ' + answer(p)[0] }, answer(p)[1]), p.say && el('div', {}, p.say)),
+        el('td', {}, el('span', { class: 'proof-mark ' + check(p)[0] }, check(p)[1]), p.checkSay && el('div', {}, p.checkSay)))))))
+}
+/** Every pull request of the feature read together: what was found, and for this ticket's findings a way to send them back. */
+function reviewPart(part, f, t, repo) {
+  const r = f?.review
+  if (!r) return null
+  const mine = (x) => x.repo === repo && x.issue === t.number
+  const order = [...r.findings].sort((a, b) => Number(mine(b)) - Number(mine(a)))
+  return part('Review of the whole feature',
+    el('p', { class: 'proof-sum ' + (r.verdict === 'gaps' ? 'bad' : r.verdict === 'whole' ? 'met' : '') }, r.verdict === 'gaps' ? r.findings.length + (r.findings.length === 1 ? ' thing' : ' things') + ' found when every pull request of this feature was read together.' : r.verdict === 'whole' ? 'Every pull request of this feature was read together, and the parts add up.' : 'The feature could not be reviewed as a whole.', el('span', { class: 'note' }, ' Read on ' + WHEN(r.at) + ' by the reviewer. Nothing here was sent to the team: that is yours to decide.')),
+    r.summary && el('p', { style: 'white-space:pre-wrap;margin:0 0 12px' }, r.summary),
+    ...order.map((x) => el('div', { class: 'review-find' + (mine(x) ? ' here' : '') },
+      el('h3', {}, x.title),
+      el('p', {}, x.what),
+      x.lost && el('p', {}, el('b', {}, 'What the user loses: '), x.lost),
+      el('div', { class: 'row' },
+        mine(x) ? (t.pr && !t.pr.merged ? el('button', { class: 'btn', type: 'button', onclick: () => tryAgain(t, x.say) }, 'Send this back to the team') : el('span', { class: 'note' }, 'This ticket has no open pull request to send it back on.'))
+          : x.issue !== undefined ? el('a', { href: '#ticket/' + encodeURIComponent(x.repo) + '/' + x.issue }, 'It belongs to ' + x.repo + ' #' + x.issue + ': open that ticket to send it back')
+          : el('span', { class: 'note' }, 'No single ticket can fix this one. It is yours to decide.')))))
+}
 /** The proof the pull request carries: a result for each criterion, the checks as the runner ran them, and where to look first. */
 function proofPart(part, e) {
   const p = e?.proof
@@ -1895,6 +1949,12 @@ function todoOf(t, f, history) {
     // A draft opened for incomplete proof has no hand-back line: the reason is the proof's own, or the last verdict that was not a pass.
     const proof = history.findLast?.((e) => e.kind === 'proof' && e.detail)
     const stuck = history.findLast?.((e) => e.kind === 'staged' && e.verdict === 'changes' && e.detail)
+    // A point that was sent back contradicts the ticket: nothing was built for it, and only the person can say which stands.
+    const sent = history.findLast?.((e) => e.kind === 'points')
+    const clash = (sent?.points ?? []).filter((p) => p.answer === 'conflict' || p.check === 'conflict')
+    if (clash.length && (!last || sent.ts > last.ts)) return block(false, clash.length === 1 ? 'A point you sent back contradicts the ticket. Decide which stands.' : clash.length + ' points you sent back contradict the ticket. Decide which stand.',
+      clash.map((p) => 'Point ' + p.n + ', from ' + p.from + ': "' + inShortText(p.text) + '" Against the ticket: ' + inShortText((p.answer === 'conflict' ? p.say : p.checkSay) ?? p.say ?? p.checkSay ?? 'the team did not say where.')).join(' ') + ' Nothing was built for ' + (clash.length === 1 ? 'it' : 'them') + ', either way. Change the ticket or withdraw the point, then send it back.',
+      el('a', { class: 'do', href: t.url, target: '_blank', rel: 'noopener' }, 'Open the ticket on GitHub'), pr && el('button', { class: 'do alt', type: 'button', onclick: () => tryAgain(t) }, 'Send it back to the team'), openPr && Object.assign(openPr, { className: 'do alt' }))
     const why = last?.detail ? inShortText(last.detail) : proof && (!last || proof.ts > last.ts) ? proof.detail + (pr ? ' The pull request has the details under "Unresolved".' : '') : stuck ? (stuck.role ?? 'The team') + ' still wanted changes: ' + inShortText(stuck.detail) : t.note
     return block(false, 'The team could not finish this. It needs you.', why,
       pr && el('button', { class: 'do', type: 'button', onclick: () => tryAgain(t) }, 'Send it back to the team'), openPr && Object.assign(openPr, { className: 'do alt' }), show)
@@ -2000,6 +2060,8 @@ function renderTicket() {
     t.why?.length > 0 && el('div', { class: 'check' }, el('h2', {}, 'Why it is here'), el('ul', {}, t.why.map((w) => el('li', {}, w)))),
 
     proofPart(part, history.findLast((e) => e.kind === 'proof')),
+    pointsPart(part, history.findLast((e) => e.kind === 'points')),
+    reviewPart(part, f, t, repo),
     usedPart(part, ticketMore?.used, lastState?.usage?.limits.ticket),
 
     history.some((e) => e.kind === 'report') && part('The report',
@@ -2319,12 +2381,40 @@ async function showMe(t) {
   if (!ok) alert(out.error)
   refresh()
 }
-async function tryAgain(t) {
-  if (!confirm('Send #' + t.number + ' in ' + t.repo + ' back to the team? They carry on from the work in its pull request, with whatever they can run now, and update that pull request.')) return
-  const [ok, out] = await send('/api/run', { repo: t.repo, issue: t.number, again: true })
-  if (!ok) alert(out.error)
-  refresh()
+/** The ticket the send-back box is open for. */
+let backFor = null
+/** Open the send-back box: it shows everything the team will be given before anything starts. `say` fills in the person's own words. */
+async function tryAgain(t, say = '') {
+  backFor = t
+  $('backtitle').textContent = 'Send #' + t.number + ' in ' + t.repo + ' back to the team'
+  $('backlead').textContent = 'Reading what is on the pull request…'
+  $('backpoints').replaceChildren()
+  $('backsay').value = say
+  $('backerr').textContent = ''
+  $('backsend').disabled = true
+  $('backto').replaceChildren(el('option', { value: '' }, 'Developer'))
+  if (!$('backbox').open) $('backbox').showModal()
+  const res = await fetch('/api/sendback?repo=' + encodeURIComponent(t.repo) + '&number=' + t.number).catch(() => null)
+  const out = res ? await res.json().catch(() => ({ error: 'The board gave an answer that could not be read.' })) : { error: 'The board could not be reached.' }
+  if (backFor !== t) return
+  if (out.error) { $('backlead').textContent = ''; return void ($('backerr').textContent = out.error) }
+  $('backto').replaceChildren(...out.roles.map((r, i) => el('option', { value: i ? r.id : '' }, r.role)))
+  $('backlead').textContent = (out.points.length ? 'The team is given ' + (out.points.length === 1 ? 'the point' : 'each of the ' + out.points.length + ' points') + ' below, word for word, along with anything you add.' : 'Nothing is written on the pull request and nothing was left open, so the team is given only what you write here.')
+    + ' They carry on from the work in the pull request and update it. The developer answers every point, and the reviewer checks each answer. A point that contradicts the ticket is not built: the ticket comes back to you with both sides.'
+  $('backpoints').replaceChildren(out.points.length ? el('ul', { class: 'back-points' }, out.points.map((p) => el('li', {}, el('b', {}, (/^Left open/.test(p.from) ? p.from : 'From ' + p.from) + (p.at ? ', on ' + p.at : '')), el('p', {}, p.text.replace(/\*\*/g, ''))))) : '')
+  $('backsend').disabled = false
 }
+$('backform').addEventListener('submit', async (event) => {
+  event.preventDefault()
+  const t = backFor
+  if (!t) return
+  $('backsend').disabled = true
+  const [ok, out] = await send('/api/run', { repo: t.repo, issue: t.number, again: true, say: $('backsay').value, ...($('backto').value ? { from: $('backto').value } : {}) })
+  $('backsend').disabled = false
+  if (!ok) return void ($('backerr').textContent = out.error)
+  $('backbox').close()
+  refresh()
+})
 async function answerDesign(t, action, text) {
   if (action === 'changes' && !text.trim()) return void alert('Say what to change first.')
   if (action === 'approve' && !confirm('Approve the design for #' + t.number + '? The team starts building it now.')) return

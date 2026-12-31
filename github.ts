@@ -128,6 +128,10 @@ export interface GitHub {
   openPullRequests(repo: string, branch: string): { url: string; isDraft: boolean }[]
   /** The open pull requests from this branch with their text, comments and reviews. Throws. */
   discussedPullRequests(repo: string, branch: string): DiscussedPr[]
+  /** What the open pull request from this branch changes, as a diff. Undefined when there is none or it cannot be read. */
+  pullRequestDiff(repo: string, branch: string): string | undefined
+  /** The comments left on lines of code in a pull request, or none when they cannot be read. */
+  lineComments(repo: string, pr: number): { author: string; body: string; path?: string; line?: number }[]
   /** The last two hundred merged pull requests, each with the branch it went into. Throws. */
   mergedPullRequests(repo: string): MergedPr[]
 
@@ -359,6 +363,8 @@ const ghCli: GitHub = {
   },
   openPullRequests: (repo, branch) => JSON.parse(tryRun(['api', PULLS_FROM(repo, branch, 'open', 100), '--jq', '[.[] | {url: .html_url, isDraft: .draft}]']) ?? '[]') as { url: string; isDraft: boolean }[],
   discussedPullRequests: (repo, branch) => JSON.parse(sh(['pr', 'list', '--repo', repo, '--head', branch, '--state', 'open', '--json', 'number,url,body,comments,reviews'])) as DiscussedPr[],
+  pullRequestDiff: (repo, branch) => tryRun(['pr', 'diff', branch, '--repo', repo]),
+  lineComments: (repo, pr) => JSON.parse(tryRun(['api', `repos/${repo}/pulls/${pr}/comments?per_page=100`, '--jq', '[.[] | {author: .user.login, body: .body, path: .path, line: (.line // .original_line)}]']) ?? '[]') as { author: string; body: string; path?: string; line?: number }[],
   mergedPullRequests: (repo) => JSON.parse(sh(['pr', 'list', '--repo', repo, '--state', 'merged', '--limit', '200', '--json', 'number,url,headRefName,baseRefName,mergedAt'])) as MergedPr[],
 
   swapLabel(repo, number, remove, add) {
