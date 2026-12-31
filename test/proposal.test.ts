@@ -185,3 +185,18 @@ test('a feature across projects needs exactly one check ticket, blocked by all t
   // Two tickets in one project need none.
   expect(problemsFromApp({ tickets: [ticket('T1', rated), ticket('T2', rated)], forYou: [] })).toEqual([])
 })
+
+test('a repo that lacks the ready label is given it before its first ticket, so the publish does not stop partway', () => {
+  writeFileSync(file, JSON.stringify({ login: 'me', repos: { 'acme/app': { issues: [], pulls: [], labels: ['bug'] }, 'acme/api': { issues: [], pulls: [] } }, writes: [] }))
+  useGitHub(fakeGitHub(file))
+
+  const done = publish({ tickets: [ticket('T1', { priority: true }), ticket('T2', { repo: 'api' })], forYou: [] }, TO)
+
+  expect(done.error).toBeUndefined()
+  expect(done.issues).toHaveLength(2)
+  expect(github().repos['acme/app']!.labels).toEqual(['bug', 'ready-for-agent', 'priority'])
+  const writes = github().writes
+  expect(writes.indexOf('label acme/app: ready-for-agent')).toBeLessThan(writes.findIndex((w) => w.startsWith('create acme/app#')))
+  // A repo that has its labels is asked for nothing.
+  expect(writes.some((w) => w.startsWith('label acme/api'))).toBe(false)
+})

@@ -262,6 +262,20 @@ export function publish(p: Proposal, to: Publishing): Published {
   const order = inOrder(p.tickets)
   if (!order) return { ...out, error: 'Some tickets block each other in a circle.' }
   const name = (key: string) => to.repos[key]!.github
+  // A repo that lacks a label Kiln puts on a ticket is given it first: GitHub refuses the ticket otherwise, and the
+  // publish would stop partway. A label that cannot be read or made is noted, and the ticket is tried all the same.
+  const labelled = new Set<string>()
+  const ensureLabels = (repo: string, labels: string[]) => {
+    const missing = labels.filter((l) => !labelled.has(`${repo} ${l}`))
+    if (!missing.length) return
+    const have = gh.labels(repo)
+    for (const l of missing) {
+      labelled.add(`${repo} ${l}`)
+      // One empty name means the labels could not be read.
+      if (have.includes(l) || (have.length === 1 && have[0] === '')) continue
+      if (!gh.createLabel(repo, l)) out.notes.push(`${repo} has no "${l}" label and it could not be made. Create it on GitHub, then publish again.`)
+    }
+  }
   try {
     if (p.spec && p.spec.number === undefined) Object.assign(p.spec, gh.createIssue(name(p.spec.repo), { title: p.spec.title, body: p.spec.body, labels: [], assignee: to.me }))
     if (p.spec) out.issues.push({ repo: p.spec.repo, number: p.spec.number!, url: p.spec.url ?? '', title: p.spec.title })
@@ -279,7 +293,10 @@ export function publish(p: Proposal, to: Publishing): Published {
         if (t.change) {
           gh.updateIssue(here, t.change.number, { title: t.title, body: withLines(t.body, lines) })
           Object.assign(t, { number: t.change.number, url: `https://github.com/${here}/issues/${t.change.number}` })
-        } else Object.assign(t, gh.createIssue(here, { title: t.title, body: withLines(t.body, lines), labels: [to.readyLabel, ...(t.priority ? [to.priorityLabel] : [])], assignee: to.me }))
+        } else {
+          ensureLabels(here, [to.readyLabel, ...(t.priority ? [to.priorityLabel] : [])])
+          Object.assign(t, gh.createIssue(here, { title: t.title, body: withLines(t.body, lines), labels: [to.readyLabel, ...(t.priority ? [to.priorityLabel] : [])], assignee: to.me }))
+        }
         // GitHub's own links are a convenience on top of the written lines: a refusal is noted, not fatal.
         if (p.spec && !gh.linkSubIssue(name(p.spec.repo), p.spec.number!, here, t.number!)) out.notes.push(`#${t.number} could not be put under the spec on GitHub. Its "Spec:" line says where it belongs.`)
         for (const b of blockers) if (!gh.addBlocker(here, t.number!, name(b.repo), b.number!)) out.notes.push(`GitHub would not record that #${t.number} is blocked by #${b.number}. The "Blocked by:" line in the ticket says so.`)

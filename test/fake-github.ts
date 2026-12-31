@@ -42,7 +42,8 @@ export interface FakeGitHubState {
   /** Who is signed in. */
   login: string
   /** By GitHub name, "owner/name". */
-  repos: Record<string, { issues: FakeIssue[]; pulls: FakePull[] }>
+  /** `labels`: the labels the repo has. Left out: it has the ones Kiln uses. */
+  repos: Record<string, { issues: FakeIssue[]; pulls: FakePull[]; labels?: string[] }>
   /** Every change that was asked for, in order, in a few words. */
   writes: string[]
   /** How many more times opening a pull request is refused for the request limit. */
@@ -125,6 +126,9 @@ export function fakeGitHub(file: string): GitHub {
       fresh()
       const at = (state.repos[repo] ??= { issues: [], pulls: [] })
       const number = Math.max(0, ...at.issues.map((i) => i.number), ...at.pulls.map((p) => p.number)) + 1
+      // As GitHub does: an issue cannot carry a label the repo does not have.
+      const lacks = issue.labels.find((l) => at.labels && !at.labels.includes(l))
+      if (lacks) throw new Error(`could not add label: '${lacks}' not found`)
       at.issues.push({ number, title: issue.title, body: issue.body, state: 'open', labels: [...issue.labels], assignees: [issue.assignee], comments: [] })
       changed(`create ${repo}#${number}: ${issue.title}`)
       return { number, url: `https://github.test/${repo}/issues/${number}` }
@@ -194,8 +198,15 @@ export function fakeGitHub(file: string): GitHub {
       changed(`pull request ${repo}#${pr} is ready`)
     },
 
-    labels: missing('labels'),
-    createLabel: missing('createLabel'),
+    // A repo set up for Kiln has its labels unless a test says which ones it has.
+    labels: (repo) => (fresh(), repoOf(repo)?.labels ?? ['ready-for-agent', 'ready-for-human', 'priority']),
+    createLabel(repo, label) {
+      fresh()
+      const at = (state.repos[repo] ??= { issues: [], pulls: [] })
+      at.labels = [...(at.labels ?? []), label]
+      changed(`label ${repo}: ${label}`)
+      return true
+    },
 
     loginLater: async () => state.login,
     // The board runs beside the runner, as a program of its own: it reads the file each time, to see what the runner wrote.
