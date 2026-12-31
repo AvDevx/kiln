@@ -1831,6 +1831,7 @@ async function lookAround(): Promise<void> {
       record({ repo: s.repo, kind: 'action', by: 'manager', unasked: true, ...('issue' in s && s.issue !== undefined ? { issue: s.issue } : {}), detail: s.why })
       if (s.do === 'restart') stopRun(s.pid, 'manager')
       if (s.do === 'retry' || s.do === 'restart') startRun({ repo: s.repo, issue: s.issue, retry: true, by })
+      if (s.do === 'again') startRun({ repo: s.repo, issue: s.issue, again: true, say: `The team passed this and the proof is not complete. ${s.why.split(': ').slice(1).join(': ')}`, by })
       if (s.do === 'start') startRun({ repo: s.repo, max: 1, by })
     }
     if (steps.length) forget()

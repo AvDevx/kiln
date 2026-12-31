@@ -117,3 +117,34 @@ test('a ticket stopped by GitHub\'s request limit is left with the person as a l
   expect(m.needs['app#31']).toContain("stopped on GitHub's request limit, not on the work")
   expect(m.needs['app#31']).not.toContain('looks like the work itself')
 })
+
+// ---- An incomplete proof goes to the developer once before it is the person's ----
+
+const GAP = 'No result for 1 of the ticket\'s 2 acceptance criteria: "Orders of 50 or more have free delivery"'
+const gap = (issue: number): FactoryEvent[] => [ev('planned', { issue }), ev('staged', { issue, stage: 'test', role: 'Tester', verdict: 'pass' }), ev('proof', { issue, proof: { criteria: [], changed: [], missing: [GAP] } }), ev('pr', { issue, detail: 'https://x/pull/3' })]
+
+test('a pull request whose proof is not complete is sent to the developer once, with the reason', () => {
+  const m = awake()
+  const steps = decide(gap(12), m, now())
+  expect(steps).toEqual([{ do: 'again', repo: 'app', issue: 12, why: `Sent #12 back to the developer once: The proof is not complete: ${GAP}` }])
+})
+
+test('when the proof is still not complete after that, it is left with the person and she says so', () => {
+  const m = awake()
+  const first = gap(12)
+  decide(first, m, now())
+  const steps = decide([...first, ...gap(12)], m, now())
+  expect(steps.map((s) => s.do)).toEqual(['needs', 'notify'])
+  expect(m.needs['app#12']).toContain('stopped again for the same reason after I sent it back once')
+  expect(decide([...first, ...gap(12), ...gap(12)], m, now()).some((s) => s.do === 'again')).toBe(false)
+})
+
+test('a pull request with a complete proof is not sent anywhere', () => {
+  const m = awake()
+  expect(decide([ev('planned', { issue: 12 }), ev('proof', { issue: 12, proof: { criteria: [], changed: [], missing: [] } }), ev('pr', { issue: 12, detail: 'https://x/pull/3' })], m, now())).toEqual([])
+})
+
+test('in "only when asked" an incomplete proof is left as it is', () => {
+  const m = awake('asked')
+  expect(decide(gap(12), m, now())).toEqual([])
+})

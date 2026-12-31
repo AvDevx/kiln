@@ -10,6 +10,7 @@
 
 import type { FactoryEvent } from './state.ts'
 import { isRateLimit } from './limits.ts'
+import { stopOf } from './stop.ts'
 
 /** asked: she never acts on her own. watch: she repairs and reports. build: as watch, and she keeps the team busy. */
 export type Mode = 'asked' | 'watch' | 'build'
@@ -31,6 +32,8 @@ export interface Memory {
   starts: { day: string; n: number }
   /** Tickets stopped by Claude's own limit, and when it lifts: each is started again then, by itself. */
   paused?: Record<string, string>
+  /** Tickets whose incomplete proof she sent back to the developer, once each. */
+  sentBack?: Record<string, string>
 }
 
 export const freshMemory = (): Memory => ({ mode: 'watch', dailyStarts: 10, repairs: {}, needs: {}, reminded: [], starts: { day: '', n: 0 } })
@@ -38,6 +41,8 @@ export const freshMemory = (): Memory => ({ mode: 'watch', dailyStarts: 10, repa
 export type Step =
   /** Try the ticket again. */
   | { do: 'retry'; repo: string; issue: number; why: string }
+  /** Send a ticket whose pull request is open back to the developer, on the work it has. */
+  | { do: 'again'; repo: string; issue: number; why: string }
   /** Stop the stuck run and start the ticket again. */
   | { do: 'restart'; repo: string; issue: number; pid: number; why: string }
   /** Leave the ticket with the person. */
@@ -102,6 +107,19 @@ export function decide(events: FactoryEvent[], memory: Memory, now: Now): Step[]
     if (e.kind === 'pr' || e.kind === 'merged') {
       delete memory.repairs[key]
       delete memory.needs[key]
+      // The team passed it and the proof is not complete: the developer gets it once more before the person does.
+      const stop = e.kind === 'pr' && e.issue !== undefined ? stopOf(events.filter((x) => x.repo === e.repo && x.issue === e.issue && (x.n ?? 0) <= (e.n ?? 0))) : undefined
+      memory.sentBack ??= {}
+      if (stop?.kind === 'work' && stop.by === 'Runner') {
+        if (memory.sentBack[key] || stop.times > 1) {
+          const why = `#${e.issue} stopped again for the same reason after I sent it back once: ${stop.reason} I have left it with you.`
+          memory.needs[key] = why
+          steps.push({ do: 'needs', repo: e.repo, issue: e.issue!, why }, { do: 'notify', text: why })
+        } else {
+          memory.sentBack[key] = e.ts
+          steps.push({ do: 'again', repo: e.repo, issue: e.issue!, why: `Sent #${e.issue} back to the developer once: ${stop.reason}` })
+        }
+      } else if (e.kind === 'merged' || stop?.kind === 'review') delete memory.sentBack[key]
     } else if (e.kind === 'stage') delete memory.needs[key]
     else if ((e.kind === 'failed' || e.kind === 'stuck') && e.issue !== undefined && e.by !== 'manager') {
       const tried = memory.repairs[key]
@@ -150,7 +168,7 @@ export function decide(events: FactoryEvent[], memory: Memory, now: Now): Step[]
   memory.reminded = memory.reminded.filter((k) => still.has(k))
 
   // Keep building: with nothing going, start the next ready ticket, up to the day's limit.
-  if (memory.mode === 'build' && now.idle && now.ready.length && !now.hold && !steps.some((s) => s.do === 'retry' || s.do === 'restart')) {
+  if (memory.mode === 'build' && now.idle && now.ready.length && !now.hold && !steps.some((s) => s.do === 'retry' || s.do === 'restart' || s.do === 'again')) {
     const day = now.at.toISOString().slice(0, 10)
     if (memory.starts.day !== day) memory.starts = { day, n: 0 }
     if (memory.starts.n < memory.dailyStarts) {
