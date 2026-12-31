@@ -260,6 +260,8 @@ export interface DesignReview {
   round: number
   /** What the person asked the designer to change, or said when approving. */
   changes?: string
+  /** 'runner' when nobody approved it: the person chose to let routine tickets be built without waiting. */
+  by?: 'runner'
   /** The notes written before any code, kept so the build goes on from them without the stages running again. */
   notes: { stage: string; text: string }[]
 }

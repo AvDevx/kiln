@@ -843,7 +843,8 @@ function baseRuns(repoKey: string, repo: RepoConfig, baseRef: string, commands: 
       }
       tidy()
       try {
-        const sandbox = await openSandbox(repo, branch, `${setup ? `( ${setup} ) > /dev/null 2>&1; ` : ''}( ${script} ) > ${logName} 2>&1; true`, baseRef)
+        const sandbox = await openSandbox(repo, branch, // An install that fails on the base says nothing about the base: no command is run, so none is called red.
+          `${setup ? `( ${setup} ) > /dev/null 2>&1 && ` : ''}( ${script} ) > ${logName} 2>&1; true`, baseRef)
         try {
           ran = readRuns(need, readFileSync(join(sandbox.worktreePath, logName), 'utf8'))
         } finally {
@@ -1042,7 +1043,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   const teamLine = checkOnly ? `a check with no code expected: ${checkers.map((c) => c.role.toLowerCase()).join(' and ')} assigned, the others only if it finds something to fix` : optional.map((s) => `${s.role.toLowerCase()} ${used(s) ? 'assigned' : 'skipped'}`).join(', ') || 'whole team assigned'
   const before = again ? leftOpen(again.pr.body) : undefined
   const by = process.env.KILN_STARTED_BY
-  const answered = review?.state === 'approved' ? `You approved the design${review.changes ? ` and said: ${inShort(review.changes)}` : ''}. The team builds from it.` : review?.state === 'changes' ? `You asked the designer to change the design: ${inShort(review.changes ?? '')}` : undefined
+  const answered = review?.state === 'approved' && review.by === 'runner' ? 'The design was built without waiting for you: the ticket is rated routine.' : review?.state === 'approved' ? `You approved the design${review.changes ? ` and said: ${inShort(review.changes)}` : ''}. The team builds from it.` : review?.state === 'changes' ? `You asked the designer to change the design: ${inShort(review.changes ?? '')}` : undefined
   /** Everything that was sent back, point by point, with what came of each. */
   let points: PointResult[] = again ? pointsFrom({ said, open: before, comments: notYetSettled(again.raised, readEvents().findLast((e) => e.repo === repoKey && e.issue === issue.number && e.kind === 'points')?.points) }) : []
   /** Which try of this ticket this run is. */
@@ -1279,8 +1280,9 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     if (drew && designer && existsSync(join(DESIGNS, repoKey, String(issue.number), 'index.json'))) {
       const round = (review?.round ?? 0) + 1
       // Where the person chose it: a ticket rated routine is built to its design at once. They can still look at it.
-      if (config.policy?.designApproval === 'careful' && criticalityOf(issue.body ?? '') === 'routine') {
-        saveDesignReview(repoKey, issue.number, { state: 'approved', at: new Date().toISOString(), round, notes: kept, changes: 'Built without waiting: the ticket is rated routine.' })
+      // A design the person asked to be redrawn always goes back to them.
+      if (config.policy?.designApproval === 'careful' && round === 1 && criticalityOf(issue.body ?? '') === 'routine') {
+        saveDesignReview(repoKey, issue.number, { state: 'approved', by: 'runner', at: new Date().toISOString(), round, notes: kept })
         record({ repo: repoKey, kind: 'design', issue: issue.number, role: designer.role, round, by: 'runner', detail: 'Drawn. Built without waiting for you: the ticket is rated routine.' })
         say('manager: the design is drawn; the ticket is rated routine, so it is built without waiting')
       } else {
@@ -1371,13 +1373,19 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   // Checked, and nothing had to change: there is no code to put in a pull request, so the result is a written report.
   if (clean) {
     const found = checkers.flatMap((g) => Object.values(g.prSections ?? {}).flatMap((heading) => (sections.get(heading) ? [sections.get(heading)!, ''] : []))).join('\n').trim()
-    const report = [unchecked.size ? 'Nothing failed, but part of this could not be checked. The report says which part.' : 'Everything the ticket lists was checked and nothing had to change.', '', found || `The ${checkers[0]!.role.toLowerCase()} left no report. Its log on the machine that ran it says what it did.`].join('\n')
+    // Sure only when every checker said pass in so many words and every criterion the ticket lists came back met.
+    const results = mergeResults(criteria, [...marked.values()].map((m) => m.results))
+    const open = results.filter((c) => c.result !== 'met')
+    const sure = !unchecked.size && !flags.length && !open.length
+    const report = [unchecked.size ? 'Nothing failed, but part of this could not be checked. The report says which part.' : flags.length ? `Nothing was sent back, but the check is not certain: ${flags.join(' ')}` : open.length ? `Nothing failed, but ${open.length} of the ${results.length} things the ticket lists ${open.length === 1 ? 'has' : 'have'} no result of "met": ${open.map((c) => c.text).join('; ')}.` : 'Everything the ticket lists was checked and nothing had to change.', '', found || `The ${checkers[0]!.role.toLowerCase()} left no report. Its log on the machine that ran it says what it did.`].join('\n')
     // Everything held and nothing was left unchecked: there is nothing for a person to decide, so the ticket is closed.
-    const closes = !unchecked.size && config.policy?.closeCleanReports !== false
+    const closes = sure && config.policy?.closeCleanReports !== false
     const body = ['The Kiln team checked this ticket. No code was changed, so there is no pull request.', '', `**${MANAGER_TITLE}:** ${teamLine}. ${plan.why}`, '', report, '', closes ? 'Everything held, so the runner closed this ticket. Reopen it if you disagree. Checked unattended by agents, not by a person.' : `Moved from \`${READY_LABEL}\` to \`${HANDBACK_LABEL}\`: read the report, then close the ticket. Checked unattended by agents, not by a person.`].join('\n')
     gh.comment(repo.github, issue.number, body)
-    record({ repo: repoKey, kind: 'report', issue: issue.number, role: checkers[0]!.role, verdict: unchecked.size ? 'unchecked' : 'pass', detail: report })
+    record({ repo: repoKey, kind: 'report', issue: issue.number, role: checkers[0]!.role, verdict: sure ? 'pass' : 'unchecked', detail: report })
     if (closes) {
+      // Without the ready label a ticket the person reopens stays theirs: the check does not start again by itself.
+      try { gh.dropLabel(repo.github, issue.number, READY_LABEL) } catch { /* the label was not there */ }
       gh.closeIssue(repo.github, issue.number, 'Checked: everything held. Closed by the Kiln runner.')
       record({ repo: repoKey, kind: 'closed', issue: issue.number, by: 'runner', detail: 'Checked: everything held. Closed by the runner.' })
     } else gh.swapLabel(repo.github, issue.number, READY_LABEL, HANDBACK_LABEL)

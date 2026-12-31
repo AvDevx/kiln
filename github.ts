@@ -137,6 +137,7 @@ export interface GitHub {
 
   /** Take one label off an issue and put another on. Throws. */
   swapLabel(repo: string, number: number, remove: string, add: string): void
+  dropLabel(repo: string, number: number, label: string): void
   /** Comment on an issue. Throws. */
   comment(repo: string, number: number, body: string): void
   /** Close an issue with a comment. Throws. */
@@ -369,6 +370,9 @@ const ghCli: GitHub = {
 
   swapLabel(repo, number, remove, add) {
     sh(['issue', 'edit', String(number), '--repo', repo, '--remove-label', remove, '--add-label', add])
+  },
+  dropLabel(repo, number, label) {
+    sh(['issue', 'edit', String(number), '--repo', repo, '--remove-label', label])
   },
   comment(repo, number, body) {
     sh(['issue', 'comment', String(number), '--repo', repo, '--body', body])

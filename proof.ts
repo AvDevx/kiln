@@ -122,6 +122,12 @@ export function checkCommands(criterion: string): string[] {
   return [...criterion.matchAll(/`([^`]+)`/g)].map((m) => m[1]!.trim()).filter((c) => RUNNERS.test(c) && /^[\w@./:=, -]+$/.test(c))
 }
 
+/** Whether a criterion asks for nothing but its commands: no words are left once the commands and the words around them are taken out. */
+function onlyCommands(criterion: string): boolean {
+  const rest = criterion.replace(/`[^`]*`/g, ' ').replace(/\b(and|or|both|all|the|a|commands?|checks?|run|runs|running|is|are|still|must|should|with|without|no|errors?|failures?|warnings?|pass(es)?|succeeds?|clean|green|exits?|zero|0)\b/gi, ' ')
+  return !/[a-z]/i.test(rest)
+}
+
 /**
  * Give each criterion that only asks for check commands the runner's own result, since the runner ran them. Met when
  * every command passed. Not counted when each one that failed also fails on the base. Not met otherwise. A criterion
@@ -131,7 +137,7 @@ export function settleChecks(criteria: Criterion[], runs: CheckRun[]): Criterion
   return criteria.map((c) => {
     const commands = checkCommands(c.text)
     const ran = commands.map((command) => runs.find((r) => r.command === command))
-    if (!commands.length || ran.some((r) => !r)) return c
+    if (!commands.length || ran.some((r) => !r) || !onlyCommands(c.text)) return c
     const failed = (ran as CheckRun[]).filter((r) => !r.ok)
     const list = (rs: { command: string }[]) => rs.map((r) => `\`${r.command}\``).join(', ')
     if (!failed.length) return { text: c.text, result: 'met', how: `The runner ran ${list(ran as CheckRun[])} itself after the last commit.`, by: 'Runner' }

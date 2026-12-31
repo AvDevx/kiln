@@ -92,3 +92,19 @@ test('a review of a whole feature that found something is a thing to decide, on 
   const [item] = inboxOf(input({ reviews: [{ id: 'r1', title: 'Gift wrap', at: '2026-01-01T00:00:00.000Z', findings: 2, repo: 'app', issue: 4 }] }))
   expect(item).toMatchObject({ id: 'review:r1', group: 'decide', title: 'The review of "Gift wrap"', why: 'Every pull request of the feature was read together and 2 things were found. Read them and send back what should change.', href: '#ticket/app/4', action: 'Read the findings' })
 })
+
+test('a handed-back ticket whose log only knows a pull request was opened is not called passed', () => {
+  const [item] = inboxOf(input({ tickets: [ticket(7, { stop: { kind: 'review', by: 'Manager', reason: 'The team passed this and opened its pull request.', next: { do: 'review', text: 'Review it.' }, since: '2026-01-02T00:00:00.000Z', times: 1 } })] }))
+  expect(item).toMatchObject({ group: 'decide', why: 'The team handed this to you and the log does not say why. Its pull request or its ticket on GitHub does.' })
+})
+
+test('a grilling that asks in plain words, and a publish that stopped partway, are both on the list', () => {
+  const items = inboxOf(input({ grills: [
+    { id: 'g1', title: 'Gift wrap', state: 'asks', since: '2026-01-01T00:00:00.000Z' },
+    { id: 'g2', title: 'Discounts', state: 'publish-failed', since: '2026-01-02T00:00:00.000Z', error: 'GitHub refused the third ticket.' }
+  ] }))
+  expect(items).toMatchObject([
+    { group: 'answer', href: '#grill/g1', why: 'It is your move: the session wrote to you and waits for your answer.', action: 'Answer' },
+    { group: 'fix', href: '#grill/g2', why: 'Publishing stopped partway: GitHub refused the third ticket. What was made is kept. Publish again to finish.', action: 'Publish again' }
+  ])
+})

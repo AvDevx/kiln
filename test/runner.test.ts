@@ -486,6 +486,36 @@ test('a check that could not check everything is left for you to read', () => {
   expect(factory.events().some((e) => e.kind === 'closed')).toBe(false)
 })
 
+test('a closed check ticket no longer carries the ready label, so reopening it does not start the check again', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], manager: CHECK_PLAN, stages: heldUp })
+
+  factory.run()
+
+  expect(factory.repo().issues[0]!.labels).not.toContain(READY)
+})
+
+test('a check whose tester never gave a verdict is not closed, and its report does not say everything held', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], manager: CHECK_PLAN, stages: { ...everyonePasses(), test: { findings: 'I looked at it.' } } })
+
+  factory.run()
+
+  const issue = factory.repo().issues[0]!
+  expect(issue.state).toBe('open')
+  expect(issue.labels).toContain(HAND_BACK)
+  expect(issue.comments.map((c) => c.body).join('\n')).not.toContain('Everything the ticket lists was checked')
+  expect(issue.comments.map((c) => c.body).join('\n')).toContain('gave no clear verdict')
+})
+
+test('a check that left one of the ticket\'s criteria without a result is not closed', () => {
+  const listed = { ...readyTicket(1), body: 'Check the basket.\n\n## Acceptance criteria\n\n- [ ] The basket shows a delivery row\n- [ ] The total includes delivery' }
+  factory = makeFactory({ issues: [listed], manager: CHECK_PLAN, stages: { ...everyonePasses(), test: { verdict: 'pass', findings: 'Held.', criteria: '1 | met | saw it' } } })
+
+  factory.run()
+
+  expect(factory.repo().issues[0]).toMatchObject({ state: 'open' })
+  expect(factory.repo().issues[0]!.labels).toContain(HAND_BACK)
+})
+
 test('with the policy off, a clean check is left for you to read and close, as before', () => {
   factory = makeFactory({ issues: [readyTicket(1)], manager: CHECK_PLAN, stages: heldUp, policy: { closeCleanReports: false } })
 
@@ -507,7 +537,31 @@ test('when design approval follows criticality, a routine ticket is built to its
   const design = factory.events().find((e) => e.issue === 1 && e.kind === 'design')!
   expect(design.detail).toBe('Drawn. Built without waiting for you: the ticket is rated routine.')
   const review = JSON.parse(readFileSync(join(factory.env.KILN_HOME!, 'state', 'design-reviews', REPO_KEY, '1.json'), 'utf8'))
-  expect(review).toMatchObject({ state: 'approved', changes: 'Built without waiting: the ticket is rated routine.' })
+  expect(review).toMatchObject({ state: 'approved', by: 'runner' })
+})
+
+test('a design built without waiting is never said to be approved by you', () => {
+  factory = makeFactory({ issues: [routine(1)], stages: DRAWN, policy: { designApproval: 'careful' } })
+
+  factory.run()
+
+  const review = JSON.parse(readFileSync(join(factory.env.KILN_HOME!, 'state', 'design-reviews', REPO_KEY, '1.json'), 'utf8'))
+  expect(review.by).toBe('runner')
+  // Nothing is kept as the person's words, so no later run hands the team "what the person said when approving".
+  expect(review.changes).toBeUndefined()
+})
+
+test('a design you asked to be redrawn waits for you again, even on a routine ticket', () => {
+  factory = makeFactory({ issues: [routine(1)], stages: DRAWN })
+  factory.run()
+  const file = join(factory.env.KILN_HOME!, 'state', 'design-reviews', REPO_KEY, '1.json')
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), state: 'changes', changes: 'Make the total bold.' }))
+  writeFileSync(join(factory.env.KILN_HOME!, 'kiln.config.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(factory.env.KILN_HOME!, 'kiln.config.json'), 'utf8')), policy: { designApproval: 'careful' } }))
+
+  factory.run()
+
+  expect(factory.repo().pulls).toHaveLength(0)
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ state: 'waiting', round: 2 })
 })
 
 test('a ticket that is not rated routine still waits for you, whatever the policy', () => {
@@ -613,6 +667,20 @@ test('a check that passes on the base and fails on the ticket\'s branch makes a 
   factory = makeFactory({ issues: [CHECKED('guard.ts')], stages: passes })
   // Passes until the scripted developer's file is there.
   onBase(factory, 'guard.ts', "process.exit(require('node:fs').existsSync('build-1.txt') ? 1 : 0)\n")
+
+  factory.run()
+
+  expect(factory.repo().pulls[0]!.draft).toBe(true)
+  expect(proofOf(factory)!.criteria[1]).toMatchObject({ result: 'not met', by: 'Runner' })
+  expect(factory.events().some((e) => e.kind === 'health')).toBe(false)
+})
+
+test('when the install fails on the copy of the base, nothing is said about the base and the ticket answers for its check', () => {
+  const passes = { ...everyonePasses(), test: { verdict: 'pass' as const, findings: 'Held.', criteria: '1 | met | ran it\n2 | met | ran it' } }
+  // The install works everywhere but on the base copy, and the check needs what the install leaves.
+  factory = makeFactory({ issues: [CHECKED('guard.ts')], stages: passes, install: 'test "$(git rev-parse --abbrev-ref HEAD)" != kiln/base-check && touch .installed' })
+  onBase(factory, 'guard.ts', "const fs = require('node:fs'); process.exit(fs.existsSync('build-1.txt') || !fs.existsSync('.installed') ? 1 : 0)\n")
+  onBase(factory, '.gitignore', '.installed\n')
 
   factory.run()
 

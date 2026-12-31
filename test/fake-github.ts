@@ -159,6 +159,11 @@ export function fakeGitHub(file: string): GitHub {
       issue.labels = [...issue.labels.filter((l) => l !== remove && l !== add), add]
       changed(`label ${repo}#${number}: ${remove} -> ${add}`)
     },
+    dropLabel(repo, number, label) {
+      const issue = must(repo, number)
+      issue.labels = issue.labels.filter((l) => l !== label)
+      changed(`label ${repo}#${number}: ${label} removed`)
+    },
     comment(repo, number, body) {
       must(repo, number).comments.push({ author: state.login, body })
       changed(`comment on ${repo}#${number}`)

@@ -15,7 +15,7 @@ import { startOf, type Start } from './start.ts'
 import { github as gh } from './github.ts'
 import { sessions, type OpenSession, type SentImage } from './sessions.ts'
 import { DESIGN_MAX, designDir, featureBrief, featureDir, featureReview, linkTickets, saveFeatureReview, studioBrief, takeVersion, versionsIn } from './studio.ts'
-import { readHealth } from './health.ts'
+import { baseShaIn, readHealth, stillTrue } from './health.ts'
 import { cautionsFor, GRILL_RULES, problemsWith, PROPOSING, publish, readProposal, settleRepos, splitProposal, type Proposal, type Published, problemsFromApp } from './proposal.ts'
 import { needsDesign, type DesignCall } from './manager.ts'
 import { designProblems } from './designlock.ts'
@@ -585,7 +585,8 @@ const stops = (g: Grill, p: Proposal): string[] => [...problemsWith(p, Object.ke
 const cautions = (p: Proposal): string[] =>
   cautionsFor(p, {
     redBase: (repo) => {
-      const h = readHealth(repo)
+      const known = readHealth(repo)
+      const h = known && repos[repo] ? stillTrue(known, baseShaIn(repos[repo]!.path, known.base)) : known
       const red = (h?.ran ?? []).filter((r) => !r.ok).map((r) => `\`${r.command}\``)
       return red.length ? `${red.join(', ')} fail${red.length === 1 ? 's' : ''} on ${h!.base} before any ticket touches it.` : undefined
     }

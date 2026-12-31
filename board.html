@@ -2001,7 +2001,7 @@ function todoOf(t, f, history) {
     out.append(ask)
     return out
   }
-  if (t.designReview && t.designReview.state !== 'waiting' && t.stage === 'queued') return block(true, t.designReview.state === 'approved' ? 'You approved the design' : 'You asked the designer for changes',
+  if (t.designReview && t.designReview.state !== 'waiting' && t.stage === 'queued') return block(true, t.designReview.state === 'approved' ? (t.designReview.by === 'runner' ? 'The design is built without waiting for you' : 'You approved the design') : 'You asked the designer for changes',
     t.designReview.state === 'approved' ? 'The team builds it on the next run.' : 'It is redrawn on the next run, then comes back to you. You asked: ' + inShortText(t.designReview.changes ?? ''),
     el('button', { class: 'do alt', type: 'button', onclick: () => buildFirst(t) }, 'Start that run now'))
   if (t.stage === 'needs-you') {

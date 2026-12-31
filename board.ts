@@ -19,7 +19,7 @@ import { clearOldSteps, masked, designReview, eventsSize, isAlive, lastStep, rea
 import { statusOf, type Facts, type Status } from './status.ts'
 import { noteOf, stopOf, waitLine, type Stop } from './stop.ts'
 import { GROUP_TITLES, inboxOf, type InboxItem } from './inbox.ts'
-import { readHealth } from './health.ts'
+import { baseShaIn, readHealth, stillTrue } from './health.ts'
 import { docsWaiting, inspectFolder, jobFor, openDocsPr, setUp } from './onboard.ts'
 import { dailyStop, figures, memberFigures, pausedUntil, ticketFigures } from './cost.ts'
 import { featureReviews, findingText, type FeatureReview } from './whole.ts'
@@ -363,7 +363,7 @@ async function repoFeatures(key: string, repo: RepoConfig, me: string, events: F
       t.designReview = { state: review.state, at: review.at, round: review.round, ...(review.changes ? { changes: review.changes } : {}) }
       if (t.stage !== 'queued') continue
       if (review.state === 'waiting') t.stage = 'needs-you'
-      t.note = review.state === 'waiting' ? `The design is drawn${review.round > 1 ? ' again, with the changes you asked for' : ''}. Approve it or ask for changes. Nothing is built until you do.` : review.state === 'changes' ? 'You asked for changes to the design. The designer redraws it on the next run.' : 'You approved the design. The team builds it on the next run.'
+      t.note = review.state === 'waiting' ? `The design is drawn${review.round > 1 ? ' again, with the changes you asked for' : ''}. Approve it or ask for changes. Nothing is built until you do.` : review.state === 'changes' ? 'You asked for changes to the design. The designer redraws it on the next run.' : review.by === 'runner' ? 'The design was built without waiting for you: the ticket is rated routine.' : 'You approved the design. The team builds it on the next run.'
     }
     for (const t of f.tickets) Object.assign(t, { station: stationOf([t]), repo: key, ...(shotsOf(key, t.number) ? { shots: shotsOf(key, t.number) } : {}), ...(shotsOf(key, t.number, DESIGNS_DIR) ? { design: shotsOf(key, t.number, DESIGNS_DIR) } : {}), ...(repo.browser && t.pr ? { showable: true } : {}) })
     f.station = f.tickets.length ? stationOf(f.tickets) : 'tickets'
@@ -1062,7 +1062,7 @@ function happening(all: FactoryEvent[], team: Member[]): { latest?: { text: stri
       case 'staged': return e.verdict === 'changes' ? `${who(e.role)} sent${on(e)} back${e.why ? `: ${e.why}` : '.'}` : e.verdict === 'pass' ? `${who(e.role)} passed${on(e)}.` : e.verdict === 'blocked' ? `${who(e.role)} is blocked on${on(e)}.` : `${who(e.role)} finished ${station} on${on(e)}${e.commits ? ` with ${e.commits} commit${e.commits === 1 ? '' : 's'}` : ''}.`
       case 'shipping': return `Opening the pull request for${on(e)}.`
       case 'pr': return `Pull request opened for${on(e)}.`
-      case 'design': return `The design for${on(e)} is drawn and waits for you.`
+      case 'design': return e.by === 'runner' ? `The design for${on(e)} is drawn. It is built without waiting: the ticket is rated routine.` : `The design for${on(e)} is drawn and waits for you.`
       case 'report': return `The report on${on(e)} is ready for you.`
       case 'handback': return `${on(e).trim()} was handed to you: ${e.detail ?? ''}`
       case 'failed': return `${on(e).trim()} failed: ${e.detail ?? ''}`
@@ -1186,11 +1186,14 @@ function inboxNow(features: Feature[], all: FactoryEvent[]): InboxItem[] {
   const grills = listGrills().flatMap((g) => {
     if (g.status === 'done' || g.about || g.status === 'working') return []
     const asks = g.turns.at(-1)?.questions?.length ?? 0
-    const state = g.status === 'failed' ? ('failed' as const) : asks ? ('questions' as const) : g.proposal && !g.published ? ('proposal' as const) : undefined
-    return state ? [{ id: g.id, title: nameOf(g), state, since: g.updated, ...(g.error ? { error: g.error } : {}) }] : []
+    // A grilling that is not working and not done is the person's move, whatever shape its last turn has.
+    const state = g.status === 'failed' ? ('failed' as const) : g.published?.error ? ('publish-failed' as const) : asks ? ('questions' as const) : g.proposal && !g.published ? ('proposal' as const) : g.published ? undefined : ('asks' as const)
+    const error = g.status === 'failed' ? g.error : g.published?.error
+    return state ? [{ id: g.id, title: nameOf(g), state, since: g.updated, ...(error ? { error } : {}) }] : []
   })
   const designs = featureDesigns().filter((d) => d.review.state === 'waiting').map((d) => ({ id: d.id, title: d.review.title, since: d.review.at, screens: linkedTickets(d.id).filter((l) => l.screen).map((l) => l.number) }))
-  const health = Object.keys(repos).flatMap((key) => readHealth(key) ?? [])
+  // What a base failed is shown only while the base is still at that commit: once it moves, the next failing check reads it again.
+  const health = Object.keys(repos).flatMap((key) => { const h = readHealth(key); return (h && stillTrue(h, baseShaIn(repos[key]!.path, h.base))) ?? [] })
   const reviews = features.flatMap((f) => {
     if (f.review?.verdict !== 'gaps' || f.tickets.every((t) => t.stage === 'merged' || t.stage === 'closed')) return []
     const first = f.review.findings.find((x) => x.issue !== undefined && x.repo) ?? f.review.tickets[0]

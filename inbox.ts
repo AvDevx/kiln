@@ -39,7 +39,7 @@ export interface InboxItem {
 
 export interface InboxInput {
   tickets: { repo: string; github: string; number: number; title: string; stage: string; stop?: Stop; pr?: { number: number; url: string }; waits?: string[]; stuck?: boolean; since?: string }[]
-  grills: { id: string; title: string; state: 'questions' | 'proposal' | 'failed'; since: string; error?: string }[]
+  grills: { id: string; title: string; state: 'questions' | 'asks' | 'proposal' | 'publish-failed' | 'failed'; since: string; error?: string }[]
   /** Feature designs that are drawn and wait for an answer. */
   designs: { id: string; title: string; since: string; screens: number[] }[]
   /** Reviews of a whole feature that found something, each on the ticket its first finding is about. */
@@ -67,8 +67,10 @@ export function inboxOf(input: InboxInput): InboxItem[] {
     if (t.stuck) items.push({ ...base, id: `stuck:${t.repo}#${t.number}`, group: 'fix', why: 'The agent on it has taken no step for a long time.', since: t.since ?? '', action: 'Restart the agent' })
     else if (t.stage === 'stopped') items.push({ ...base, id: `ticket:${t.repo}#${t.number}`, group: 'fix', why: t.stop?.reason ?? 'The run on it ended before the ticket was finished.', since: t.stop?.since ?? t.since ?? '', action: 'Start it again' })
     else if (t.stage === 'needs-you') {
-      const group = t.stop ? GROUP_OF[t.stop.kind === 'review' ? 'work' : t.stop.kind] : 'decide'
-      items.push({ ...base, id: `ticket:${t.repo}#${t.number}`, group, why: t.stop?.reason ?? 'The team handed this to you and the log does not say why. Its pull request or its ticket on GitHub does.', since: t.stop?.since ?? t.since ?? '', action: ACTION[group], ...(t.stop && t.stop.times > 1 ? { times: t.stop.times } : {}) })
+      // A stop that only knows a pull request was opened does not say why the ticket was handed back: do not call it passed.
+      const stop = t.stop?.kind === 'review' ? undefined : t.stop
+      const group = stop ? GROUP_OF[stop.kind] : 'decide'
+      items.push({ ...base, id: `ticket:${t.repo}#${t.number}`, group, why: stop?.reason ?? 'The team handed this to you and the log does not say why. Its pull request or its ticket on GitHub does.', since: stop?.since ?? t.since ?? '', action: ACTION[group], ...(stop && stop.times > 1 ? { times: stop.times } : {}) })
     }
   }
 
@@ -85,7 +87,9 @@ export function inboxOf(input: InboxInput): InboxItem[] {
   })
 
   for (const g of input.grills) {
-    if (g.state === 'failed') items.push({ id: `grill:${g.id}`, group: 'fix', title: g.title, why: g.error ?? 'Its last turn stopped.', since: g.since, href: `#grill/${g.id}`, action: 'Open' })
+    if (g.state === 'publish-failed') items.push({ id: `grill:${g.id}`, group: 'fix', title: g.title, why: `Publishing stopped partway: ${g.error ?? 'GitHub did not take every ticket.'} What was made is kept. Publish again to finish.`, since: g.since, href: `#grill/${g.id}`, action: 'Publish again' })
+    else if (g.state === 'asks') items.push({ id: `grill:${g.id}`, group: 'answer', title: g.title, why: 'It is your move: the session wrote to you and waits for your answer.', since: g.since, href: `#grill/${g.id}`, action: 'Answer' })
+    else if (g.state === 'failed') items.push({ id: `grill:${g.id}`, group: 'fix', title: g.title, why: g.error ?? 'Its last turn stopped.', since: g.since, href: `#grill/${g.id}`, action: 'Open' })
     else items.push({ id: `grill:${g.id}`, group: 'answer', title: g.title, why: g.state === 'proposal' ? 'Its tickets are proposed. Nothing is on GitHub until you publish.' : 'It has questions for you. The feature cannot be written up until you answer.', since: g.since, href: `#grill/${g.id}`, action: g.state === 'proposal' ? 'Look them over' : 'Answer' })
   }
   for (const h of input.held) items.push({ id: `held:${h.id}`, group: 'approve', title: h.says, why: 'The pipeline manager asked for this. Nothing has changed, and nothing will until you say yes.', since: h.at, href: '#floor', action: 'Yes or no' })

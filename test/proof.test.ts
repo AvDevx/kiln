@@ -116,3 +116,11 @@ test('what already fails on the base is not missing from the proof, and the pull
   expect(top).toContain('**Already failing on the base:** `npm test`')
   expect(criteriaTable({ ...p, missing: [] }).join('\n')).toContain('⚠️ Already failing on the base')
 })
+
+test('a criterion that asks for more than its commands keeps the word of the gate that tried it', () => {
+  const mixed = { text: 'The empty state shows "No orders" and `npm run lint` is clean', result: 'not met' as const, how: 'The empty state is blank.', by: 'Tester' }
+  expect(settleChecks([mixed], [{ command: 'npm run lint', ok: true }])).toEqual([mixed])
+  // With no word from a gate, passing commands do not make the rest of the sentence true either.
+  const [silent] = settleChecks([{ text: mixed.text }], [{ command: 'npm run lint', ok: true }])
+  expect(silent!.result).toBeUndefined()
+})
