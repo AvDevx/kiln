@@ -12,6 +12,8 @@ export interface Criterion {
   how?: string
   /** Whose word it is. */
   by?: string
+  /** What it asks for already fails on the base branch, before this change: it does not count against the ticket. */
+  base?: true
 }
 
 export interface CheckRun {
@@ -19,6 +21,8 @@ export interface CheckRun {
   ok: boolean
   /** The end of what it printed, when it failed. */
   tail?: string
+  /** It fails on the base branch too, before this change. */
+  base?: boolean
 }
 
 export interface Changed {
@@ -107,6 +111,35 @@ export function changedFrom(numstat: string): Changed[] {
   })
 }
 
+const RUNNERS = /^(npm|pnpm|yarn|bun|bunx|npx|go|cargo|uv|pytest|make|tsc|eslint|jest|vitest)\b/
+
+/**
+ * The commands a criterion asks to pass, when it is about the repo's own checks: "`npm run lint` and `npm test`
+ * pass". Empty for any other criterion. A command with anything a shell would act on is never taken from a ticket.
+ */
+export function checkCommands(criterion: string): string[] {
+  if (!/\b(pass(es)?|succeeds?|clean|green)\b/i.test(criterion)) return []
+  return [...criterion.matchAll(/`([^`]+)`/g)].map((m) => m[1]!.trim()).filter((c) => RUNNERS.test(c) && /^[\w@./:=, -]+$/.test(c))
+}
+
+/**
+ * Give each criterion that only asks for check commands the runner's own result, since the runner ran them. Met when
+ * every command passed. Not counted when each one that failed also fails on the base. Not met otherwise. A criterion
+ * that names no command, or one whose commands were not all run, keeps the word of the gates.
+ */
+export function settleChecks(criteria: Criterion[], runs: CheckRun[]): Criterion[] {
+  return criteria.map((c) => {
+    const commands = checkCommands(c.text)
+    const ran = commands.map((command) => runs.find((r) => r.command === command))
+    if (!commands.length || ran.some((r) => !r)) return c
+    const failed = (ran as CheckRun[]).filter((r) => !r.ok)
+    const list = (rs: { command: string }[]) => rs.map((r) => `\`${r.command}\``).join(', ')
+    if (!failed.length) return { text: c.text, result: 'met', how: `The runner ran ${list(ran as CheckRun[])} itself after the last commit.`, by: 'Runner' }
+    if (failed.every((r) => r.base)) return { text: c.text, result: 'not checked', base: true, how: `${list(failed)} already fail${failed.length === 1 ? 's' : ''} on the base branch, before this change. The runner cannot tell whether this change adds to it.`, by: 'Runner' }
+    return { text: c.text, result: 'not met', how: `${list(failed.filter((r) => !r.base))} failed when the runner ran ${failed.length === 1 ? 'it' : 'them'} after the last commit, and pass${failed.filter((r) => !r.base).length === 1 ? 'es' : ''} on the base branch.`, by: 'Runner' }
+  })
+}
+
 /** What stops a pull request from being opened as ready. The rule the runner keeps, like the gates. */
 export function missingFrom(p: Omit<Proof, 'missing'>): string[] {
   const missing: string[] = []
@@ -114,7 +147,7 @@ export function missingFrom(p: Omit<Proof, 'missing'>): string[] {
   const failed = p.criteria.filter((c) => c.result === 'not met')
   if (none.length) missing.push(`No result for ${none.length} of the ticket's ${p.criteria.length} acceptance criteria: ${none.map((c) => `"${short(c.text)}"`).join('; ')}`)
   if (failed.length) missing.push(`Not met: ${failed.map((c) => `"${short(c.text)}"`).join('; ')}`)
-  for (const c of p.checks ?? []) if (!c.ok) missing.push(`The check \`${c.command}\` failed when the runner ran it after the last commit`)
+  for (const c of p.checks ?? []) if (!c.ok && !c.base) missing.push(`The check \`${c.command}\` failed when the runner ran it after the last commit`)
   return missing
 }
 
@@ -131,7 +164,8 @@ export function lookFirst(p: Proof, more: { unchecked: string[]; boardLink?: str
     '## Look at this first',
     '',
     `- **What changed:** ${p.changed.length} file${p.changed.length === 1 ? '' : 's'}, ${added} line${added === 1 ? '' : 's'} added and ${removed} removed. Most of it: ${biggest.map((c) => `\`${c.file}\``).join(', ') || 'nothing'}.`,
-    `- **Checks:** ${!p.checks ? 'this repo has no checks set up, so none were run.' : `${p.checks.map((c) => `\`${c.command}\` ${c.ok ? 'passed' : '**failed**'}`).join(', ')}. The runner ran them itself after the last commit, with no agent.`}`,
+    `- **Checks:** ${!p.checks ? 'this repo has no checks set up, so none were run.' : `${p.checks.map((c) => `\`${c.command}\` ${c.ok ? 'passed' : c.base ? 'failed, as it does on the base' : '**failed**'}`).join(', ')}. The runner ran them itself after the last commit, with no agent.`}`,
+    ...((p.checks ?? []).some((c) => c.base) ? [`- **Already failing on the base:** ${(p.checks ?? []).filter((c) => c.base).map((c) => `\`${c.command}\``).join(', ')}. Not counted against this ticket. The runner cannot tell whether this change adds to it: read the tester's note.`] : []),
     `- **Not checked:** ${notChecked.length ? notChecked.join('; ') : p.criteria.length ? 'nothing: every criterion has a result.' : 'the ticket lists no acceptance criteria as a checklist, so none could be marked.'}`,
     `- **Riskiest part:** ${p.riskiest ? cell(p.riskiest) : 'the reviewer named none.'}`,
     `- **Outside the ticket's area:** ${p.outside === undefined ? 'the ticket names no file or folder, so this could not be worked out.' : p.outside.length ? p.outside.map((f) => `\`${f}\``).join(', ') : 'nothing. Every changed file is one the ticket names, beside one, or a test.'}`,
@@ -143,7 +177,7 @@ export function lookFirst(p: Proof, more: { unchecked: string[]; boardLink?: str
 /** Each acceptance criterion with its result and how it was checked. */
 export function criteriaTable(p: Proof): string[] {
   if (!p.criteria.length) return []
-  const mark = (c: Criterion) => (c.result === 'met' ? '✅ Met' : c.result === 'not met' ? '❌ Not met' : c.result === 'not checked' ? '⚠️ Not checked' : '❔ No result')
+  const mark = (c: Criterion) => (c.result === 'met' ? '✅ Met' : c.result === 'not met' ? '❌ Not met' : c.base ? '⚠️ Already failing on the base' : c.result === 'not checked' ? '⚠️ Not checked' : '❔ No result')
   return [
     '## Acceptance criteria',
     '',
@@ -151,6 +185,6 @@ export function criteriaTable(p: Proof): string[] {
     '|---|---|---|---|',
     ...p.criteria.map((c, i) => `| ${i + 1} | ${cell(c.text)} | ${mark(c)} | ${cell(c.how ?? (c.result ? '' : 'Nobody on the team gave a result for this one.'))}${c.by ? ` _(${c.by.toLowerCase()})_` : ''} |`),
     '',
-    ...(p.checks ?? []).filter((c) => !c.ok && c.tail).flatMap((c) => [`<details><summary>What <code>${c.command}</code> printed when it failed</summary>`, '', '```', c.tail!.slice(-3000), '```', '', '</details>', ''])
+    ...(p.checks ?? []).filter((c) => !c.ok && !c.base && c.tail).flatMap((c) => [`<details><summary>What <code>${c.command}</code> printed when it failed</summary>`, '', '```', c.tail!.slice(-3000), '```', '', '</details>', ''])
   ]
 }

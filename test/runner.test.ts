@@ -440,18 +440,72 @@ test('a criterion nobody gave a result for makes the pull request a draft that s
   expect(issues[0]!.labels).toContain(HAND_BACK)
 })
 
+/** A check that passes on the base and fails once the scripted developer's file is there. */
+const BROKE = 'test ! -f build-1.txt || { echo two tests failed; false; }'
+
 test('checks that fail when the runner runs them make a draft, whatever the agents said', () => {
-  factory = makeFactory({ issues: [readyTicket(1)], checks: ['true', 'echo two tests failed; false'], stages: everyonePasses() })
+  factory = makeFactory({ issues: [readyTicket(1)], checks: ['true', BROKE], stages: everyonePasses() })
 
   factory.run()
 
   const pull = factory.repo().pulls[0]!
   expect(pull.draft).toBe(true)
-  expect(pull.body).toContain('The check `echo two tests failed; false` failed when the runner ran it after the last commit')
+  expect(pull.body).toContain(`The check \`${BROKE}\` failed when the runner ran it after the last commit`)
   expect(pull.body).toContain('two tests failed')
   expect(proofOf(factory)!.checks).toMatchObject([{ ok: true }, { ok: false, tail: 'two tests failed' }])
   // What the runner's checks printed is not left in the work.
   expect(factory.pushedBranches()).toContain('agent/issue-1')
+})
+
+// ---- A check that already fails on the base branch is the repo's, not the ticket's ----
+
+/** Put a file on the base branch, on GitHub's copy too. */
+const onBase = (f: Factory, name: string, text: string) => {
+  const git = (...a: string[]) => execFileSync('git', a, { cwd: f.repoPath, stdio: 'pipe' })
+  writeFileSync(join(f.repoPath, name), text)
+  git('add', '-A')
+  git('commit', '--quiet', '-m', `add ${name}`)
+  git('push', '--quiet', 'origin', BASE)
+}
+const CHECKED = (file: string) => ({ ...readyTicket(1), body: `Add a row.\n\n## Acceptance criteria\n\n- [ ] The basket shows a delivery row\n- [ ] \`bun ${file}\` passes` })
+const saysNotMet = { ...everyonePasses(), test: { verdict: 'pass' as const, findings: 'Held.', criteria: '1 | met | ran it\n2 | not met | it fails, the developer says on the base too' } }
+
+test('a check the ticket asks for that already fails on the base does not make a draft: the pull request says so and the repo is marked', () => {
+  factory = makeFactory({ issues: [CHECKED('fails.ts')], stages: saysNotMet })
+  onBase(factory, 'fails.ts', 'process.exit(1)\n')
+
+  factory.run()
+
+  const pull = factory.repo().pulls[0]!
+  expect(pull.draft).toBe(false)
+  expect(pull.body).toContain('**Already failing on the base:** `bun fails.ts`')
+  expect(proofOf(factory)).toMatchObject({ missing: [], criteria: [{ result: 'met' }, { result: 'not checked', base: true, by: 'Runner' }] })
+  expect(factory.events().filter((e) => e.kind === 'health')).toMatchObject([{ detail: `${BASE} is red before any ticket touches it: \`bun fails.ts\` fails.` }])
+  expect(factory.repo().issues[0]!.labels).toContain(READY)
+})
+
+test('a check that passes on the base and fails on the ticket\'s branch makes a draft, whatever the tester said', () => {
+  const passes = { ...everyonePasses(), test: { verdict: 'pass' as const, findings: 'Held.', criteria: '1 | met | ran it\n2 | met | ran it' } }
+  factory = makeFactory({ issues: [CHECKED('guard.ts')], stages: passes })
+  // Passes until the scripted developer's file is there.
+  onBase(factory, 'guard.ts', "process.exit(require('node:fs').existsSync('build-1.txt') ? 1 : 0)\n")
+
+  factory.run()
+
+  expect(factory.repo().pulls[0]!.draft).toBe(true)
+  expect(proofOf(factory)!.criteria[1]).toMatchObject({ result: 'not met', by: 'Runner' })
+  expect(factory.events().some((e) => e.kind === 'health')).toBe(false)
+})
+
+test('the base is checked once per commit of the base, not once per ticket', () => {
+  factory = makeFactory({ issues: [CHECKED('fails.ts'), { ...CHECKED('fails.ts'), number: 2, title: 'Ticket 2' }], stages: saysNotMet })
+  onBase(factory, 'fails.ts', 'process.exit(1)\n')
+
+  factory.run()
+
+  // Each ticket's own branch is checked, and the base once for both.
+  expect(factory.agents().checked).toBe(3)
+  expect(factory.events().filter((e) => e.kind === 'health')).toHaveLength(1)
 })
 
 // ---- Cost: what was used is recorded, and the limits stop work ----

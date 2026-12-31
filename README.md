@@ -321,7 +321,7 @@ or press **Run everything** on the board. It goes over every repo, pass after pa
 
 A run also follows a chain: when a ticket it built unblocks the next one, that one is picked up in the same run, up to the run's limit.
 
-A check that already fails on the base branch, in code the ticket does not touch, does not fail the ticket. The developer and tester must show that it is not theirs, and it is listed in the pull request under "Already failing on the base" for you to deal with separately.
+A check that already fails on the base branch does not fail the ticket, and no agent has to argue it. When a check fails on a ticket's branch, the runner runs it on the base branch too, once per commit of the base. If it fails there, the pull request lists it under "Already failing on the base" and is opened ready; the board shows the repo itself as needing a fix, once, with the commands that fail. The same holds for a check command a ticket's acceptance criteria ask to pass: the runner runs it and gives that criterion its result. The runner cannot tell whether a change adds a new failure to a check that was already red, so the tester still says what it saw.
 
 ## Working against a backend on your machine
 

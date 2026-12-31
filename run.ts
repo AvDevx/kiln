@@ -19,9 +19,10 @@
 
 import { execFileSync, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { areaOf, changedFrom, criteriaOf, criteriaTable, lookFirst, mergeResults, missingFrom, numbered, outsideArea, resultsFrom, type CheckRun, type Criterion, type Proof } from './proof.ts'
+import { areaOf, changedFrom, checkCommands, settleChecks, criteriaOf, criteriaTable, lookFirst, mergeResults, missingFrom, numbered, outsideArea, resultsFrom, type CheckRun, type Criterion, type Proof } from './proof.ts'
 import { dailyStop, pausedUntil, planLimit, ticketStop } from './cost.ts'
 import { plainStep, plainStepsIn } from './steps.ts'
+import { readHealth, saveHealth } from './health.ts'
 import { namedBase } from './base.ts'
 import { DESIGN_MAX, designHold, featureDesignFor, takeVersion, versionsIn } from './studio.ts'
 import { tmpdir } from 'node:os'
@@ -775,9 +776,9 @@ async function openSandbox(repo: RepoConfig, branch: string, install: string, ba
  * asked, so "the checks pass" does not rest on an agent's word. They run inside the sandbox, because the code they
  * run was written by an agent. Undefined when the repo has no checks set up.
  */
-async function runChecks(repo: RepoConfig, branch: string, baseRef: string): Promise<CheckRun[] | undefined> {
-  if (!repo.checks.length) return undefined
-  const script = repo.checks.map((c, i) => `echo "KILN-STEP ${i} BEGIN"; ( ${c} ); echo "KILN-STEP ${i} EXIT $?"`).join('; ')
+async function runChecks(repo: RepoConfig, branch: string, baseRef: string, commands: string[] = repo.checks): Promise<CheckRun[] | undefined> {
+  if (!commands.length) return undefined
+  const script = commands.map((c, i) => `echo "KILN-STEP ${i} BEGIN"; ( ${c} ); echo "KILN-STEP ${i} EXIT $?"`).join('; ')
   let log = ''
   try {
     const sandbox = await openSandbox(repo, branch, '', baseRef, true, `( ${script} ) > ${CHECKS_LOG} 2>&1; true`)
@@ -788,12 +789,67 @@ async function runChecks(repo: RepoConfig, branch: string, baseRef: string): Pro
       await sandbox.close()
     }
   } catch (e) {
-    return repo.checks.map((command) => ({ command, ok: false, tail: `The runner could not run it: ${e instanceof Error ? e.message : String(e)}`.slice(0, 2000) }))
+    return commands.map((command) => ({ command, ok: false, tail: `The runner could not run it: ${e instanceof Error ? e.message : String(e)}`.slice(0, 2000) }))
   }
-  return repo.checks.map((command, i) => {
+  return readRuns(commands, log)
+}
+
+/** Each command's result, from what a KILN-STEP script printed. */
+function readRuns(commands: string[], log: string): CheckRun[] {
+  return commands.map((command, i) => {
     const ok = new RegExp(`KILN-STEP ${i} EXIT 0\\b`).test(log)
     const body = log.split(`KILN-STEP ${i} BEGIN\n`)[1]?.split(`KILN-STEP ${i} EXIT `)[0] ?? ''
     return { command, ok, ...(ok ? {} : { tail: body.trim().split('\n').slice(-25).join('\n') || 'It never ran.' }) }
+  })
+}
+
+/** One look at a base branch at a time: two tickets ending together share the throwaway working copy. */
+const baseDesk = new Desk(1)
+
+/**
+ * Whether commands that failed on a ticket's branch fail on the branch it was cut from too, before the ticket's
+ * change. Run in a throwaway working copy of the base, with the repo's install, and kept per commit of the repo's
+ * base branch, so each command is run there once however many tickets ask. A command that could not be run on the
+ * base is left out: it then counts against the ticket, as before.
+ */
+function baseRuns(repoKey: string, repo: RepoConfig, baseRef: string, commands: string[]): Promise<Map<string, boolean>> {
+  return baseDesk.use(async () => {
+    const sha = tryRun('git', ['rev-parse', '--verify', '--quiet', baseRef], repo.path) ?? ''
+    // Only the repo's own base branch is the repo's health. A ticket stacked on another ticket is compared and not kept.
+    const repoBase = baseRef === `origin/${repo.baseBranch}`
+    const health = repoBase ? readHealth(repoKey) : undefined
+    const known = health && sha && health.sha === sha ? health.ran : []
+    const need = commands.filter((c) => !known.some((k) => k.command === c))
+    let ran: CheckRun[] = []
+    if (need.length) {
+      const branch = 'kiln/base-check'
+      const logName = '.kiln-base-check.log'
+      const setup = repo.browser ? [repo.install, BROWSER_INSTALL].filter(Boolean).join(' && ') : repo.install
+      const script = need.map((c, i) => `echo "KILN-STEP ${i} BEGIN"; ( ${c} ); echo "KILN-STEP ${i} EXIT $?"`).join('; ')
+      const tidy = () => {
+        tryRun('git', ['worktree', 'remove', '--force', worktreeFor(repo, branch)], repo.path)
+        tryRun('git', ['branch', '-D', branch], repo.path)
+      }
+      tidy()
+      try {
+        const sandbox = await openSandbox(repo, branch, `${setup ? `( ${setup} ) > /dev/null 2>&1; ` : ''}( ${script} ) > ${logName} 2>&1; true`, baseRef)
+        try {
+          ran = readRuns(need, readFileSync(join(sandbox.worktreePath, logName), 'utf8'))
+        } finally {
+          await sandbox.close().catch(() => {})
+        }
+      } catch {
+        ran = []
+      } finally {
+        tidy()
+      }
+      if (repoBase && sha && ran.length) {
+        saveHealth({ repo: repoKey, base: repo.baseBranch, sha, at: new Date().toISOString(), ran: [...known, ...ran.map(({ command, ok, tail }) => ({ command, ok, ...(tail ? { tail } : {}) }))] })
+        const red = ran.filter((r) => !r.ok)
+        if (red.length) record({ repo: repoKey, kind: 'health', by: 'runner', detail: `${repo.baseBranch} is red before any ticket touches it: ${red.map((r) => `\`${r.command}\``).join(', ')} fail${red.length === 1 ? 's' : ''}.` })
+      }
+    }
+    return new Map([...known, ...ran].map((r) => [r.command, r.ok]))
   })
 }
 
@@ -1293,9 +1349,17 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
 
   // The proof: the checks as the runner runs them now, a result for each criterion, and what changed.
   const base = on?.stackOn ? `origin/${on.stackOn.branch}` : `origin/${baseOf(repo, issue.body)}`
-  const checks = repo.checks.length ? await slow(repoKey, 'checks', 'The runner is running the checks itself, after the last commit.', issue.number, () => runChecks(repo, branch, base)) : undefined
+  // The repo's checks, and any check command a criterion asks to pass: the runner's own run of it is the result.
+  const commands = [...new Set([...repo.checks, ...criteria.flatMap(checkCommands)])]
+  let checks = commands.length ? await slow(repoKey, 'checks', 'The runner is running the checks itself, after the last commit.', issue.number, () => runChecks(repo, branch, base, commands)) : undefined
+  // What failed is run on the base too: a check that was red before this change is the repo's, not the ticket's.
+  const failed = (checks ?? []).filter((c) => !c.ok).map((c) => c.command)
+  if (failed.length) {
+    const there = await slow(repoKey, 'checks', 'Running what failed on the base branch too, to see whether it was failing before this change.', issue.number, () => baseRuns(repoKey, repo, base, failed))
+    checks = checks!.map((c) => (!c.ok && there.get(c.command) === false ? { ...c, base: true } : c))
+  }
   const changed = changedFrom(tryRun('git', ['diff', '--numstat', `${base}...${branch}`], repo.path) ?? '')
-  const evidence = { criteria: mergeResults(criteria, [...marked.values()].map((m) => m.results)), ...(checks ? { checks } : {}), changed, ...(outsideArea(changed.map((c) => c.file), areaOf(issue.body ?? '')) ? { outside: outsideArea(changed.map((c) => c.file), areaOf(issue.body ?? ''))! } : {}), ...(riskiest ? { riskiest } : {}) }
+  const evidence = { criteria: settleChecks(mergeResults(criteria, [...marked.values()].map((m) => m.results)), checks ?? []), ...(checks ? { checks } : {}), changed, ...(outsideArea(changed.map((c) => c.file), areaOf(issue.body ?? '')) ? { outside: outsideArea(changed.map((c) => c.file), areaOf(issue.body ?? ''))! } : {}), ...(riskiest ? { riskiest } : {}) }
   const proof: Proof = { ...evidence, missing: missingFrom(evidence) }
   record({ repo: repoKey, kind: 'proof', issue: issue.number, by: 'runner', proof, detail: proof.missing.length ? `The proof is not complete: ${proof.missing.join('. ')}.` : 'The proof is complete.' })
   // No proof, no ready pull request: the same kind of rule as the gates.

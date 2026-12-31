@@ -98,6 +98,8 @@ Do not push, open a pull request, or comment on the issue.
 - `changes`: any criterion fails, an edge the ticket implies is broken, or a check fails because of this change. Use it only when there is something the developer can fix.
 - `unchecked`: nothing you ran failed, but one or more criteria could not be run here at all, for example they need a real device or a service you cannot reach. The work goes on to a person with your list. Do not use it for something you could have run and did not.
 
+A criterion that only asks for the repo's own check commands to pass ("`npm run lint` and `npm test` pass") is marked by the runner, which runs those commands itself on this branch and, where one fails, on the base branch too. Give that criterion no result line; say what you saw in your note.
+
 A check can already be failing on the base branch, in code this ticket does not touch. That is not this ticket's failure. Show it: the failing files or lines are outside `git diff {{BASE_REF}}...HEAD`, and where you can, the same command on the base version of the file (`git show {{BASE_REF}}:<file>`) fails the same way. Check the developer's evidence for it yourself. If it holds, it does not count against the ticket, even where the ticket says the checks must pass: list it in your note under "Already failing on the base" so a person can deal with it apart from this ticket. If you cannot show it, treat the failure as this change's.
 
 A criterion about what a user sees or does needs to be seen. When the section on the browser says a real backend is available, run the app, sign in and see it; a read of the diff is not evidence. Say "cannot be verified" only for what you tried to run and could not, and say what stopped you.
