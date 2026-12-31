@@ -23,6 +23,7 @@ import { areaOf, changedFrom, checkCommands, settleChecks, criteriaOf, criteriaT
 import { dailyStop, pausedUntil, planLimit, ticketStop } from './cost.ts'
 import { plainStep, plainStepsIn } from './steps.ts'
 import { readHealth, saveHealth } from './health.ts'
+import { stopOf, worthAnotherTry } from './stop.ts'
 import { namedBase } from './base.ts'
 import { DESIGN_MAX, designHold, featureDesignFor, takeVersion, versionsIn } from './studio.ts'
 import { tmpdir } from 'node:os'
@@ -338,6 +339,9 @@ interface Ahead {
   relies?: { key: string; issue: number; branch: string }[]
 }
 
+/** Tickets whose branch holds commits an earlier run left and never got to a pull request: the run carries on from them. */
+const resumes = new Set<number>()
+
 /** What each picked ticket is built on top of, by issue number. */
 const ahead = new Map<number, Ahead>()
 
@@ -530,7 +534,14 @@ function skipReason(repo: RepoConfig, me: string, issue: ApiIssue, body: string,
   if (tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path) !== undefined) {
     // Passed and pushed, and only the pull request is missing: the run opens it.
     if (key && unshipped(key, repo, issue.number)) return undefined
-    if (!isLeftover(repo, branch, from)) return `local branch ${branch} already exists and has work on it`
+    if (!isLeftover(repo, branch, from)) {
+      // Work with a pull request is waiting for a person. Work with none was left by a run that died partway: carry on from it.
+      const open = gh.hasPullRequest(repo.github, branch, 'open')
+      const merged = gh.hasPullRequest(repo.github, branch, 'merged')
+      if (open !== false || merged !== false) return `local branch ${branch} already exists and has work on it`
+      resumes.add(issue.number)
+      return undefined
+    }
     // Prepared ahead, or waiting on a design answer: the empty branch is there on purpose.
     if (kept(repo, branch)?.resting) return undefined
     if (!retry) return `a stopped run left an empty branch ${branch}; add --retry to discard it and start again`
@@ -961,6 +972,8 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     return ship(repoKey, repo, issue, toOpen)
   }
   const branch = branchFor(issue.number)
+  /** An earlier run left commits here and no pull request: nothing is discarded, and the team finishes it. */
+  const resumed = !again && resumes.has(issue.number)
   const on = ahead.get(issue.number)
   const baseRef = on?.stackOn ? `origin/${on.stackOn.branch}` : `origin/${baseOf(repo, issue.body)}`
   const logBase = join(repo.path, '.sandcastle', 'logs', branch.replaceAll('/', '-'))
@@ -994,7 +1007,7 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   // The workspace is set up while the manager plans: neither waits for the other.
   const setup = repo.browser ? [repo.install, BROWSER_INSTALL].filter(Boolean).join(' && ') : repo.install
   const opening = slow(repoKey, 'sandbox', `Setting up the workspace${setup ? `: ${setup}` : ''}`, issue.number, () => gitDesk.use(async () => {
-    if (!again && !kept(repo, branch)?.resting && tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path) !== undefined) {
+    if (!again && !resumed && !kept(repo, branch)?.resting && tryRun('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.path) !== undefined) {
       say('discarding the empty branch left by a stopped run')
       discardLeftover(repo, branch)
     }
@@ -1032,8 +1045,10 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   const answered = review?.state === 'approved' ? `You approved the design${review.changes ? ` and said: ${inShort(review.changes)}` : ''}. The team builds from it.` : review?.state === 'changes' ? `You asked the designer to change the design: ${inShort(review.changes ?? '')}` : undefined
   /** Everything that was sent back, point by point, with what came of each. */
   let points: PointResult[] = again ? pointsFrom({ said, open: before, comments: notYetSettled(again.raised, readEvents().findLast((e) => e.repo === repoKey && e.issue === issue.number && e.kind === 'points')?.points) }) : []
-  const why = answered ?? (again ? `${backTo ? `Sent back to the ${backTo.role.toLowerCase()}` : 'Second try'}${by ? `, started by ${by}` : ''}.${said ? ` Told: ${inShort(said)}` : ''} The first try was handed to you with this open: ${before ? inShort(before) : 'see the pull request.'}` : undefined)
-  record({ repo: repoKey, kind: 'planned', issue: issue.number, role: 'Manager', detail: `${teamLine}. ${plan.why}`, why })
+  /** Which try of this ticket this run is. */
+  const tryN = 1 + readEvents().filter((e) => e.repo === repoKey && e.issue === issue.number && e.kind === 'planned').length
+  const why = answered ?? (resumed ? 'Carried on from an earlier run that stopped partway.' : undefined) ?? (again ? `${backTo ? `Sent back to the ${backTo.role.toLowerCase()}` : tryN > 2 ? `Try ${tryN}` : 'Second try'}${by ? `, started by ${by}` : ''}.${said ? ` Told: ${inShort(said)}` : ''} The first try was handed to you with this open: ${before ? inShort(before) : 'see the pull request.'}` : undefined)
+  record({ repo: repoKey, kind: 'planned', issue: issue.number, role: 'Manager', detail: `${teamLine}. ${plan.why}`, why, try: tryN })
   say(`manager: ${teamLine}. ${plan.why}`)
   track(issue.card, 'in-progress', [`The Kiln team started on GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, `${MANAGER_TITLE}'s plan: ${teamLine}. ${plan.why}`])
 
@@ -1279,9 +1294,16 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
           numberedPoints(points),
           'What you may run may have changed since the first try: read the section on running the app. Anything the first try could not see for itself, see now if you can.'
         ].join('\n\n')
-      : 'None. This is the first pass.'
+      : resumed
+        ? 'An earlier run on this ticket stopped partway, before it got to a pull request. Its commits are on this branch: read them, keep what is right, and finish the ticket. Do not start again from nothing.'
+        : 'None. This is the first pass.'
     // A second try may only need to check what is there, so no new commit is not a failure.
     let commits = again ? 1 : 0
+    if (resumed) {
+      commits = Number(tryRun('git', ['rev-list', '--count', `${baseRef}..refs/heads/${branch}`], repo.path) ?? 0)
+      record({ repo: repoKey, kind: 'resumed', issue: issue.number, by: 'runner', detail: `Carried on from ${commits} commit${commits === 1 ? '' : 's'} an earlier run left on ${branch}.` })
+      say(`carrying on from ${commits} commit${commits === 1 ? '' : 's'} an earlier run left`)
+    }
     // Sent back to a gate by name: the first time round the developer does not work, and the gates before it are passed over.
     const startAt = backTo ? gates.findIndex((g) => g.id === backTo.id) : -1
     const gateNotes = said ? `${NOTES}\n\n### From the person in charge, sending this ticket back\n\n${said}` : NOTES
@@ -1301,7 +1323,12 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
       }
 
       for (const gate of straight ? (checkOnly ? checkers : gates.slice(startAt)) : gates) {
-        const r = await runStage(gate, round, { NOTES: gateNotes, DEV_SUMMARY, POINTS: pointsToCheck(points), FEATURE })
+        let r = await runStage(gate, round, { NOTES: gateNotes, DEV_SUMMARY, POINTS: pointsToCheck(points), FEATURE })
+        // A gate that said nothing the runner can read is asked once more before its silence lets the work through.
+        if (verdictOf(r.stdout) === 'none') {
+          say(`the ${gate.role.toLowerCase()} gave no verdict; asking once more`)
+          r = await runStage(gate, round, { NOTES: `${gateNotes}\n\n### From the runner\n\nYour last answer on this ticket gave no verdict the runner could read. Give your verdict, your findings and your results now, in the tags your instructions name.`, DEV_SUMMARY, POINTS: pointsToCheck(points), FEATURE })
+        }
         points = withChecks(points, between(r.stdout, 'points'))
         const verdict = verdictOf(r.stdout)
         const findings = between(r.stdout, 'findings') ?? `_The ${gate.role.toLowerCase()} left no note._`
@@ -1492,6 +1519,12 @@ if (!args.repoKey) {
         if (triedAgain.has(id)) continue
         triedAgain.add(id)
         if (!(gh.hasPullRequest(r.github, branchFor(i.number), 'open') ?? false)) continue
+        // The same thing stopped it twice, or it waits on a decision: another round as it is would end the same way.
+        const stop = stopOf(readEvents().filter((e) => e.repo === key && e.issue === i.number))
+        if (!worthAnotherTry(stop)) {
+          console.log(`  ${key} #${i.number}: no further try, because ${stop!.kind === 'decision' ? 'it waits on a decision that is yours' : `it has stopped ${stop!.times} times for the same reason`}: ${stop!.reason}`)
+          continue
+        }
         // With a local backend set up but not answering, a second try would stop where the first did.
         if (r.browser && liveFor(key) && liveLogin() && !backendUp) {
           console.log(`  ${key} #${i.number}: no second try, because the local backend is not answering`)

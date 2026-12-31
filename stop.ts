@@ -157,3 +157,6 @@ export function noteOf(stop: Stop): string {
 
 /** One line for a reminder: the ticket, and why it waits. */
 export const waitLine = (number: number, title: string, stop: Stop | undefined): string => (stop ? `#${number} "${title}": ${stop.reason}` : `#${number} "${title}" (needs you)`)
+
+/** Whether sending a handed-back ticket round again, as it is, could change anything. */
+export const worthAnotherTry = (stop: Stop | undefined): boolean => !stop || (stop.times < 2 && stop.kind !== 'decision')

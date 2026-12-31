@@ -390,7 +390,9 @@ Turn on Browser testing for a repo on the Repos page, or set `"browser": true` o
 - A real run spends Claude usage: up to six agent sessions per ticket, more with send-backs.
 - A run is quiet for several minutes per agent. It prints a `tail -f` command you can run in another terminal to watch.
 - If you stop a run (Ctrl-C) before the agent commits, an empty `agent/issue-<n>` branch stays and the issue is skipped. Add `--retry` to discard that branch and start again.
-- If a run fails after the agent committed, the branch is kept with its work. Inspect it, then delete it yourself to let the runner retry.
+- If a run fails after the agent committed, the branch is kept with its work, and the next run carries on from those commits: the developer is told the work is there and finishes it. Nothing has to be deleted by hand.
+- A reviewer or tester whose answer has no verdict is asked once more. Only a second silence lets the work through, with a note in the pull request.
+- Each try of a ticket is numbered. A ticket that stops twice for the same reason, or that waits on a decision of yours, gets no further try from Run everything: another round as it is would end the same way.
 - Logs are in `<repo>/.sandcastle/logs/`.
 - One run works two tickets at a time. Do not start a second run on the same repo while one is going.
 - Two tickets that touch the same files can conflict when you merge the second pull request.

@@ -457,6 +457,60 @@ test('checks that fail when the runner runs them make a draft, whatever the agen
   expect(factory.pushedBranches()).toContain('agent/issue-1')
 })
 
+// ---- Recovery: a run that died partway, a gate that said nothing, and counting the tries ----
+
+test('a run that failed after the developer committed is carried on by the next run, from those commits', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: { ...everyonePasses(), review: { fail: 'the session was cut off' } } })
+  const first = factory.run()
+  expect(first.code).toBe(1)
+  expect(factory.repo().pulls).toHaveLength(0)
+
+  writeFileSync(join(factory.dir, 'agents.json'), JSON.stringify({ stages: everyonePasses() }))
+  const second = factory.run()
+
+  expect(second.output).not.toContain('skip #1')
+  expect(second.code).toBe(0)
+  expect(factory.repo().pulls).toMatchObject([{ head: 'agent/issue-1', draft: false }])
+  const events = factory.events().filter((e) => e.issue === 1)
+  expect(events.find((e) => e.kind === 'resumed')?.detail).toBe('Carried on from 1 commit an earlier run left on agent/issue-1.')
+  // The developer is told the work is there, and both commits are in the pull request's branch.
+  expect(factory.agents().runs.findLast((r) => r.stage === 'build')!.given!.FEEDBACK).toContain('An earlier run on this ticket stopped partway')
+  const log = execFileSync('git', ['log', '--format=%s', `${BASE}..agent/issue-1`], { cwd: factory.repoPath, encoding: 'utf8' })
+  expect(log.trim().split('\n')).toHaveLength(2)
+})
+
+test('a gate that gives no verdict is asked once more, and its answer then stands', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: { ...everyonePasses(), review: [{ findings: 'I looked at it.' }, { verdict: 'pass', findings: 'Reads well.' }] } })
+
+  factory.run()
+
+  const pull = factory.repo().pulls[0]!
+  expect(factory.agents().runs.filter((r) => r.stage === 'review')).toHaveLength(2)
+  expect(pull.body).not.toContain('gave no clear verdict')
+  expect(pull.draft).toBe(false)
+})
+
+test('a gate that gives no verdict twice is let through with a note, as before', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: { ...everyonePasses(), review: { findings: 'I looked at it.' } } })
+
+  factory.run()
+
+  expect(factory.agents().runs.filter((r) => r.stage === 'review')).toHaveLength(2)
+  expect(factory.repo().pulls[0]!.body).toContain('gave no clear verdict')
+})
+
+test('each try of a ticket is numbered, and the third is called the third', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: { ...everyonePasses(), review: { verdict: 'changes', findings: 'The empty case is not handled.' } } })
+  factory.run()
+  factory.run(['--issue', '1', '--again'])
+  factory.run(['--issue', '1', '--again'])
+
+  const planned = factory.events().filter((e) => e.issue === 1 && e.kind === 'planned')
+  expect(planned.map((e) => e.try)).toEqual([1, 2, 3])
+  expect(planned[1]!.why).toContain('Second try')
+  expect(planned[2]!.why).toContain('Try 3')
+})
+
 // ---- A check that already fails on the base branch is the repo's, not the ticket's ----
 
 /** Put a file on the base branch, on GitHub's copy too. */
@@ -604,9 +658,10 @@ test('a note about unopened work is not used once the branch has moved on from w
 
   const run = factory.run()
 
+  // The note is for a commit that is no longer the branch's: the team reads what is there now and finishes it.
   expect(run.output).not.toContain('opening it now')
-  expect(run.output).toContain('already exists and has work on it')
-  expect(factory.repo().pulls).toHaveLength(0)
+  expect(run.output).toContain('carrying on from 2 commits an earlier run left')
+  expect(factory.repo().pulls).toHaveLength(1)
 })
 
 /** Put a comment on the test repo's first pull request, as a person would on GitHub. */

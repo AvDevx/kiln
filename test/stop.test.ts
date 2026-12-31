@@ -3,7 +3,7 @@
 
 import { expect, test } from 'bun:test'
 import type { FactoryEvent } from '../state.ts'
-import { failureKind, noteOf, oneSentence, stopOf, waitLine } from '../stop.ts'
+import { failureKind, noteOf, oneSentence, stopOf, waitLine, worthAnotherTry } from '../stop.ts'
 
 const T0 = Date.parse('2026-01-01T10:00:00.000Z')
 const at = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString()
@@ -148,4 +148,12 @@ test('a note says when the same thing has stopped the ticket before', () => {
 test('a reminder names the ticket and says why it waits', () => {
   expect(waitLine(7, 'Basket total', stopOf(proofGap(0)))).toBe('#7 "Basket total": The proof is not complete: Not met: "npm run lint and the existing tests pass."')
   expect(waitLine(7, 'Basket total', undefined)).toBe('#7 "Basket total" (needs you)')
+})
+
+test('a handed-back ticket is worth another try by the team unless it stopped twice for the same reason or waits on a decision', () => {
+  expect(worthAnotherTry(stopOf(proofGap(0)))).toBe(true)
+  expect(worthAnotherTry(stopOf([...proofGap(0), ...proofGap(30)]))).toBe(false)
+  expect(worthAnotherTry(stopOf([ev(0, 'handback', { detail: 'The developer reported:\n\n> Two instructions conflict, and a person has to decide which one stands.' })]))).toBe(false)
+  // Nothing in the log to go on: as before, it gets its try.
+  expect(worthAnotherTry(undefined)).toBe(true)
 })
