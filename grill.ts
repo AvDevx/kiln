@@ -361,6 +361,7 @@ export function loadGrills(): void {
       if (g.proposal && !g.published) {
         settleRepos(g.proposal, repos)
         g.problems = stops(g, g.proposal)
+        g.cautions = cautions(g.proposal)
       }
       if (!g.about && !g.name && g.proposal) g.name = proposedName(g.proposal)
       if (isManager(g.about)) continue
@@ -384,10 +385,15 @@ export const QUESTIONS_MOST = 4
 
 /** The questions an answer was given to, with the answer: from the "Q1: label, note" lines the page sends. */
 export function answersTo(questions: Question[], reply: string): { title: string; answer: string }[] {
-  const lines = reply.split('\n').map((l) => l.trim())
+  const lines = reply.split('\n')
   return questions.flatMap((q) => {
-    const answer = lines.find((l) => l.startsWith(`${q.id}:`))?.slice(q.id.length + 1).trim()
-    return answer ? [{ title: q.title, answer }] : []
+    const at = lines.findIndex((l) => l.trim().startsWith(`${q.id}:`))
+    if (at < 0) return []
+    const answer = lines[at]!.trim().slice(q.id.length + 1).trim()
+    // The page puts a note on the line under its answer, indented.
+    const note = /^\s+Note:\s*(.+)$/.exec(lines[at + 1] ?? '')?.[1]?.trim()
+    const whole = [answer.replace(/[.\s]+$/, ''), note ? `Note: ${note}` : ''].filter(Boolean).join('. ')
+    return whole ? [{ title: q.title, answer: note ? whole : answer }] : []
   })
 }
 
@@ -602,7 +608,7 @@ const proposedName = (p: Proposal): string | undefined => tidyName(p.spec?.title
  * understood and the proposal, and no session behind it. Sent again with its id, it replaces the proposal, until
  * the person has published. Nothing goes to GitHub: that is still only the person's Publish.
  */
-export function proposeFromApp(input: { id?: string; idea: string; summary: string; proposal: unknown }, by: string): { id: string; problems: string[] } | { error: string } {
+export function proposeFromApp(input: { id?: string; idea: string; summary: string; proposal: unknown }, by: string): { id: string; problems: string[]; cautions: string[] } | { error: string } {
   const proposal = readProposal(input.proposal)
   if (!proposal) return { error: 'A proposal needs at least one ticket with a title.' }
   const now = new Date().toISOString()
@@ -626,7 +632,7 @@ export function proposeFromApp(input: { id?: string; idea: string; summary: stri
   // Only the latest account of it is kept: an earlier one describes a list that is gone.
   g.turns = [{ who: 'team', at: now, text: `**${by[0]!.toUpperCase()}${by.slice(1)}, from the Claude app:**\n\n${input.summary.trim()}` }]
   save(g)
-  return { id: g.id, problems: g.problems ?? [] }
+  return { id: g.id, problems: g.problems ?? [], cautions: g.cautions ?? [] }
 }
 
 /** Take the list as the person changed it on the page. */

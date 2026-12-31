@@ -228,7 +228,7 @@ export interface Desk {
   /** What waits for the person now, and what happened since she last told them. Unless kept, the next call starts from now. */
   catchUp(keep: boolean): object | Promise<object>
   /** Put a grilled feature on the board as a proposal. Nothing goes to GitHub. */
-  propose(input: { id?: string; idea: string; summary: string; proposal: unknown }): { id: string; problems: string[]; page: string } | { error: string }
+  propose(input: { id?: string; idea: string; summary: string; proposal: unknown }): { id: string; problems: string[]; cautions?: string[]; page: string } | { error: string }
 }
 
 /**
@@ -347,7 +347,7 @@ export function pipelineTools(board: Board, desk: Desk): ConnectorTool[] {
         if ('error' in out) return text(out)
         return text(out.problems.length
           ? { id: out.id, onTheBoard: true, canBePublished: false, problems: out.problems, note: 'It is on the board, and it cannot be published as it is. Fix each problem and call this again with the id.' }
-          : { id: out.id, onTheBoard: true, canBePublished: true, page: out.page, note: `Nothing is on GitHub. Tell the user it is on the board and give them this address: ${out.page}. They read the list there, change it if they wish, and press Publish. You cannot publish it.` })
+          : { id: out.id, onTheBoard: true, canBePublished: true, page: out.page, ...(out.cautions?.length ? { lookAtFirst: out.cautions, aboutThose: 'None of these stops publishing, and each is something the user would have to deal with later. Fix the ones you can and send it again with the id, before you give them the address.' } : {}), note: `Nothing is on GitHub. Tell the user it is on the board and give them this address: ${out.page}. They read the list there, change it if they wish, and press Publish. You cannot publish it.` })
       } catch (error) {
         return text(failed(error))
       }

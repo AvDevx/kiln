@@ -35,7 +35,7 @@ function fakeBoard() {
   }
   const held: Ask[] = []
   const sent: { id?: string; idea: string; summary: string; proposal: unknown }[] = []
-  const desk: Desk = { hold: (a) => void held.push(a), asks: () => held, page: 'http://localhost:4180/#floor', brief: (idea) => ({ rules: `Grill: ${idea}` }), design: (feature) => ({ feature, state: 'none' }), catchUp: (keep) => ({ nothing: true, kept: keep }), saveDesign: (input) => (input.html.includes('<script src') ? { problems: ['It loads a script.'] } : { version: 1, page: 'http://localhost:4180/#design/_features/g1' }), propose: (input) => (sent.push(input), input.idea === 'bad' ? { id: 'g1', problems: ['"A" has no description.'], page: 'http://localhost:4180/#grill/g1' } : { id: 'g1', problems: [], page: 'http://localhost:4180/#grill/g1' }) }
+  const desk: Desk = { hold: (a) => void held.push(a), asks: () => held, page: 'http://localhost:4180/#floor', brief: (idea) => ({ rules: `Grill: ${idea}` }), design: (feature) => ({ feature, state: 'none' }), catchUp: (keep) => ({ nothing: true, kept: keep }), saveDesign: (input) => (input.html.includes('<script src') ? { problems: ['It loads a script.'] } : { version: 1, page: 'http://localhost:4180/#design/_features/g1' }), propose: (input) => (sent.push(input), input.idea === 'bad' ? { id: 'g1', problems: ['"A" has no description.'], page: 'http://localhost:4180/#grill/g1' } : { id: 'g1', problems: [], ...(input.idea === 'thin' ? { cautions: ['"A" has no acceptance criteria.'] } : {}), page: 'http://localhost:4180/#grill/g1' }) }
   return { board, calls, held, desk, sent }
 }
 
@@ -214,9 +214,13 @@ test('a feature talked through with her goes to the board as a proposal, and she
   const bad = JSON.parse((await runTool(tools, 'propose_feature', { id: 'g1', idea: 'bad', summary: 'x', tickets: [ticket], forYou: [] })).content[0]!.text)
   expect(bad).toMatchObject({ canBePublished: false, problems: ['"A" has no description.'] })
   expect(bad.page).toBeUndefined()
+  // What the user would have to look at before publishing comes back to her, to fix first if she can.
+  const thin = JSON.parse((await runTool(tools, 'propose_feature', { id: 'g1', idea: 'thin', summary: 'x', tickets: [ticket], forYou: [] })).content[0]!.text)
+  expect(thin).toMatchObject({ canBePublished: true, lookAtFirst: ['"A" has no acceptance criteria.'] })
+  expect(out.lookAtFirst).toBeUndefined()
   // A ticket with no rating never reaches the board.
   expect((await runTool(tools, 'propose_feature', { idea: 'x', summary: 'x', tickets: [{ ...ticket, criticality: undefined }], forYou: [] })).isError).toBe(true)
-  expect(sent.length).toBe(2)
+  expect(sent.length).toBe(3)
 })
 
 test('she can look at a feature\'s design and save one, and is told that only the user approves it', async () => {

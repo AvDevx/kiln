@@ -665,6 +665,9 @@
   .ask .why { margin: 0 0 12px; color: #3a4552; font-size: 14px; line-height: 1.5; max-width: 70ch; }
   .choice { display: grid; grid-template-columns: 20px 1fr; gap: 2px 10px; align-items: start; padding: 10px 12px; margin: 0 0 6px; border: 1.5px solid var(--rule); border-radius: 6px; cursor: pointer; background: #fbf8ef; }
   .choice:hover { border-color: #9a927e; }
+  .round { margin: 18px 0 0; font: 700 12px var(--body); letter-spacing: .06em; text-transform: uppercase; color: var(--paint); }
+  .turn.you .answers { margin: 0; display: grid; gap: 8px; } .turn.you .answers dt { font-size: 12.5px; opacity: .75; } .turn.you .answers dd { margin: 1px 0 0; font-weight: 600; }
+  .prop-look { margin: 12px 0 0; padding: 10px 14px; border-left: 4px solid #c98a1b; background: rgba(201, 138, 27, .12); border-radius: 4px; font-size: 14px; color: #f3dfae; } .prop-look ul { margin: 6px 0 0; padding-left: 18px; } .prop-look li + li { margin-top: 4px; }
   .choice:has(input:checked) { border-color: var(--ink); background: #fff; box-shadow: inset 4px 0 0 var(--paint); }
   .choice input { margin: 3px 0 0; accent-color: var(--ink); width: 16px; height: 16px; }
   .choice b { font-size: 14.5px; font-weight: 700; }
@@ -2571,24 +2574,25 @@ const seatBox = () => (onTicket() ? $('ticketseat') : onDesign() ? $('studioseat
 
 /** The form for one round of questions. Returns the node and a function that reads the answers. */
 function askForm(questions) {
-  const readers = []
+  const readers = [], recommenders = []
   const cards = questions.map((q, n) => {
     const name = 'q' + n
     const own = el('textarea', { 'aria-label': 'Your own answer to: ' + q.title, placeholder: 'Type your own answer' })
     const note = el('textarea', { 'aria-label': 'A note on: ' + q.title, placeholder: 'Anything to add or change', hidden: true })
     const picks = q.options.map((o, i) => {
       const input = el('input', { type: q.multi ? 'checkbox' : 'radio', name, value: String(i) })
-      if (i === q.recommended) input.checked = true
       return [input, el('label', { class: 'choice' }, input, el('b', {}, o.label, i === q.recommended && el('span', { class: 'rec' }, 'Recommended')), o.detail && el('span', { class: 'd' }, o.detail))]
     })
     const ownPick = el('input', { type: q.multi ? 'checkbox' : 'radio', name, value: 'own' })
-    if (!q.options.length) ownPick.checked = true
     own.addEventListener('input', () => { if (own.value.trim()) ownPick.checked = true })
     const toggle = el('button', { type: 'button', class: 'note-toggle', onclick: () => { note.hidden = !note.hidden; if (!note.hidden) note.focus() } }, 'Add a note to this answer')
+    // Fill in what the session recommends, where it recommends anything and nothing is picked yet.
+    recommenders.push(() => { const pick = picks[q.recommended]?.[0]; if (pick && !picks.some(([input]) => input.checked) && !(ownPick.checked && own.value.trim())) pick.checked = true })
     readers.push(() => {
       const chosen = picks.filter(([input]) => input.checked).map(([input]) => q.options[Number(input.value)].label)
-      if (ownPick.checked && own.value.trim()) chosen.push(own.value.trim())
-      if (!chosen.length) return null
+      if ((ownPick.checked || !q.options.length) && own.value.trim()) chosen.push(own.value.trim())
+      // A note alone is an answer too: the person said what they want in their own words.
+      if (!chosen.length) return note.value.trim() ? q.id + ': ' + note.value.trim() : null
       return q.id + ': ' + chosen.join('; ') + (note.value.trim() ? '\n  Note: ' + note.value.trim() : '')
     })
     return el('fieldset', { class: 'ask', style: 'border:0;min-width:0' },
@@ -2599,7 +2603,7 @@ function askForm(questions) {
       el('label', { class: 'choice' }, ownPick, el('b', {}, q.options.length ? 'Something else' : 'Your answer'), el('div', { class: 'own' }, own)),
       toggle, note)
   })
-  return [cards, () => readers.map((read) => read())]
+  return [cards, () => readers.map((read) => read()), () => recommenders.forEach((fill) => fill())]
 }
 
 /** Beside a chat with a team member: their card from the Team page, as it stands now. */
@@ -2739,6 +2743,8 @@ function proposalPart(g, say) {
   if (live && g.status !== 'working') {
     const problems = g.problems ?? []
     if (problems.length) out.push(el('div', { class: 'prop-stop', role: 'alert' }, 'This cannot be published yet:', el('ul', {}, problems.map((x) => el('li', {}, x)))))
+    const cautions = g.cautions ?? []
+    if (cautions.length) out.push(el('div', { class: 'prop-look' }, el('b', {}, 'Look at these before you publish. They do not stop it.'), el('ul', {}, cautions.map((x) => el('li', {}, inline(x))))))
     out.push(el('div', { 'data-design-strip': g.id, 'data-title': g.title ?? g.card, 'data-app': g.from === 'app' && g.proposal?.tickets.some((t) => t.screen) ? '1' : undefined }))
     queueMicrotask(drawStrips)
     const status = el('p', {}, propEdit ? 'Save or cancel the ticket you are editing first.' : 'Publishing creates these on GitHub, assigned to you and ready for the team.')
@@ -2793,7 +2799,11 @@ function renderSeat(g) {
   // What the person first typed is kept under the short name.
   const asked = !about && g.title && g.title !== g.card && el('details', { class: 'did asked' }, el('summary', {}, 'What you asked for'), el('p', {}, g.card))
   const turns = g.turns.map((t, n) => {
-    if (t.who === 'you') return el('div', { class: 'turn you' }, t.text, sentPictures(g.id, t))
+    if (t.who === 'you') {
+      // An answer to a round of questions is drawn with each question's own words, not as "Q1: label".
+      if (t.answers?.length) return el('div', { class: 'turn you' }, el('dl', { class: 'answers' }, t.answers.map((a) => el('div', {}, el('dt', {}, a.title), el('dd', {}, a.answer)))), sentPictures(g.id, t))
+      return el('div', { class: 'turn you' }, t.text, sentPictures(g.id, t))
+    }
     const live = working && n === g.turns.length - 1
     return el('div', { class: 'turn team' },
       t.steps?.length > 0 && el('details', { class: 'did' }, el('summary', {}, (live ? 'Has done ' : 'Did ') + t.steps.length + ' thing' + (t.steps.length === 1 ? '' : 's') + ' to get here'), el('ol', {}, t.steps.map((st) => el('li', {}, st)))),
@@ -2810,22 +2820,32 @@ function renderSeat(g) {
   }
   const tail = []
   if (working) tail.push(el('p', { class: 'busy-line', role: 'status' }, (g.activity ?? 'Thinking') + '…'))
-  if (g.status === 'failed') tail.push(el('p', { class: 'stop-note', role: 'alert' }, g.error ?? 'The last turn failed.'))
+  if (g.status === 'failed') tail.push(el('div', { class: 'stop-note', role: 'alert' }, g.error ?? 'The last turn failed.', g.from !== 'app' && el('div', { class: 'row', style: 'margin-top:8px' }, el('button', { type: 'button', class: 'btn main', onclick: () => say('Carry on from where you stopped.') }, 'Try again'))))
   if (g.proposal) tail.push(...proposalPart(g, say))
   else if (g.status === 'done') tail.push(el('div', { class: 'done-note' }, 'This session is finished. Any tickets it published are on the floor now, ready for a run.',
     el('div', { class: 'row' }, el('button', { type: 'button', class: 'btn main', onclick: () => { location.hash = '#floor'; openRunBox(g.repo) } }, 'Start a run'), el('a', { class: 'btn', href: '#floor' }, 'Back to the floor'))))
   if (questions?.length) {
-    const [cards, read] = askForm(questions)
+    const [cards, read, useRecommended] = askForm(questions)
     const status = el('p', {})
+    const many = questions.length > 1
     const button = el('button', { type: 'button', class: 'btn main', onclick: () => {
       const answers = read()
-      const missing = answers.filter((a) => a === null).length
-      if (missing) return void (status.textContent = missing + ' question' + (missing === 1 ? ' still needs' : 's still need') + ' an answer.')
+      if (answers.some((a) => a === null)) return
       button.disabled = true
       say(answers.join('\n'))
-    } }, questions.length === 1 ? 'Send answer' : 'Send ' + questions.length + ' answers')
-    status.textContent = 'The recommended answers are picked for you. Change any you disagree with.'
-    tail.push(...cards, el('div', { class: 'send-bar' }, status, button))
+    } }, many ? 'Send ' + questions.length + ' answers' : 'Send answer')
+    // Nothing is ticked for you. Send waits until every question has an answer or a note.
+    const count = () => {
+      const missing = read().filter((a) => a === null).length
+      button.disabled = missing > 0
+      status.textContent = missing ? (missing === questions.length ? 'Nothing is picked for you. Answer each question, or use the recommended answers and change the ones you disagree with.' : missing + ' question' + (missing === 1 ? ' still needs' : 's still need') + ' an answer.') : 'Every question has an answer.'
+    }
+    const recommended = questions.some((q) => Number.isInteger(q.recommended)) && el('button', { type: 'button', class: 'btn', onclick: () => { useRecommended(); count() } }, 'Use the recommended answers')
+    for (const card of cards) { card.addEventListener('change', count); card.addEventListener('input', count) }
+    count()
+    const round = g.turns.filter((t) => t.who === 'team' && t.questions?.length).length
+    tail.push(el('p', { class: 'round' }, 'Round ' + round + (last.held ? '. ' + last.held + ' more question' + (last.held === 1 ? '' : 's') + ' will come in the next round.' : '')))
+    tail.push(...cards, el('div', { class: 'send-bar' }, status, recommended, button))
   }
   if (g.from === 'app') tail.push(el('p', { class: 'lede', style: 'margin:16px 0 0' }, 'This feature was talked through in the Claude app, so there is nobody here to write to. Change the list above yourself, or ask for changes there (type /ava) and it is sent again.'))
   else if (!working) {

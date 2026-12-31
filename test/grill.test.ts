@@ -384,6 +384,8 @@ test('an answer is kept with the question it answers, whatever the person typed 
   const { answersTo } = await import('../grill.ts')
   const questions = [{ id: 'Q1', title: 'Who may remove a lane?', options: [{ label: 'Yes' }] }, { id: 'Q2', title: 'Keep the old route?', options: [{ label: 'No' }] }, { id: 'Q3', title: 'Unanswered?', options: [] }]
   expect(answersTo(questions, 'Q1: Yes — but only for admins\nQ2: No\nAnd one more thing.')).toEqual([{ title: 'Who may remove a lane?', answer: 'Yes — but only for admins' }, { title: 'Keep the old route?', answer: 'No' }])
+  // The page sends a note on the line under its answer.
+  expect(answersTo(questions, 'Q1: Yes\n  Note: and log who did it\nQ2: No')).toEqual([{ title: 'Who may remove a lane?', answer: 'Yes. Note: and log who did it' }, { title: 'Keep the old route?', answer: 'No' }])
   expect(answersTo(questions, 'Just do what you think is best.')).toEqual([])
 })
 
@@ -416,4 +418,15 @@ test('the person\'s reply carries its answers, and a session whose questions wer
   expect(mine.answers).toEqual([{ title: 'Question 1?', answer: 'Yes' }, { title: 'Question 2?', answer: 'No — keep it' }])
   expect(fake.opened[0]!.heard.at(-1)).toStartWith('[From the board: only your first 4 questions were shown. Ask the rest now if they still matter.]')
   closeGrill(g.id)
+})
+
+test('a proposal sent from the Claude app comes back with what to look at before publishing, and so does one changed on the page', async () => {
+  const { editProposal } = await import('../grill.ts')
+  const out = proposeFromApp({ idea: 'Reorder', summary: 'One ticket.', proposal: sent() }, 'Ava') as { id: string; problems: string[]; cautions: string[] }
+  expect(out.problems).toEqual([])
+  expect(out.cautions).toEqual(['"Reorder a past basket" has no acceptance criteria. Nobody can say when it is done, and its pull request will be a draft.'])
+
+  expect(editProposal(out.id, sent({ body: 'Build it.\n\n## Acceptance criteria\n\n- [ ] A past basket can be ordered again' }))).toBeUndefined()
+  expect(getGrill(out.id)!.cautions).toEqual([])
+  closeGrill(out.id)
 })
