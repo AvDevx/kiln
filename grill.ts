@@ -15,7 +15,8 @@ import { startOf, type Start } from './start.ts'
 import { github as gh } from './github.ts'
 import { sessions, type OpenSession, type SentImage } from './sessions.ts'
 import { DESIGN_MAX, designDir, featureBrief, featureDir, featureReview, linkTickets, saveFeatureReview, studioBrief, takeVersion, versionsIn } from './studio.ts'
-import { problemsWith, PROPOSING, publish, readProposal, settleRepos, splitProposal, type Proposal, type Published, problemsFromApp } from './proposal.ts'
+import { readHealth } from './health.ts'
+import { cautionsFor, GRILL_RULES, problemsWith, PROPOSING, publish, readProposal, settleRepos, splitProposal, type Proposal, type Published, problemsFromApp } from './proposal.ts'
 import { needsDesign, type DesignCall } from './manager.ts'
 import { designProblems } from './designlock.ts'
 
@@ -40,6 +41,10 @@ export interface Turn {
   /** The pictures the person sent with it, by the names they are kept under. */
   images?: string[]
   questions?: Question[]
+  /** How many more questions the session asked than a round shows. It is told to ask them next. */
+  held?: number
+  /** On the person's turn: the questions it answers, each with the answer given. */
+  answers?: { title: string; answer: string }[]
   /** What it did along the way, newest last: "Read app/orders.go". */
   steps?: string[]
 }
@@ -78,6 +83,8 @@ export interface Grill {
   proposal?: Proposal
   /** What stops the proposal from being published, in words for the person. */
   problems?: string[]
+  /** What the person should look at before Publish. It never stops it. */
+  cautions?: string[]
   /** What the last Publish put on GitHub, and what went wrong if it stopped partway. */
   published?: Published
   /** The session has not been told yet what was published. */
@@ -100,13 +107,13 @@ Whenever you need an answer, a choice or a confirmation from the user, end your 
 - A confirmation is a question too: options like "Yes, that is right" and "No, change something". The user's note says what to change.
 - Write for someone who has not read the code. No file paths or identifiers in "title" or "label"; put them in "why" or "detail" only when they help.
 - Above the block, write what you found or decided, briefly, in prose or a short list. Do not repeat the questions there. Do not number questions in prose.
-- Ask everything you can ask now in one block, as the grilling skill says about rounds.
+- Ask at most four questions in one block, the ones the rest depend on first. Ask the others in the next round.
 
 The user's reply arrives as lines like "Q1: <the label they picked>", sometimes with a note after it, or as free text.
 
 You cannot be given permission during this conversation. If a tool call is refused, do not retry it: find another way, or tell the user plainly what you could not do.`
 
-const GRILL_END = `${PROPOSING}
+export const GRILL_END = `${PROPOSING}${GRILL_RULES}
 
 Begin your first message with a line of its own, \`KILN-NAME: <name>\`: the feature in three to seven plain words, as a person would look for it on a board ("Gift wrapping at checkout"). No quotes, no full stop, no ticket number. The page takes the line out and shows the name above the conversation, where the user can change it. Write it once, in your first message only.
 
@@ -372,7 +379,19 @@ export const listGrills = () => [...grills.values()].sort((a, b) => b.updated.lo
 export const getGrill = (id: string) => grills.get(id)
 
 /** The questions a message ends with, and the message without them. */
-export function splitQuestions(text: string): { text: string; questions?: Question[] } {
+/** The most questions one round shows. More than a person answers well at once is how answers get waved through. */
+export const QUESTIONS_MOST = 4
+
+/** The questions an answer was given to, with the answer: from the "Q1: label, note" lines the page sends. */
+export function answersTo(questions: Question[], reply: string): { title: string; answer: string }[] {
+  const lines = reply.split('\n').map((l) => l.trim())
+  return questions.flatMap((q) => {
+    const answer = lines.find((l) => l.startsWith(`${q.id}:`))?.slice(q.id.length + 1).trim()
+    return answer ? [{ title: q.title, answer }] : []
+  })
+}
+
+export function splitQuestions(text: string): { text: string; questions?: Question[]; held?: number } {
   const m = /```kiln-questions\s*\n([\s\S]*?)```\s*$/.exec(text.trimEnd())
   if (!m) return { text }
   try {
@@ -383,7 +402,7 @@ export function splitQuestions(text: string): { text: string; questions?: Questi
       if (typeof o.title !== 'string' || !o.title.trim()) return []
       return [{ id: typeof o.id === 'string' && o.id.trim() ? o.id.trim() : `Q${i + 1}`, title: o.title.trim(), ...(typeof o.why === 'string' && o.why.trim() ? { why: o.why.trim() } : {}), options, ...(Number.isInteger(o.recommended) && options[o.recommended!] ? { recommended: o.recommended } : {}), ...(o.multi === true ? { multi: true } : {}) }]
     })
-    return list.length ? { text: text.slice(0, m.index).trimEnd(), questions: list } : { text }
+    return list.length ? { text: text.slice(0, m.index).trimEnd(), questions: list.slice(0, QUESTIONS_MOST), ...(list.length > QUESTIONS_MOST ? { held: list.length - QUESTIONS_MOST } : {}) } : { text }
   } catch {
     // Not valid JSON: show it as written, and the user answers in their own words.
     return { text }
@@ -541,23 +560,37 @@ export function replyGrill(id: string, text: string, images: SentImage[] = []): 
   if (!g.session && !g.about) return 'This session never started properly. Start the feature again.'
   const wrong = imageProblem(images)
   if (wrong) return wrong
-  g.turns.push({ who: 'you', at: new Date().toISOString(), text, ...(images.length ? { images: keepImages(g.id, images) } : {}) })
+  const asked = g.turns.findLast((t) => t.who === 'team')
+  const answers = asked?.questions ? answersTo(asked.questions, text) : []
+  g.turns.push({ who: 'you', at: new Date().toISOString(), text, ...(answers.length ? { answers } : {}), ...(images.length ? { images: keepImages(g.id, images) } : {}) })
+  // A round shows four questions. A session that asked more is told, so the rest are asked and not lost.
+  const rest = asked?.held ? `[From the board: only your first ${QUESTIONS_MOST} questions were shown. Ask the rest now if they still matter.]\n\n` : ''
   // The session cannot see GitHub change under it, so it is told what Publish made before it hears anything else.
   const told = g.untold && g.published ? `[From the board: the proposal was published. ${g.published.issues.map((i) => `"${i.title}" is ${repos[i.repo]?.github ?? i.repo}#${i.number}`).join('; ')}. A change to any of these is now proposed with "change".]\n\n` : ''
   g.untold = false
-  turn(g, told + text, !g.session, images)
+  turn(g, rest + told + text, !g.session, images)
   return undefined
 }
 
 /** What stops a proposal from being published. One sent from the Claude app is asked for more: see problemsFromApp. */
 const stops = (g: Grill, p: Proposal): string[] => [...problemsWith(p, Object.keys(repos)), ...(g.from === 'app' ? problemsFromApp(p) : [])]
 
+/** What the person should look at before Publish. It never stops it. */
+const cautions = (p: Proposal): string[] =>
+  cautionsFor(p, {
+    redBase: (repo) => {
+      const h = readHealth(repo)
+      const red = (h?.ran ?? []).filter((r) => !r.ok).map((r) => `\`${r.command}\``)
+      return red.length ? `${red.join(', ')} fail${red.length === 1 ? 's' : ''} on ${h!.base} before any ticket touches it.` : undefined
+    }
+  })
+
 /** Keep a proposal with its session, with what stops it from being published. */
 function propose(g: Grill, proposal: Proposal): void {
   // A feature kept in one repo need not name it on every ticket.
   for (const item of [...proposal.tickets, ...(proposal.spec ? [proposal.spec] : [])]) if (!item.repo && g.repo) item.repo = g.repo
   settleRepos(proposal, repos)
-  Object.assign(g, { proposal, problems: stops(g, proposal), published: undefined })
+  Object.assign(g, { proposal, problems: stops(g, proposal), cautions: cautions(proposal), published: undefined })
   if (!g.about && !g.name) g.name = proposedName(proposal)
 }
 

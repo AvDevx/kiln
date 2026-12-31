@@ -11,7 +11,7 @@ const dir = mkdtempSync(join(tmpdir(), 'kiln-proposal-'))
 process.env.KILN_HOME = dir
 const { useGitHub } = await import('../github.ts')
 const { fakeGitHub } = await import('./fake-github.ts')
-const { choreBlocking, chores, criticalityOf, problemsFromApp, problemsWith, publish, readProposal, setChore, settleRepos, splitProposal } = await import('../proposal.ts')
+const { cautionsFor, choreBlocking, chores, criticalityOf, problemsFromApp, problemsWith, publish, readProposal, setChore, settleRepos, splitProposal } = await import('../proposal.ts')
 type Proposal = import('../proposal.ts').Proposal
 
 const file = join(dir, 'github.json')
@@ -199,4 +199,40 @@ test('a repo that lacks the ready label is given it before its first ticket, so 
   expect(writes.indexOf('label acme/app: ready-for-agent')).toBeLessThan(writes.findIndex((w) => w.startsWith('create acme/app#')))
   // A repo that has its labels is asked for nothing.
   expect(writes.some((w) => w.startsWith('label acme/api'))).toBe(false)
+})
+
+// ---- Things to look at before Publish. They never stop it. ----
+
+const GOOD = 'Add the option.\n\n## Acceptance criteria\n\n- [ ] The basket shows a gift wrap row\n- [ ] The total includes the charge'
+const calm = { redBase: () => undefined }
+const rated = (id: string, body: string, more: Partial<Proposal['tickets'][number]> = {}) => ticket(id, { body, criticality: 'routine', criticalityWhy: 'A contained change.', ...more })
+
+test('a proposal whose tickets can be checked and are rated has nothing to look at', () => {
+  expect(cautionsFor({ tickets: [rated('T1', GOOD)], forYou: [] }, calm)).toEqual([])
+})
+
+test('a ticket with no acceptance criteria is pointed out', () => {
+  expect(cautionsFor({ tickets: [rated('T1', 'Build it.')], forYou: [] }, calm)).toEqual(['"Ticket T1" has no acceptance criteria. Nobody can say when it is done, and its pull request will be a draft.'])
+})
+
+test('a criterion that only asks for the repo\'s own checks to pass is pointed out', () => {
+  expect(cautionsFor({ tickets: [rated('T1', GOOD + '\n- [ ] `npm run lint` and `npm test` pass')], forYou: [] }, calm)).toEqual(['"Ticket T1" asks for `npm run lint`, `npm test` to pass. The runner checks that itself on every ticket: take it out of the criteria.'])
+})
+
+test('a criterion nobody on the team can check is pointed out', () => {
+  const out = cautionsFor({ tickets: [rated('T1', GOOD + '\n- [ ] Works on a physical handheld scanner\n- [ ] Verified on staging')], forYou: [] }, calm)
+  expect(out).toEqual([
+    '"Ticket T1" has a criterion nobody on the team can check ("Works on a physical handheld scanner"). Move it to For you.',
+    '"Ticket T1" has a criterion nobody on the team can check ("Verified on staging"). Move it to For you.'
+  ])
+})
+
+test('a repo whose base branch is already red is pointed out once', () => {
+  const out = cautionsFor({ tickets: [rated('T1', GOOD), rated('T2', GOOD)], forYou: [] }, { redBase: (repo) => (repo === 'app' ? '`npm test` fails on develop before any ticket touches it.' : undefined) })
+  expect(out).toEqual(['app: `npm test` fails on develop before any ticket touches it. The pull requests will say so and will not be blamed for it.'])
+})
+
+test('a ticket with no rating, and a feature across projects with no check ticket, are pointed out', () => {
+  const out = cautionsFor({ tickets: [ticket('T1', { body: GOOD }), rated('T2', GOOD, { repo: 'api' })], forYou: [] }, calm)
+  expect(out).toEqual(['"Ticket T1" has no criticality, so the manager cannot tell how much care it needs.', 'This feature has tickets in 2 projects and no check ticket that tries the whole flow across them.'])
 })

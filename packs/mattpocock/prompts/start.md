@@ -12,7 +12,7 @@ Read this repository's `CLAUDE.md` and what it points to under `docs/agents/`.
 
 ## Stage 2: Grill
 
-Call the Skill tool for `mattpocock-skills:grilling` and `mattpocock-skills:domain-modeling`, and follow them: rounds of numbered questions, each with your recommended answer, until nothing is left assumed. Look facts up in the code yourself; put only decisions to the user.
+Call the Skill tool for `mattpocock-skills:grilling` and `mattpocock-skills:domain-modeling`, and follow them: rounds of at most four questions, each with your recommended answer, until nothing is left assumed. Look facts up in the code yourself; put only decisions to the user.
 
 Match the depth to the feature. A small, clear change may need one short round. Do not pad.
 
@@ -32,7 +32,9 @@ On top of what those files say:
 - Use as few tickets as the work allows, and give every ticket after the first its reason for being separate.
 - Where an open ticket already covers part of this, propose a change to that ticket, not a new one beside it.
 - What only the user can do (a decision that is theirs alone, a credential or account, a deploy, a physical device) goes on the proposal's "For you" list. It is never a ticket.
-- Do not write a ticket whose only job is to check, by hand or in a browser, what other tickets build. The tester already tries each ticket in the app, so put what must be checked in the acceptance criteria of the ticket that builds it. A check ticket is right only for work that exists already and that no ticket here changes.
+- Do not write a ticket whose only job is to check, by hand or in a browser, what other tickets build. The tester already tries each ticket in the app, so put what must be checked in the acceptance criteria of the ticket that builds it. A check ticket is right in two cases only: for work that exists already and that no ticket here changes, and as the one last ticket of a feature whose tickets are in more than one repository, which tries the whole flow across them.
+- Do not write the repo's own checks (lint, the test suite, a build command) as an acceptance criterion. The runner runs them itself on every ticket.
+- What nobody on the team can check (a real device, staging, a deploy, real customer data) is not a criterion. It goes on the user's own list.
 - Mark the proposal's tickets as priority only if the user says the work is urgent, or the tracker card is its top priority level.
 {{TRACKER_LINE}}- A change small enough for one ticket needs no separate spec: propose a single ticket that carries the problem, what to build, where, acceptance criteria and what is out of scope.
 

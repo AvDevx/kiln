@@ -366,3 +366,54 @@ test('the manager\'s call on a design: a clear no is a no, and anything unclear 
   expect(parseDesignCall(undefined)).toMatchObject({ draw: true, unreached: true })
   expect(parseDesignCall('{"design": "no"}')).toMatchObject({ draw: true, unreached: true })
 })
+
+// ---- Four questions a round, and each answer kept with its question ----
+
+test('a round shows at most four questions, and says how many were held back', async () => {
+  const { splitQuestions, QUESTIONS_MOST } = await import('../grill.ts')
+  const six = Array.from({ length: 6 }, (_, i) => ({ id: `Q${i + 1}`, title: `Question ${i + 1}?`, options: [{ label: 'Yes' }, { label: 'No' }] }))
+  const out = splitQuestions('What I found.\n\n```kiln-questions\n' + JSON.stringify(six) + '\n```')
+  expect(QUESTIONS_MOST).toBe(4)
+  expect(out.questions!.map((q) => q.id)).toEqual(['Q1', 'Q2', 'Q3', 'Q4'])
+  expect(out.held).toBe(2)
+  // Four or fewer: nothing is held.
+  expect(splitQuestions('```kiln-questions\n' + JSON.stringify(six.slice(0, 4)) + '\n```').held).toBeUndefined()
+})
+
+test('an answer is kept with the question it answers, whatever the person typed after it', async () => {
+  const { answersTo } = await import('../grill.ts')
+  const questions = [{ id: 'Q1', title: 'Who may remove a lane?', options: [{ label: 'Yes' }] }, { id: 'Q2', title: 'Keep the old route?', options: [{ label: 'No' }] }, { id: 'Q3', title: 'Unanswered?', options: [] }]
+  expect(answersTo(questions, 'Q1: Yes — but only for admins\nQ2: No\nAnd one more thing.')).toEqual([{ title: 'Who may remove a lane?', answer: 'Yes — but only for admins' }, { title: 'Keep the old route?', answer: 'No' }])
+  expect(answersTo(questions, 'Just do what you think is best.')).toEqual([])
+})
+
+test('the rules of a grilling are the same text on the board and in the Claude app', async () => {
+  const { GRILL_END } = await import('../grill.ts')
+  const { GRILL_RULES, FROM_THE_APP } = await import('../proposal.ts')
+  expect(GRILL_RULES).toContain('Four questions a round, at most')
+  expect(GRILL_RULES).toContain('One check ticket, only across projects')
+  expect(GRILL_END).toContain(GRILL_RULES)
+  expect(FROM_THE_APP).toContain(GRILL_RULES)
+  // The two never disagree about a ticket only to check.
+  expect(GRILL_END).not.toContain('No ticket only to check.')
+})
+
+test('the person\'s reply carries its answers, and a session whose questions were held back is told to ask the rest', async () => {
+  const { startGrill } = await import('../grill.ts')
+  const { repos } = await import('../config.ts')
+  ;(repos as Record<string, unknown>).app = { path: process.env.KILN_HOME, github: 'acme/app', baseBranch: 'main' }
+  const six = Array.from({ length: 6 }, (_, i) => ({ id: `Q${i + 1}`, title: `Question ${i + 1}?`, options: [{ label: 'Yes' }, { label: 'No' }] }))
+  const fake = fakeSessions((_, n) => (n === 1 ? 'Found it.\n\n```kiln-questions\n' + JSON.stringify(six) + '\n```' : 'Thanks.'))
+  useSessions(fake)
+  const g = startGrill('Lane removal', 'app')
+  await settle()
+  expect(getGrill(g.id)!.turns.at(-1)).toMatchObject({ who: 'team', held: 2 })
+
+  expect(replyGrill(g.id, 'Q1: Yes\nQ2: No — keep it')).toBeUndefined()
+  await settle()
+
+  const mine = getGrill(g.id)!.turns.find((t) => t.who === 'you')!
+  expect(mine.answers).toEqual([{ title: 'Question 1?', answer: 'Yes' }, { title: 'Question 2?', answer: 'No — keep it' }])
+  expect(fake.opened[0]!.heard.at(-1)).toStartWith('[From the board: only your first 4 questions were shown. Ask the rest now if they still matter.]')
+  closeGrill(g.id)
+})

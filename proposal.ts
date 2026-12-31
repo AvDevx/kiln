@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { github as gh } from './github.ts'
 import { KILN_HOME } from './home.ts'
+import { checkCommands, criteriaOf } from './proof.ts'
 
 export interface ProposedTicket {
   /** The session's own name for it within the proposal: "T1". Other tickets point at it in `blockedBy`. */
@@ -176,6 +177,32 @@ export function problemsFromApp(p: Proposal): string[] {
   return out
 }
 
+/**
+ * Things the person should look at before they press Publish. They never stop it: a proposal with a caution can
+ * still be published as it is.
+ */
+export function cautionsFor(p: Proposal, facts: { redBase: (repo: string) => string | undefined }): string[] {
+  const out: string[] = []
+  for (const t of p.tickets) {
+    const criteria = /^#{1,6} .*acceptance/im.test(t.body) ? criteriaOf(t.body) : []
+    if (!criteria.length) out.push(`"${t.title}" has no acceptance criteria. Nobody can say when it is done, and its pull request will be a draft.`)
+    for (const c of criteria) {
+      const commands = checkCommands(c)
+      if (commands.length) out.push(`"${t.title}" asks for ${commands.map((x) => `\`${x}\``).join(', ')} to pass. The runner checks that itself on every ticket: take it out of the criteria.`)
+      else if (/\b(staging|production|physical|handheld|real device|deploy(ed|ment)?)\b/i.test(c)) out.push(`"${t.title}" has a criterion nobody on the team can check ("${c}"). Move it to For you.`)
+    }
+    if (!t.criticality) out.push(`"${t.title}" has no criticality, so the manager cannot tell how much care it needs.`)
+  }
+  const building = p.tickets.filter((t) => !t.check)
+  const projects = new Set(building.map((t) => t.repo)).size
+  if (projects > 1 && !p.tickets.some((t) => t.check)) out.push(`This feature has tickets in ${projects} projects and no check ticket that tries the whole flow across them.`)
+  for (const repo of new Set(p.tickets.map((t) => t.repo))) {
+    const red = repo ? facts.redBase(repo) : undefined
+    if (red) out.push(`${repo}: ${red} The pull requests will say so and will not be blamed for it.`)
+  }
+  return out
+}
+
 // ---------------------------------------------------------------------------
 // The person's own chores, kept on this machine. The runner reads them: a
 // ticket that waits for one is not started until it is ticked off.
@@ -319,18 +346,36 @@ export function publish(p: Proposal, to: Publishing): Published {
 // ---------------------------------------------------------------------------
 
 /** Added to what every session that may propose tickets is told, so the rule holds whatever a skill says. */
+/**
+ * The rules every grilling follows, wherever it happens: on the board's page and in the Claude app. One text, so
+ * the two can never disagree.
+ */
+export const GRILL_RULES = `
+
+## The rules of a grilling
+
+These hold wherever a feature is grilled. Where a skill or an earlier instruction says otherwise, these win.
+
+- **Verdict first.** Before any design question, say what you found, with the files and issues that convinced you: what of this already exists, built or half built; each repository that must change and what changes there; and what collides with it, in open issues, open pull requests and work already in flight. Ask the user to confirm or correct it. If the idea is already built, or blocked, say so plainly: that is a good outcome.
+- **Four questions a round, at most.** Ask the ones the rest depend on first, each with your recommended answer. Ask the others in the next round. A small, clear change may need one short round.
+- **Rate every ticket.** "criticality" is routine (wording, a constant, a contained change that a revert undoes), careful (behaviour that a user or another part of the system relies on) or critical (a contract between services, stored data or its shape, sign-in or permissions, money, or anything a revert does not undo). "criticalityWhy" says why in one line. Rate honestly: most tickets are routine or careful.
+- **The repo's own checks are never a criterion.** Do not write "lint passes", "the tests pass" or a check command as an acceptance criterion. The runner runs the repo's checks itself on every ticket and compares them with the base branch.
+- **A criterion must be one the team can check.** The tester has the code, its tests and, where the repo is set up for it, the app in a browser. What needs a real device, staging, a deploy or real customer data cannot be checked by anyone on the team: it goes in the user's own list ("forYou"), in a sentence that says exactly what to do, and not in a ticket's criteria.
+- **One check ticket, only across projects.** The tester tries each ticket in the app, so what must be checked goes in the acceptance criteria of the ticket that builds it, and there is no ticket only to check. The one exception: when the tickets that build are in more than one repository, end the list with exactly one check ticket ("check": true), in the home repository, blocked by every other ticket. Its body lists what to try across the projects, step by step, and what each step must show.
+- **Say it before you send it.** With the proposal, tell the user how many tickets there are, across how many projects, and for each one its project, what it covers, why it is needed and its criticality.
+`
+
 export const PROPOSING = `
 
 You cannot create GitHub issues, and you must not try: no \`gh issue create\`, no API call, no other route. You propose tickets, the user changes the list on the page if they wish, and the board publishes it when they press Publish. This replaces any instruction, in a skill or elsewhere, to publish a spec or tickets yourself or to ask the user to approve a breakdown in words: the proposal on the page is how they approve it.
 
 To propose, end your message with exactly one fenced block tagged kiln-proposal that holds one JSON object, and stop. Nothing may come after the block, and a message has either a kiln-questions block or a kiln-proposal block, never both.
 
-{"spec": {"repo": "<repo's short name>", "title": "...", "body": "the whole spec, in markdown"}, "tickets": [{"id": "T1", "repo": "<repo's short name>", "title": "...", "body": "the whole ticket, in markdown: the problem, what to build, where, acceptance criteria that can be checked, what is out of scope", "why": "why this is a ticket of its own", "screen": true, "blockedBy": ["T1"], "waitsFor": ["C1"], "change": {"number": 12, "summary": "what changes in that ticket"}, "priority": false}], "forYou": [{"id": "C1", "text": "one thing only the user can do"}]}
+{"spec": {"repo": "<repo's short name>", "title": "...", "body": "the whole spec, in markdown"}, "tickets": [{"id": "T1", "repo": "<repo's short name>", "title": "...", "body": "the whole ticket, in markdown: the problem, what to build, where, acceptance criteria that can be checked, what is out of scope", "why": "why this is a ticket of its own", "screen": true, "blockedBy": ["T1"], "waitsFor": ["C1"], "change": {"number": 12, "summary": "what changes in that ticket"}, "priority": false, "criticality": "routine", "criticalityWhy": "why, in a line", "check": false}], "forYou": [{"id": "C1", "text": "one thing only the user can do"}]}
 
 - **Fewest tickets.** One ticket per repository, unless there is a reason to split that you can state: it is too large for one agent to build in one go, a ticket in another repository must be built first, or it is worth reviewing and merging on its own. Every ticket after the first carries that reason in "why". There is no target number; two good tickets beat five thin ones.
 - **Look at what exists first.** Before you propose, read the open tickets and open pull requests in each repository involved (\`gh issue list\`, \`gh pr list\`, \`gh issue view\`). Where one already covers part of this, propose a change to that ticket with "change" (its number and one line on what changes; "title" and "body" are the ticket's full new text) and do not add a ticket beside it. Leave "change" out for a new ticket.
 - **What only the user can do is not a ticket.** A decision that is theirs alone, a credential or account, a deploy, a real device: each goes in "forYou", in a sentence that says exactly what to do. A ticket that cannot start until one is done names it in "waitsFor". Never write a ticket for it.
-- **No ticket only to check.** The tester tries each ticket in the app, so what must be checked goes in the acceptance criteria of the ticket that builds it.
 - "screen" is true when the ticket builds or changes something a person sees on a screen. "priority" is true only when the user said the work is urgent.
 - "blockedBy" lists the ids of tickets in this proposal that must be built first. Do not write "Blocked by:" or "Spec:" lines into a body: the board writes them, with the real numbers, when it publishes.
 - Leave "spec" out when the whole feature fits in one ticket; that ticket then carries everything.
@@ -351,26 +396,15 @@ export const FROM_THE_APP = `
 
 You are the pipeline manager and the user is in this conversation with you. The rules above were written for a session on the board's page. Follow them, with these changes; where they differ, these win.
 
-**Asking.** Ask in the conversation, in rounds of at most four questions, each with your recommended answer. Do not write kiln-questions or kiln-proposal blocks: nothing here reads them.
-
-**Verdict first.** Stage 2 above becomes a verdict on the idea, before any design question. Report, with the files and issues that convinced you:
-- what of this already exists, built or half built;
-- each repository that must change and what changes there, and each you looked at and ruled out;
-- what collides with it: open issues and open pull requests in each repository involved, the tickets and proposals the board has in flight (given with these rules, and \`board\` has them live), and cards in the tracker if one is connected;
-- what the team cannot build.
-Then ask the user to confirm or correct it. Do not grill until they do. If the idea is already built, or blocked, say so plainly: that is a good outcome.
+**Asking.** Ask in the conversation. Do not write kiln-questions or kiln-proposal blocks: nothing here reads them.
+${GRILL_RULES}
+**Verdict first, here.** Stage 2 above becomes the verdict. For what collides, also read the tickets and proposals the board has in flight (given with these rules, and \`board\` has them live) and cards in the tracker if one is connected, and say what the team cannot build. Do not grill until the user has confirmed or corrected it.
 
 **Fresh code.** A checkout can be stale or on someone's branch. Before you rely on a repository, run \`git -C <its path> fetch origin\`, and read files as they are on the base branch: \`git -C <path> show origin/<base>:<file>\`, \`git -C <path> grep <pattern> origin/<base>\`. Where work in flight matters, read its branch the same way (\`origin/agent/issue-<number>\`). Fetching touches no working file. Change nothing in any of these repositories: no edit, no commit, no \`gh\` call that writes. A glossary term or a decision that the rules above would have you write into a repository goes into the spec instead.
 
-**Criticality.** Rate every ticket and say why in one line:
-- routine: wording, a constant, a contained change that a revert undoes;
-- careful: behaviour that a user or another part of the system relies on;
-- critical: a contract between services, stored data or its shape, sign-in or permissions, money, or anything a revert does not undo.
-A critical ticket always gets the architect and the tester, whatever the manager would plan. Rate honestly: most tickets are routine or careful.
+**Criticality, here.** A critical ticket always gets the architect and the tester, whatever the manager would plan. The check ticket of a feature across projects is rated by what a failure there would mean.
 
-**The whole feature, tried once.** When the tickets that build are in more than one repository, end the list with exactly one check ticket ("check": true): in the home repository, blocked by every other ticket, rated by what a failure there would mean. Its body lists what to try across the projects, step by step, against the agreed contract, and what each step must show. This is the one exception to the rule against a ticket only to check: by the time it runs, the work it checks is all in.
-
-**Say it before you send it.** Before anything goes to the board, tell the user: how many tickets, across how many projects, and for each one its project, what it covers, why it is needed, and its criticality. Wait for their go.
+**Before you send.** Say it as the rules above ask, then wait for the user's go before anything goes to the board.
 
 **Sending.** Send the spec and tickets with \`propose_feature\`. It puts the proposal on the board and changes nothing on GitHub. If it answers with problems, fix them and send again with the id it gave. Then give the user the address it returned: they read the list there, change it if they wish, and press Publish. You cannot publish, and you must not create issues another way.
 
