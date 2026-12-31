@@ -1278,11 +1278,18 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
     // A design was drawn and nobody has approved it: stop here. Nothing is built until a person answers on the board.
     if (drew && designer && existsSync(join(DESIGNS, repoKey, String(issue.number), 'index.json'))) {
       const round = (review?.round ?? 0) + 1
+      // Where the person chose it: a ticket rated routine is built to its design at once. They can still look at it.
+      if (config.policy?.designApproval === 'careful' && criticalityOf(issue.body ?? '') === 'routine') {
+        saveDesignReview(repoKey, issue.number, { state: 'approved', at: new Date().toISOString(), round, notes: kept, changes: 'Built without waiting: the ticket is rated routine.' })
+        record({ repo: repoKey, kind: 'design', issue: issue.number, role: designer.role, round, by: 'runner', detail: 'Drawn. Built without waiting for you: the ticket is rated routine.' })
+        say('manager: the design is drawn; the ticket is rated routine, so it is built without waiting')
+      } else {
       saveDesignReview(repoKey, issue.number, { state: 'waiting', at: new Date().toISOString(), round, notes: kept })
       record({ repo: repoKey, kind: 'design', issue: issue.number, role: designer.role, round, detail: round > 1 ? 'Redrawn with the changes you asked for. It waits for you to approve it.' : 'Drawn. It waits for you to approve it before anything is built.' })
       say('manager: the design is drawn; waiting for a person to approve it on the board')
       waiting = true
       return 'design drawn: waiting for you to approve it on the board'
+      }
     }
     const NOTES = notes.join('\n\n') || 'None. Nobody worked on this ticket before you. Work from the ticket.'
 
@@ -1365,13 +1372,18 @@ async function workTicket(repoKey: string, repo: RepoConfig, issue: Issue, agent
   if (clean) {
     const found = checkers.flatMap((g) => Object.values(g.prSections ?? {}).flatMap((heading) => (sections.get(heading) ? [sections.get(heading)!, ''] : []))).join('\n').trim()
     const report = [unchecked.size ? 'Nothing failed, but part of this could not be checked. The report says which part.' : 'Everything the ticket lists was checked and nothing had to change.', '', found || `The ${checkers[0]!.role.toLowerCase()} left no report. Its log on the machine that ran it says what it did.`].join('\n')
-    const body = ['The Kiln team checked this ticket. No code was changed, so there is no pull request.', '', `**${MANAGER_TITLE}:** ${teamLine}. ${plan.why}`, '', report, '', `Moved from \`${READY_LABEL}\` to \`${HANDBACK_LABEL}\`: read the report, then close the ticket. Checked unattended by agents, not by a person.`].join('\n')
+    // Everything held and nothing was left unchecked: there is nothing for a person to decide, so the ticket is closed.
+    const closes = !unchecked.size && config.policy?.closeCleanReports !== false
+    const body = ['The Kiln team checked this ticket. No code was changed, so there is no pull request.', '', `**${MANAGER_TITLE}:** ${teamLine}. ${plan.why}`, '', report, '', closes ? 'Everything held, so the runner closed this ticket. Reopen it if you disagree. Checked unattended by agents, not by a person.' : `Moved from \`${READY_LABEL}\` to \`${HANDBACK_LABEL}\`: read the report, then close the ticket. Checked unattended by agents, not by a person.`].join('\n')
     gh.comment(repo.github, issue.number, body)
-    gh.swapLabel(repo.github, issue.number, READY_LABEL, HANDBACK_LABEL)
     record({ repo: repoKey, kind: 'report', issue: issue.number, role: checkers[0]!.role, verdict: unchecked.size ? 'unchecked' : 'pass', detail: report })
+    if (closes) {
+      gh.closeIssue(repo.github, issue.number, 'Checked: everything held. Closed by the Kiln runner.')
+      record({ repo: repoKey, kind: 'closed', issue: issue.number, by: 'runner', detail: 'Checked: everything held. Closed by the runner.' })
+    } else gh.swapLabel(repo.github, issue.number, READY_LABEL, HANDBACK_LABEL)
     track(issue.card, 'comment', [`The Kiln team checked GitHub ticket #${issue.number} "${issue.title}": ${issue.url}`, unchecked.size ? 'Nothing failed, but part of it could not be checked.' : 'Everything it lists held. No code was changed.', 'The report is a comment on the ticket. It was checked by agents and not by a person.'])
-    say('manager: checked, nothing to change; the report is on the ticket')
-    return 'checked: report written, no code changed'
+    say(closes ? 'manager: checked, everything held; the ticket is closed' : 'manager: checked, nothing to change; the report is on the ticket')
+    return closes ? 'checked: everything held, ticket closed' : 'checked: report written, no code changed'
   }
 
   // The proof: the checks as the runner runs them now, a result for each criterion, and what changed.

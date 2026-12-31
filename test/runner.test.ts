@@ -457,6 +457,76 @@ test('checks that fail when the runner runs them make a draft, whatever the agen
   expect(factory.pushedBranches()).toContain('agent/issue-1')
 })
 
+// ---- Fewer stops: a check that found nothing, and a design on a routine ticket ----
+
+const CHECK_PLAN = '{"design": false, "ui": false, "test": true, "check": true, "why": "It asks for existing work to be tried, not for code."}'
+const heldUp = { ...everyonePasses(), test: { verdict: 'pass' as const, findings: 'Every step held.' } }
+
+test('a check that found nothing and left nothing unchecked closes its own ticket', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], manager: CHECK_PLAN, stages: heldUp })
+
+  factory.run()
+
+  const issue = factory.repo().issues[0]!
+  expect(issue.state).toBe('closed')
+  expect(issue.labels).not.toContain(HAND_BACK)
+  expect(issue.comments.map((c) => c.body).join('\n')).toContain('Everything the ticket lists was checked and nothing had to change.')
+  expect(factory.events().filter((e) => e.issue === 1).map((e) => e.kind).slice(-2)).toEqual(['report', 'closed'])
+  expect(factory.events().findLast((e) => e.kind === 'closed')!.detail).toBe('Checked: everything held. Closed by the runner.')
+})
+
+test('a check that could not check everything is left for you to read', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], manager: CHECK_PLAN, stages: { ...everyonePasses(), test: { verdict: 'unchecked', findings: 'The export needs a real printer.' } } })
+
+  factory.run()
+
+  const issue = factory.repo().issues[0]!
+  expect(issue.state).toBe('open')
+  expect(issue.labels).toContain(HAND_BACK)
+  expect(factory.events().some((e) => e.kind === 'closed')).toBe(false)
+})
+
+test('with the policy off, a clean check is left for you to read and close, as before', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], manager: CHECK_PLAN, stages: heldUp, policy: { closeCleanReports: false } })
+
+  factory.run()
+
+  expect(factory.repo().issues[0]).toMatchObject({ state: 'open' })
+  expect(factory.repo().issues[0]!.labels).toContain(HAND_BACK)
+})
+
+const DRAWN = { ...everyonePasses(), ui: { note: 'A totals row.', design: '<!doctype html><title>v1</title>' } }
+const routine = (n: number) => ({ ...readyTicket(n), body: 'Add a totals row.\n\nCriticality: routine. Display only.' })
+
+test('when design approval follows criticality, a routine ticket is built to its design in the same run', () => {
+  factory = makeFactory({ issues: [routine(1)], stages: DRAWN, policy: { designApproval: 'careful' } })
+
+  factory.run()
+
+  expect(factory.repo().pulls).toHaveLength(1)
+  const design = factory.events().find((e) => e.issue === 1 && e.kind === 'design')!
+  expect(design.detail).toBe('Drawn. Built without waiting for you: the ticket is rated routine.')
+  const review = JSON.parse(readFileSync(join(factory.env.KILN_HOME!, 'state', 'design-reviews', REPO_KEY, '1.json'), 'utf8'))
+  expect(review).toMatchObject({ state: 'approved', changes: 'Built without waiting: the ticket is rated routine.' })
+})
+
+test('a ticket that is not rated routine still waits for you, whatever the policy', () => {
+  factory = makeFactory({ issues: [readyTicket(1)], stages: DRAWN, policy: { designApproval: 'careful' } })
+
+  factory.run()
+
+  expect(factory.repo().pulls).toHaveLength(0)
+  expect(factory.events().filter((e) => e.issue === 1).at(-1)).toMatchObject({ kind: 'design' })
+})
+
+test('by default every drawn design waits for you, a routine ticket\'s too', () => {
+  factory = makeFactory({ issues: [routine(1)], stages: DRAWN })
+
+  factory.run()
+
+  expect(factory.repo().pulls).toHaveLength(0)
+})
+
 // ---- Recovery: a run that died partway, a gate that said nothing, and counting the tries ----
 
 test('a run that failed after the developer committed is carried on by the next run, from those commits', () => {

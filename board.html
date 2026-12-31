@@ -1383,6 +1383,11 @@ async function loadSettings(data) {
     input('model', 'Model', 'Used by every agent, for example sonnet or opus.', data.model),
     input('ready', 'Label: ready for an agent', 'Tickets with this label are picked up.', data.labels.ready),
     input('handBack', 'Label: handed back to you', 'Put on tickets the team could not finish.', data.labels.handBack),
+    el('h3', {}, 'Where the team goes on without you'),
+    el('label', {}, 'A check that found nothing', el('small', {}, 'A ticket that only asked for existing work to be checked, where everything held and nothing was left unchecked. The report is on the ticket either way.'),
+      Object.assign(el('select', { name: 'closeClean' }, option('yes', 'The runner closes the ticket'), option('no', 'It waits for you to read the report')), { value: data.policy?.closeCleanReports === false ? 'no' : 'yes' })),
+    el('label', {}, 'A design the designer drew', el('small', {}, 'A ticket rated routine can be built to its design at once. You can still open the design and send the ticket back. Careful and critical tickets always wait.'),
+      Object.assign(el('select', { name: 'designApproval' }, option('always', 'Always waits for you to approve it'), option('careful', 'Waits, unless the ticket is rated routine')), { value: data.policy?.designApproval ?? 'always' })),
     el('h3', {}, 'Tracker'),
     el('label', { class: 'wide' }, 'Work tracker', el('small', {}, 'Optional. The factory needs only GitHub. If you plan work in a tracker, choose its connector and a feature started from one of its cards is kept in step: a comment when the team starts, when a pull request opens, and a move to review once everything is merged. Saved for this machine only.'),
       trackerPicker,
@@ -1401,7 +1406,7 @@ async function loadSettings(data) {
     }
     say('Saving…')
     const res = await fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
-      team: { developers: f.developers, sendBacks: f.sendBacks, ticketsPerRun: f.ticketsPerRun }, limits: { daily: f.limitDaily, ticket: f.limitTicket }, model: f.model, labels: { ready: f.ready, handBack: f.handBack }, managerTitle: f.managerTitle, tracker: f.tracker, names }) })
+      team: { developers: f.developers, sendBacks: f.sendBacks, ticketsPerRun: f.ticketsPerRun }, limits: { daily: f.limitDaily, ticket: f.limitTicket }, policy: { closeCleanReports: f.closeClean !== 'no', designApproval: f.designApproval }, model: f.model, labels: { ready: f.ready, handBack: f.handBack }, managerTitle: f.managerTitle, tracker: f.tracker, names }) })
     const out = await res.json()
     if (!res.ok) return say(out.error, 'bad')
     await loadSettings(out)

@@ -165,6 +165,14 @@ The runner never moves a card to Done. That stays with a person.
 | Repos | `#repos` | Which repositories does the factory work on? Add one from its folder alone and Kiln sets it up (see Adding a repo). Change or remove one: its GitHub name, checkout folder, base branch, install command and checks. Saves go to `kiln.local.json`, and the runner uses them on its next run. A repo is refused unless its folder is a git checkout on this machine. |
 | Settings | `#settings` | How is the team sized and named, and is this machine ready? Change the number of developers, send-backs allowed, tickets per run, the model, the two labels, the manager's title and everyone's first name. Saves go to `kiln.config.json`. "Run the checks" runs the same checks as `bun run setup`, without changing anything, and shows how to fix whatever is missing. |
 
+### What waits for you
+
+The floor opens with one list of everything that waits for you, and nothing is cut from it. It is grouped by what you have to do: Decide, Approve, Answer, Check by hand, Fix, Review and merge, Read. Inside a group the oldest comes first; pull requests come in the order to merge them. Each row says why it waits, for how long, and how many times in a row the ticket has stopped for the same reason.
+
+A ticket that stopped says so at the top of its page: the kind of stop (the work, the machine or the repo, a decision that is yours, a limit, Kiln itself), who stopped it, the reason in their words, since when, and the one thing to do next, with the log of where it stopped. Its history lists everything that decided something, including what you, the manager and the pipeline manager did between the stages. An agent that has taken no step for a long time has a Restart button.
+
+A repo whose base branch already fails a check is shown once, under Fix, with the commands that fail. Tickets are not blamed for it (see Things to know).
+
 On the Team page:
 
 - **Click a team member** to read and rewrite that role's prompt. Saving writes the pack's prompt file, and the change applies the next time that role starts on a ticket. The editor refuses a prompt that drops the output tags the runner depends on, and can go back to the last committed version.
@@ -215,6 +223,11 @@ Then run `bun run kiln <repo> --check-sandbox` once per repo.
 - `station`, `about`, `empty`: the board column.
 
 `team` sets `developers` (tickets at once), `sendBacks` and `ticketsPerRun`.
+
+`policy` says where the team goes on without you. Both can be set on the Settings page.
+
+- `closeCleanReports` (on unless set to `false`): a ticket that only asked for existing work to be checked, where everything held and nothing was left unchecked, is closed by the runner. The report is a comment on the ticket. A check that could not check everything still waits for you.
+- `designApproval`: `always` (the default) means every drawn design waits for your approval. `careful` means a ticket rated routine is built to its design in the same run; careful and critical tickets, and tickets with no rating, still wait.
 
 To add a stage, write its prompt in the pack and add an entry to `flow`. To remove one, delete its entry. `bun run setup` reports a flow that cannot work.
 

@@ -50,6 +50,8 @@ export function statusOf(events: FactoryEvent[], facts: Facts): Status | undefin
   switch (e.kind) {
     case 'merged':
       return { state: 'done', reason: 'Merged', ...base }
+    case 'closed':
+      return { state: 'done', reason: 'Checked and closed', ...base }
     case 'pr':
       return mine('Pull request to review')
     case 'design':

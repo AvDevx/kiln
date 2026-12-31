@@ -96,6 +96,13 @@ export interface FactoryConfig {
   names?: Record<string, string[]>
   /** What a role is called on the board and in pull requests, by role id. 'manager' and 'pipeline' are read. */
   titles?: Record<string, string>
+  /** Where the factory may go on without you. Each is a stop it would otherwise make. */
+  policy?: {
+    /** A check ticket whose report found nothing and left nothing unchecked is closed by the runner. On unless set to false. */
+    closeCleanReports?: boolean
+    /** 'always' (the default): every drawn design waits for you. 'careful': a ticket rated routine is built to its design without waiting, and you can still look at it. */
+    designApproval?: 'always' | 'careful'
+  }
   flow: Stage[]
   /** Repos that are safe to name in git. Private ones go in kiln.local.json instead. */
   repos?: Record<string, SharedRepo>

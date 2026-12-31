@@ -68,3 +68,7 @@ test('a note that something failed and was worked around does not hide what the 
   const status = statusOf([ev(0, 'stage', { stage: 'build' }), ev(1, 'fallback', { detail: 'The tracker could not be updated.' })], facts(2))
   expect(status).toMatchObject({ state: 'working', stage: 'build' })
 })
+
+test('a check ticket the runner closed is done, and says it was checked', () => {
+  expect(statusOf([ev(0, 'planned'), ev(1, 'report', { verdict: 'pass' }), ev(1, 'closed', { detail: 'Checked: everything held. Closed by the runner.' })], facts(2))).toMatchObject({ state: 'done', reason: 'Checked and closed' })
+})

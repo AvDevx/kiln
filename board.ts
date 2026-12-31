@@ -808,6 +808,8 @@ function settings(): object {
     file: 'kiln.config.json',
     team: config.team,
     limits: config.limits ?? {},
+    // Where the factory may go on without the person. What is left out has its default.
+    policy: { closeCleanReports: config.policy?.closeCleanReports !== false, designApproval: config.policy?.designApproval ?? 'always' },
     model: config.model,
     labels: config.labels,
     managerTitle: config.titles?.manager ?? '',
@@ -875,7 +877,11 @@ async function saveSettings(body: Record<string, unknown>): Promise<string | und
   const dollars = (v: unknown) => (v === undefined || v === '' || Number(v) === 0 ? 0 : Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) <= 100_000 ? Math.round(Number(v) * 100) / 100 : undefined)
   if (dollars(lim.daily) === undefined || dollars(lim.ticket) === undefined) return 'A limit is an amount in dollars, or empty for none.'
   const limits = { ...(dollars(lim.daily) ? { daily: dollars(lim.daily)! } : {}), ...(dollars(lim.ticket) ? { ticket: dollars(lim.ticket)! } : {}) }
-  const next = { limits, team: { developers, sendBacks, ticketsPerRun }, model, labels: { ready, handBack, priority: config.labels.priority || 'priority' }, names, titles: { ...(config.titles?.pipeline ? { pipeline: config.titles.pipeline } : {}), ...(title ? { manager: title } : {}) } }
+  // Where the factory may go on without the person. A form that did not send it leaves it as it is.
+  const pol = body.policy as Record<string, unknown> | undefined
+  if (pol && pol.designApproval !== 'always' && pol.designApproval !== 'careful') return 'A drawn design either always waits for you, or waits unless the ticket is rated routine.'
+  const policy = pol ? { closeCleanReports: pol.closeCleanReports !== false, designApproval: pol.designApproval as 'always' | 'careful' } : config.policy
+  const next = { limits, ...(policy ? { policy } : {}), team: { developers, sendBacks, ticketsPerRun }, model, labels: { ready, handBack, priority: config.labels.priority || 'priority' }, names, titles: { ...(config.titles?.pipeline ? { pipeline: config.titles.pipeline } : {}), ...(title ? { manager: title } : {}) } }
   Object.assign(raw, next)
   writeFileSync(CONFIG_FILE, `${JSON.stringify(raw, null, 2)}\n`)
   Object.assign(config, next)
@@ -981,7 +987,7 @@ function facts(): Facts {
 function restingStatus(t: Ticket, last: FactoryEvent | undefined): Status {
   const since = last?.ts ?? ''
   const yours = (reason: string): Status => ({ state: 'waiting', for: 'you', reason, since })
-  if (t.stage === 'merged' || t.stage === 'closed') return { state: 'done', reason: t.stage === 'merged' ? 'Merged' : 'Closed', since: t.pr?.merged ?? since }
+  if (t.stage === 'merged' || t.stage === 'closed') return { state: 'done', reason: t.stage === 'merged' ? 'Merged' : last?.kind === 'closed' ? 'Checked and closed' : 'Closed', since: t.pr?.merged ?? since }
   if (t.stage === 'pr-open') return yours('Pull request to review')
   if (t.stage === 'needs-you') return t.designReview?.state === 'waiting' ? yours('Design to approve') : last?.kind === 'report' ? yours('Report to read') : { state: 'stopped', for: 'you', reason: t.stop?.reason ?? 'Handed to you', since }
   if (t.stage === 'stopped') return { state: 'stopped', for: 'you', reason: t.stop?.reason ?? 'The run stopped', since }

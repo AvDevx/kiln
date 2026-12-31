@@ -36,6 +36,14 @@ A ticket that has come to rest and waits for the person. It has a kind (the work
 
 _Avoid_: "needs you" with no reason.
 
+## Policy
+
+Where the person has said the team may go on without them: closing a check that found nothing, and building a routine ticket to its design without waiting. Each replaces one stop. Set in `kiln.config.json` under `policy`, or on the Settings page.
+
+## Caution
+
+Something the person should look at before they publish a proposal, such as a criterion nobody on the team can check. A caution never stops Publish. What does stop it is a problem.
+
 ## Quiet
 
 An agent that has taken no step for a short time. A warning, not a failure.
